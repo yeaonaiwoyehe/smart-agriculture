@@ -23,9 +23,7 @@ public class TrajectoryPlaybackService {
         String phone=query.phone();LocalDateTime start=query.startTime(),end=query.endTime();
         TrajectoryInfo selected=null;
         if(query.trajectoryId()!=null) {
-            if(query.trajectoryId().isBlank()||query.trajectoryId().length()>64)throw new ServiceException("作业单号格式无效");
-            selected=mapper.order(query.trajectoryId());
-            if(selected==null||Short.valueOf((short)2).equals(selected.getStatus())||(!actor.admin()&&!owned(selected,actor)))throw new ServiceException("作业单不存在或无权访问",403);
+            selected=requireOrder(query.trajectoryId(),actor);
             if(phone!=null&&!phone.equals(selected.getPhoneNumber()))throw new ServiceException("手机号与作业单不一致");
             phone=selected.getPhoneNumber();
             if(selected.getStartTime()==null)throw new ServiceException("作业单缺少开始时间，无法定位轨迹");
@@ -65,6 +63,15 @@ public class TrajectoryPlaybackService {
         if(counts[3]>0)warnings.add("同一时间存在不同位置的点，已隔离展示，未推测行驶先后顺序");
         int total=tracks.stream().mapToInt(Track::pointCount).sum();
         return new Result(query.type(),"WGS84","Asia/Shanghai",phone,format(start),format(end),tracks,total,counts[0],counts[1],warnings);
+    }
+
+    TrajectoryInfo requireOrder(String id, Actor actor) {
+        if (actor == null || actor.userId() <= 0) throw new ServiceException("请先登录", 401);
+        if (id == null || id.isBlank() || id.length() > 64) throw new ServiceException("作业单号格式无效");
+        TrajectoryInfo order = mapper.order(id);
+        if (order == null || Short.valueOf((short)2).equals(order.getStatus()) || (!actor.admin() && !owned(order, actor)))
+            throw new ServiceException("作业单不存在或无权访问",403);
+        return order;
     }
 
     private boolean owned(TrajectoryInfo order,Actor actor) {
