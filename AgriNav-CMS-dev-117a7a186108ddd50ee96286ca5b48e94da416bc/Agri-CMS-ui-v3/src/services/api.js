@@ -1,13 +1,12 @@
 /**
  * 统一数据访问层
  * ---------------------------------------------------------------
- * 真实数据（地块 / 农机 / 作业 / 结算 / 报表 / 大屏）-> 老版本若依后端
- * 模拟数据（AI 智能体 / 工具 / 工作流 / 知识库 / 审计）-> 保留 mock
+ * 真实数据（地块 / 农机 / 作业 / 结算 / 报表 / 大屏 / 系统权限 / Agent 审计）-> 若依后端
+ * 前端预设配置（Agent / 工具 / 工作流）仅作静态展示；后端未提供的保存/测试/检索一律显式失败。
  *
  * 所有函数的名称、参数、返回结构都与原版保持一致，页面无需任何改动。
- * 开关：VITE_APP_USE_REAL_API=true 走真实接口；失败时按 VITE_APP_FALLBACK_MOCK 回退 mock。
+ * 开关：VITE_APP_USE_REAL_API=false 时个别列表返回空数组，用于纯前端演示。
  */
-import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
 import { isAdminUser } from '@/stores/permission'
 import dispatchApi from '@/api/07-dispatch'
@@ -29,41 +28,51 @@ import {
   operationLogFromBackend, permissionAuditFromBackend, agentAuditLogFromBackend
 } from '@/utils/adapter'
 
-const USE_REAL = String(import.meta.env.VITE_APP_USE_REAL_API ?? 'true') !== 'false'
-const FALLBACK = String(import.meta.env.VITE_APP_FALLBACK_MOCK ?? 'false') !== 'false'
-
 const wait = (ms = 260) => new Promise((r) => setTimeout(r, ms))
 const clone = (v) => JSON.parse(JSON.stringify(v))
 const str = (v, d = '') => (v === undefined || v === null ? d : String(v))
 
-function scope() {
-  const store = useAppStore()
-  return { role: store.role, district: store.role === 'leader' ? '河东片区' : null }
-}
-function byDistrict(list, key = 'district') {
-  const { district } = scope()
-  return district ? list.filter((i) => i[key] === district) : list
+const matchText = (v, k) => String(v ?? '').includes(k)
+
+/** 为列表附加非枚举的 total / truncated 元信息，不改变现有数组调用方式 */
+function withListMeta(list, total, truncated) {
+  Object.defineProperty(list, '__total', { value: total, enumerable: false })
+  Object.defineProperty(list, '__truncated', { value: truncated, enumerable: false })
+  return list
 }
 
-/** 真实接口优先，失败按配置回退 mock */
-async function via(realFn, mockFn) {
-  if (USE_REAL) {
-    try {
-      return await realFn()
-    } catch (e) {
-      if (!FALLBACK) throw e
-      console.warn('[api] 真实接口失败，已回退 mock：', e.message)
+/**
+ * 按后端分页能力全量抓取（每页 pageSize，最多 maxPages 页）。
+ * - 仅当后端返回 total 且大于已取数量时继续翻页；
+ * - total 缺失（接口未分页）时视为一次取回，不宣称“已截断”；
+ * - 达到 maxPages 仍未取满时标记 truncated，由页面提示“仅展示部分数据”。
+ */
+async function fetchAllRows(fetchPage, { pageSize = 500, maxPages = 20 } = {}) {
+  const first = await fetchPage(1, pageSize)
+  let rows = rowsOf(first)
+  const totalNum = Number(first?.total)
+  const hasTotal = Number.isFinite(totalNum) && totalNum >= 0
+  if (hasTotal && rows.length && totalNum > rows.length) {
+    const pages = Math.min(Math.ceil(totalNum / pageSize), maxPages)
+    for (let p = 2; p <= pages; p++) {
+      const nextRows = rowsOf(await fetchPage(p, pageSize))
+      if (!nextRows.length) break
+      rows = rows.concat(nextRows)
+      if (rows.length >= totalNum) break
     }
   }
-  return mockFn()
+  const total = hasTotal ? totalNum : rows.length
+  return withListMeta(rows, total, hasTotal && rows.length < totalNum)
 }
-
-const matchText = (v, k) => String(v ?? '').includes(k)
 
 /* ================= 驾驶舱 ================= */
 
-/** Dashboard 模块异常 -> 可展示状态；保留原始原因，不回退 mock。 */
-function dashboardError(err) {
+/**
+ * 接口异常 -> 可展示状态分类（不回退 mock）。
+ * 复用范围：Dashboard 模块隔离、列表页错误态等。
+ * kind: forbidden(403) / network(连接异常) / error(其他业务错误)
+ */
+export function classifyApiError(err) {
   if (err?.status === 403 || err?.code === 403) {
     return { kind: 'forbidden', message: '当前账号没有访问该功能的权限。' }
   }
@@ -78,7 +87,7 @@ async function dashboardCall(fn) {
   try {
     return { value: await fn(), error: null }
   } catch (err) {
-    return { value: null, error: dashboardError(err) }
+    return { value: null, error: classifyApiError(err) }
   }
 }
 
@@ -101,8 +110,8 @@ function dashboardNumber(value) {
  */
 export async function getDashboard() {
   const [landRes, machineRes, heatRes, areaRes, completionRes, activeRes, agentAuditRes] = await Promise.all([
-    dashboardCall(() => remote.remoteLandList()),
-    dashboardCall(() => remote.remoteMachineList()),
+    dashboardCall(() => listLands()),
+    dashboardCall(() => listMachines()),
     dashboardCall(() => remote.remoteLandHeatmap()),
     dashboardCall(() => remote.remoteScreen.totalArea()),
     dashboardCall(() => remote.remoteScreen.farmWork()),
@@ -111,12 +120,10 @@ export async function getDashboard() {
     dashboardCall(() => listAgentAuditLogs({ pageNum: 1, pageSize: 1 }))
   ])
 
-  const landRows = landRes.value ? rowsOf(landRes.value) : []
-  const lands = landRows.map(landFromBackend)
-
-  const machineRows = machineRes.value ? rowsOf(machineRes.value) : []
-  const machines = machineRows.map(machineFromBackend)
-  const machineTotal = dashboardNumber(machineRes.value?.total)
+  const lands = Array.isArray(landRes.value) ? landRes.value : []
+  const machines = Array.isArray(machineRes.value) ? machineRes.value : []
+  const landTotal = dashboardNumber(landRes.value?.__total)
+  const machineTotal = dashboardNumber(machineRes.value?.__total)
   const listedCount = machines.filter((m) => m.available).length
 
   const heatPoints = (heatRes.value ? rowsOf(heatRes.value) : [])
@@ -132,15 +139,16 @@ export async function getDashboard() {
   return {
     lands: {
       list: lands,
-      // GET /landPlot 不返回 total，固定请求 1000 条；达到上限即视为可能不完整
-      truncated: landRows.length >= 1000,
+      total: landTotal ?? lands.length,
+      // 后端返回 total 且全量翻页后仍取不满时才标记可能不完整
+      truncated: !!landRes.value?.__truncated,
       error: landRes.error
     },
     machines: {
       list: machines,
       total: machineTotal ?? machines.length,
       listedCount,
-      truncated: machines.length >= 1000,
+      truncated: !!machineRes.value?.__truncated,
       error: machineRes.error
     },
     heat: { points: heatPoints, error: heatRes.error },
@@ -156,11 +164,17 @@ export async function getDashboard() {
 export async function listLands(params = {}) {
   const query = {}
   if (params.district && params.district !== '全部') query.address = params.district
-  const payload = params.keyword ? await remote.remoteLandQuery({ ...query, landName: params.keyword }) : await remote.remoteLandList(query)
-  let list = rowsOf(payload).map(landFromBackend)
+  // 按后端分页全量抓取，避免固定单页导致地块统计与地图缺数据
+  const raw = await fetchAllRows((pageNum, pageSize) => (params.keyword
+    ? remote.remoteLandQuery({ ...query, landName: params.keyword, pageNum, pageSize })
+    : remote.remoteLandList({ ...query, pageNum, pageSize })))
+  const total = raw.__total
+  const truncated = raw.__truncated
+  let list = raw.map(landFromBackend)
   if (params.status && params.status !== '全部') list = list.filter((l) => l.status === params.status)
   if (params.crop && params.crop !== '全部') list = list.filter((l) => l.crop === params.crop)
-  return byDistrict(list)
+  // 真实数据范围以后端权限为准，前端不再按演示角色（leader→河东片区）本地过滤
+  return withListMeta(list, total, truncated)
 }
 
 export async function getLand(id) {
@@ -194,41 +208,35 @@ export async function listMachines(params = {}) {
   // 因此这里只把「关键字」下推为后端 name 模糊查询，其余仍在结果集内前端过滤。
   const body = {}
   if (params.keyword) body.name = params.keyword
-  const payload = await remote.remoteMachineList(body)
-  let list = rowsOf(payload).map(machineFromBackend)
+  // 分页参数：remoteMachineList(data, pageNum, pageSize) 是位置参数包装，
+  // 不能把 { pageNum, pageSize } 对象当第二个参数传入，否则后端收到 pageNum=[object Object]。
+  const raw = await fetchAllRows((pageNum, pageSize) => remote.remoteMachineList(body, pageNum, pageSize))
+  const total = raw.__total
+  const truncated = raw.__truncated
+  let list = raw.map(machineFromBackend)
   if (params.district && params.district !== '全部') list = list.filter((m) => m.district === params.district)
   if (params.type && params.type !== '全部') list = list.filter((m) => m.type === params.type)
-  if (params.status && params.status !== '全部') list = list.filter((m) => m.workStatus === params.status)
+  // 后端无在线/作业状态字段，不支持下推该筛选；上架状态由页面按 available 本地过滤。
   if (params.keyword) {
     const k = params.keyword
     list = list.filter((m) => matchText(m.id, k) || matchText(m.model, k) || matchText(m.operatorName, k) || matchText(m.code, k))
   }
-  return byDistrict(list)
+  // 真实数据范围以后端权限为准，前端不再按演示角色本地过滤
+  return withListMeta(list, total, truncated)
 }
 
-export async function listOperators(params = {}) {
-  const mockFn = async () => {
-    await wait(200)
-    let list = byDistrict(clone(db.operators))
-    if (params.keyword) list = list.filter((o) => matchText(o.name, params.keyword) || matchText(o.phone, params.keyword))
-    return list
-  }
+export async function listOperators() {
   // 后端无农机手独立接口（AgriculturalMachineryController 只有农机找活，无机手档案）。
-  // 原实现无条件 return mockFn()，即使 VITE_APP_FALLBACK_MOCK=false 也会静默返回假数据；
-  // 现改为：开启真实接口且禁止回退时抛错，由页面提示“后端待补充”，不再伪造机手档案。
-  if (USE_REAL && !FALLBACK) {
-    throw new Error('农机手档案：后端待补充（无农机手档案接口）')
-  }
-  return mockFn()
+  // 任何环境都不再回退 mock 机手档案，由页面提示“后端待补充”。
+  throw new Error('农机手档案：后端待补充（无农机手档案接口）')
 }
 
 export async function getMachine(id) {
   // 后端 AgriculturalMachineryController 无任何 @GetMapping，不存在 GET /agriculturalMachinery/{id}。
-  // 复用 /agriculturalMachinery/list 结果按 id 匹配。
-  const payload = await remote.remoteMachineList()
-  const row = rowsOf(payload).find((m) => str(m.id) === str(id))
-  if (!row) return null
-  const machine = machineFromBackend(row, 0)
+  // 复用分页全量抓取后的农机列表按 id 匹配，避免默认单页导致详情找不到
+  const list = await listMachines()
+  const machine = list.find((m) => str(m.id) === str(id))
+  if (!machine) return null
   // 后端无 machineId 关联字段（TrajectoryInfo 只存 phoneNumber），历史作业无真实来源
   return { ...machine, records: [] }
 }
@@ -599,19 +607,20 @@ export async function listWorkTypes() {
  * 不得用于作业单数量、完成率等业务统计，也不代表已结算作业单。
  */
 export async function listWorkorders(params = {}) {
-  const query = {
-    pageNum: Number(params.pageNum) > 0 ? Number(params.pageNum) : 1,
-    pageSize: Number(params.pageSize) > 0 ? Number(params.pageSize) : 1000
-  }
+  const query = {}
   for (const key of ['localDate', 'beginTime', 'endTime', 'workType', 'address', 'phone']) {
     if (params[key] !== undefined && params[key] !== null && params[key] !== '') query[key] = params[key]
   }
-  const payload = await remote.remoteEffectiveTrajectory(query)
-  let list = rowsOf(payload).map(workorderFromBackend)
+  // 按后端分页全量抓取，避免固定 pageSize=1000 截断后被当作完整统计
+  const raw = await fetchAllRows((pageNum, pageSize) => remote.remoteEffectiveTrajectory({ ...query, pageNum, pageSize }))
+  const total = raw.__total
+  const truncated = raw.__truncated
+  let list = raw.map(workorderFromBackend)
   if (params.status && params.status !== '全部') list = list.filter((w) => w.status === params.status)
   if (params.district && params.district !== '全部') list = list.filter((w) => w.district === params.district)
   if (params.keyword) list = list.filter((w) => matchText(w.id, params.keyword) || matchText(w.landName, params.keyword) || matchText(w.operatorName, params.keyword))
-  return byDistrict(list)
+  // 真实数据范围以后端权限为准，前端不再按演示角色本地过滤
+  return withListMeta(list, total, truncated)
 }
 
 export async function getWorkorder(id, preloadedList = null) {
@@ -620,7 +629,7 @@ export async function getWorkorder(id, preloadedList = null) {
     if (hit) return hit
   }
   // 与 listWorkorders 相同：数据源为有效轨迹，不是独立作业单详情接口。
-  const list = rowsOf(await remote.remoteEffectiveTrajectory({})).map(workorderFromBackend)
+  const list = await listWorkorders()
   return list.find((w) => w.id === id) || null
 }
 
@@ -770,92 +779,126 @@ export async function updatePriceRule(rule) {
   return { id: rule?.id, message: '单价规则已更新，已记录审计日志' }
 }
 
-/* ================= 报表 ================= */
-export async function getReport(dimension = 'week') {
-  const mockFn = async () => {
-    await wait(350)
-    const role = scope()
-    let district = clone(db.reportData.district)
-    if (role.district) district = district.filter((d) => d.name === role.district)
-    return { ...clone(db.reportData), district, dimension }
-  }
-  const realFn = async () => {
-    const [plots, traj, work, crop] = await Promise.all([
-      remote.remoteScreen.landPlotNum().catch(() => null),
-      remote.remoteScreen.trajectory().catch(() => null),
-      remote.remoteScreen.farmWork().catch(() => null),
-      remote.remoteScreen.statistics().catch(() => null)
-    ])
-    return {
-      ...clone(db.reportData),
-      district: clone(db.reportData.district),
-      cardStats: { plots: plots?.data ?? null, trajectory: traj?.data ?? null, work: work?.data ?? null, crop: crop?.data ?? null },
-      dimension
-    }
-  }
-  return via(realFn, mockFn)
+/* ================= 报表 =================
+ * S11.7：报表只使用后端 /screen/* 聚合接口，禁止 mock 兜底。
+ * 真实可得：地块总面积、任务完成率、用户活跃率、Top5 作业类型面积、
+ *           作物面积分布、每月轨迹数量、每月地块数量。
+ * 后端未提供：片区排行、农机效率排行、机手工作量、7 日/6 月趋势、
+ *           异常率与异常类型、复核率、全量结算金额汇总 —— 统一在 unavailable 标注。
+ */
+/** /screen/* 列表接口可能直接返回数组，也可能包在 { data } 中 */
+function screenList(payload) {
+  if (Array.isArray(payload)) return payload
+  const data = payload?.data
+  return Array.isArray(data) ? data : []
+}
+/** /screen/* 单对象接口（percent / landArea）可能是裸对象或 { data } */
+function screenObject(payload) {
+  const data = payload?.data
+  return data && typeof data === 'object' && !Array.isArray(data) ? data : payload
+}
+function monthSeries(payload) {
+  return screenList(payload)
+    .map((r) => ({ name: r.name || '', value: optionalNum(r.value) }))
+    .filter((r) => r.name)
+}
+function nameAreaSeries(payload, nameKey, valueKey) {
+  return screenList(payload)
+    .map((r) => ({ name: r[nameKey] || r.name || '', area: optionalNum(r[valueKey] ?? r.value) }))
+    .filter((r) => r.name)
 }
 
-/* ================= 系统 / 权限 / 审计（后端无对应前端视图模型，保留 mock） ================= */
-export async function getSystemData() {
-  await wait(300)
+export async function getReport() {
+  const call = async (fn) => {
+    try { return { value: await fn(), error: null } }
+    catch (e) { return { value: null, error: classifyApiError(e) } }
+  }
+  const [workStat, completion, activeUser, landArea, trajMonth, plotMonth, crop] = await Promise.all([
+    call(() => remote.remoteScreen.statistics()),
+    call(() => remote.remoteScreen.farmWork()),
+    call(() => remote.remoteScreen.activeUser()),
+    call(() => remote.remoteScreen.totalArea()),
+    call(() => remote.remoteScreen.trajectory()),
+    call(() => remote.remoteScreen.landPlotNum()),
+    call(() => remote.remoteScreen.cropSituation())
+  ])
+
+  const workTypes = nameAreaSeries(workStat.value, 'workName', 'totalArea')
+  // 后端该接口只返回前 5 个作业类型；空列表代表无数据，不用 0 冒充
+  const topWorkArea = workTypes.length
+    ? +workTypes.reduce((s, r) => s + (Number(r.area) || 0), 0).toFixed(2)
+    : null
+  const percentOf = (res) => {
+    const obj = res.value ? screenObject(res.value) : null
+    return obj ? optionalNum(obj.percent) : null
+  }
+  const areaOf = (res) => {
+    const obj = res.value ? screenObject(res.value) : null
+    return obj ? optionalNum(obj.landArea) : null
+  }
+
   return {
-    users: clone(db.users), roles: clone(db.roles), loginLogs: clone(db.loginLogs),
-    operationLogs: clone(db.operationLogs), auditLogs: clone(db.auditLogs), alarms: clone(db.alarms)
+    dimension: 'all',
+    kpi: {
+      landTotalArea: { value: areaOf(landArea), error: landArea.error },
+      taskCompletion: { value: percentOf(completion), error: completion.error },
+      activeUser: { value: percentOf(activeUser), error: activeUser.error },
+      topWorkArea: { value: topWorkArea, error: workStat.error }
+    },
+    series: {
+      workTypes,
+      crops: nameAreaSeries(crop.value, 'name', 'value'),
+      trajectoryByMonth: monthSeries(trajMonth.value),
+      landPlotByMonth: monthSeries(plotMonth.value)
+    },
+    errors: {
+      workStat: workStat.error,
+      completion: completion.error,
+      activeUser: activeUser.error,
+      landArea: landArea.error,
+      trajectory: trajMonth.error,
+      landPlot: plotMonth.error,
+      crop: crop.error
+    },
+    unavailable: [
+      { key: 'avgEfficiency', label: '平均效率', reason: '后端无农机效率统计接口' },
+      { key: 'abnormal', label: '异常率 / 异常类型分布', reason: '后端未返回异常判定结果' },
+      { key: 'reviewRate', label: '复核率', reason: '后端无复核率统计接口' },
+      { key: 'settleAmount', label: '结算金额汇总', reason: '后端无全量金额汇总接口（结算列表仅分页）' },
+      { key: 'district', label: '片区完成率 / 平均效率', reason: '后端无片区维度统计接口' },
+      { key: 'machineEff', label: '农机效率排行', reason: '后端无农机效率排行接口' },
+      { key: 'operator', label: '机手工作量排行', reason: '后端无农机手档案与工作量统计接口' },
+      { key: 'trend6m', label: '近 6 月面积 / 金额趋势', reason: '后端无按月面积/金额接口' },
+      { key: 'trend7', label: '近 7 天趋势', reason: '后端无 7 日趋势接口' }
+    ]
   }
 }
 
-/* ================= Agent 中心（老后端无对应接口，全部保留 mock） ================= */
-export async function getAgents() { await wait(220); return clone(db.agents) }
-export async function saveAgent(agent) { await wait(420); return { ...agent, message: 'Agent 配置已保存' } }
-export async function getTools() { await wait(200); return clone(db.tools) }
-export async function testTool(toolId, params = '{}') {
-  await wait(650)
-  const tool = db.tools.find((t) => t.id === toolId)
-  return {
-    toolId,
-    ok: toolId !== 'T05',
-    code: toolId === 'T05' ? 504 : 200,
-    latency: Math.round(120 + Math.random() * 380),
-    request: params,
-    response: toolId === 'T05'
-      ? { error: 'UPSTREAM_TIMEOUT', message: '派单服务响应超时，已回滚，未写入正式数据' }
-      : { code: 200, data: { source: tool?.module, scope: tool?.scope, count: Math.floor(Math.random() * 8) + 1, sample: tool?.result } }
-  }
+/* ================= Agent 中心 =================
+ * 后端暂未提供 Agent / 工具 / 工作流 / 知识库的配置与执行接口。
+ * - 预设列表（agents/tools/workflows）仅作为前端静态配置展示，不代表后端已保存的配置；
+ * - 保存 / 测试 / 发布 / 检索 / 上传等操作一律显式失败，禁止伪造成功、随机结果或本地保存。
+ */
+function unsupported(feature) {
+  const err = new Error(`${feature}：后端暂未提供该接口，本次操作未保存、未执行`)
+  err.code = 'UNSUPPORTED'
+  return err
 }
-export async function getWorkflows() { await wait(200); return clone(db.workflows) }
-export async function saveWorkflow(flow) { await wait(450); return { ...flow, message: '工作流已保存并发布' } }
-export async function getKnowledge() { await wait(220); return { docs: clone(db.knowledgeDocs), chunks: clone(db.knowledgeChunks) } }
-export async function searchKnowledge(query, role) {
-  await wait(500)
-  const q = query.toLowerCase()
-  const hits = db.knowledgeChunks
-    .filter((c) => c.roles.includes(role))
-    .filter((c) => !q || c.text.includes(query) || c.doc.includes(query) || c.clause.includes(query) || ['结算', '周期', '面积', '扣减', '复核', '派单', '单价'].some((k) => query.includes(k)))
-  return hits.slice(0, 3)
-}
-export async function getAgentMonitor() {
-  await wait(260)
-  return {
-    agents: clone(db.agents), logs: clone(db.agentLogs), sessions: clone(db.sessions),
-    totals: { calls: 5226, successRate: 98.2, avgLatency: 2.6, tokens: 3892000, toolCalls: 18642, failures: 58 }
-  }
-}
-export async function getCockpitSessions() { await wait(150); return clone(db.sessions) }
 
-export function quickSearch(keyword) {
-  const k = (keyword || '').trim().toLowerCase()
-  if (!k) return []
-  return db.quickSearchIndex
-    .filter((i) => i.name.toLowerCase().includes(k) || i.id.toLowerCase().includes(k) || i.meta.includes(k))
-    .slice(0, 8)
-}
+export async function getAgents() { await wait(120); return clone(db.agents) }
+export async function getTools() { await wait(120); return clone(db.tools) }
+export async function getWorkflows() { await wait(120); return clone(db.workflows) }
+export async function saveAgent() { throw unsupported('保存 Agent 配置') }
+export async function testTool() { throw unsupported('工具调用测试') }
+export async function saveWorkflow() { throw unsupported('保存并发布工作流') }
+export async function getKnowledge() { throw unsupported('读取知识库文档') }
+export async function searchKnowledge() { throw unsupported('知识库检索') }
 
 /* ==========================================================================
  * 系统管理真实数据访问层（S10.2）
  * --------------------------------------------------------------------------
  * 约束：
- *   - 仅新增真实 Service，不替换 getSystemData() / getAgentMonitor()；
+ *   - 仅新增真实 Service；getSystemData()/getAgentMonitor() 等纯 mock 聚合接口已移除；
  *   - 列表统一返回 { list, total }，total 为 null 表示后端未提供总数（不伪造）；
  *   - 服务端分页：把 pageNum/pageSize 原样交给后端，不在前端 slice 模拟；
  *   - 保留原始请求错误，不把 403 转成功，不 catch 后返回 mock；

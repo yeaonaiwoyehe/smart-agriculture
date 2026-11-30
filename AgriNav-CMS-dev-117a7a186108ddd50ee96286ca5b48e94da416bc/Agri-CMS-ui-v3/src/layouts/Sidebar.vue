@@ -35,7 +35,6 @@
           >
             <el-icon class="nav-icon" :size="16"><component :is="icons[item.icon]" /></el-icon>
             <span class="nav-label">{{ item.title }}</span>
-            <span v-if="badges[item.key]" class="nav-badge">{{ badges[item.key] }}</span>
           </router-link>
         </div>
       </div>
@@ -47,12 +46,13 @@
           <div class="role-avatar">{{ roleMeta.user.slice(0, 1) }}</div>
           <div class="role-info">
             <div class="role-name">{{ roleMeta.user }} · {{ roleMeta.short }}</div>
-            <div class="role-scope">{{ roleMeta.scope }}</div>
+            <div class="role-scope">预览 · {{ roleMeta.scope }}</div>
           </div>
           <el-icon v-if="!collapsed" :size="12" style="margin-left: auto; opacity: 0.6"><ArrowUp /></el-icon>
         </div>
         <template #dropdown>
           <el-dropdown-menu>
+            <el-dropdown-item disabled>仅预览界面角色，不影响真实账号权限与数据范围</el-dropdown-item>
             <el-dropdown-item v-for="r in roleOptions" :key="r.value" :command="r.value">
               {{ r.name }} · {{ r.scope }}
             </el-dropdown-item>
@@ -74,7 +74,7 @@ import { menuGroups } from '@/router'
 
 const store = useAppStore()
 const route = useRoute()
-const { sidebarCollapsed: collapsed, navBadges: badges, roleMeta } = storeToRefs(store)
+const { sidebarCollapsed: collapsed, roleMeta } = storeToRefs(store)
 const roleOptions = computed(() => store.roleOptions)
 const icons = Icons
 
@@ -143,8 +143,9 @@ function toggleGroup(label) {
 
 function changeRole(role) {
   if (role === store.role) return
+  // 仅切换界面预览角色，不修改 Token、后端角色或真实数据范围
   store.setRole(role)
-  ElMessage.success(`已切换为「${store.roleMeta.name}」，数据范围：${store.roleMeta.scope}`)
+  ElMessage.info(`已切换界面预览角色：${store.roleMeta.name}（不影响真实账号权限与数据范围）`)
 }
 </script>
 

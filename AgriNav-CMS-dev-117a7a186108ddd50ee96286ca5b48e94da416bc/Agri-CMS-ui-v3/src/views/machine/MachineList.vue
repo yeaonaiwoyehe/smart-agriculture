@@ -11,15 +11,25 @@
       </template>
     </PageHeader>
 
+    <el-alert v-if="baseError" type="error" :closable="false" show-icon class="mt-3" :title="baseError">
+      <template #default><el-button size="small" type="primary" @click="retryBase">重试</el-button></template>
+    </el-alert>
+    <el-alert v-if="!baseError && machineTruncated" type="warning" :closable="false" show-icon class="mt-3"
+      title="农机数据未完整加载，统计仅基于已加载部分"
+      :description="`后端总数 ${machineTotal} 台，已加载 ${allMachines.length} 台`" />
+
     <div class="grid cols-4">
-      <StatCard label="农机总数" :value="stats.total" unit="台" icon="Van" foot="含合作农机 2 台" />
-      <StatCard label="在线率" :value="stats.onlineRate" unit="%" icon="Connection" tone="blue" :foot="`在线 ${stats.online} 台`" />
-      <StatCard label="作业中" :value="stats.working" unit="台" icon="VideoPlay" foot="实时回传作业轨迹" />
-      <StatCard label="待机 / 离线" :value="stats.idle" unit="台" icon="Warning" tone="red" foot="含维修 1 台" />
+      <StatCard label="农机总数" :value="baseError ? '—' : machineTotal" unit="台" icon="Van" foot="后端分页总数" />
+      <StatCard label="已上架" :value="stats.listed" unit="台" icon="CircleCheck" tone="blue" foot="上架/下架为业务状态，不等同于在线" />
+      <StatCard label="在线台数" value="暂无数据" unit="" icon="Connection" foot="后端暂无在线状态接口" />
+      <StatCard label="作业状态" value="暂无数据" unit="" icon="VideoPlay" tone="amber" foot="后端暂无实时作业状态接口" />
     </div>
 
     <el-tabs v-model="tab" class="mt-3">
       <el-tab-pane label="农机档案" name="machines">
+        <el-alert v-if="tableError" type="error" :closable="false" show-icon class="mb-2" :title="tableError">
+          <template #default><el-button size="small" type="primary" @click="loadTable">重试</el-button></template>
+        </el-alert>
         <div class="filter-bar">
           <el-input
             v-model="keyword"
@@ -35,8 +45,8 @@
           <el-select v-model="district" placeholder="片区" style="width: 118px">
             <el-option v-for="d in districtOptions" :key="d" :label="d" :value="d" />
           </el-select>
-          <el-select v-model="workStatus" placeholder="状态" style="width: 108px">
-            <el-option v-for="s in statusOptions" :key="s" :label="s" :value="s" />
+          <el-select v-model="listing" placeholder="上架状态" style="width: 118px">
+            <el-option v-for="s in listingOptions" :key="s" :label="s" :value="s" />
           </el-select>
           <div class="grow" />
           <span class="filter-hint">共 {{ tableMachines.length }} 台</span>
@@ -54,11 +64,20 @@
             <el-table-column prop="type" label="类型" width="72" />
             <el-table-column prop="district" label="片区" width="82" />
             <el-table-column prop="operatorName" label="关联机手" width="82" />
-            <el-table-column label="在线" width="62">
-              <template #default="{ row }"><StatusTag :status="row.online ? 'online' : 'offline'" /></template>
+            <el-table-column label="在线状态" width="86">
+              <template #default="{ row }">
+                <StatusTag v-if="row.hasOnlineStatus" :status="row.online ? 'online' : 'offline'" />
+                <span v-else class="hint" style="font-size: 11px">暂无数据</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="上架状态" width="80">
+              <template #default="{ row }"><StatusTag :status="row.available ? '已上架' : '已下架'" /></template>
             </el-table-column>
             <el-table-column label="作业状态" width="84">
-              <template #default="{ row }"><StatusTag :status="row.workStatus" /></template>
+              <template #default="{ row }">
+                <StatusTag v-if="row.workStatus" :status="row.workStatus" />
+                <span v-else class="hint" style="font-size: 11px">暂无数据</span>
+              </template>
             </el-table-column>
             <el-table-column label="今日面积" width="76" align="right">
               <template #default="{ row }"><span class="num">{{ row.todayArea }} 亩</span></template>
@@ -128,7 +147,7 @@
 
       <el-tab-pane label="地图分布" name="map">
         <PanelCard title="农机实时分布" :sub="`${allMachines.length} 台农机 · 点击图标查看档案`">
-          <template #extra><span class="tag green">在线 {{ stats.online }} 台</span></template>
+          <template #extra><span class="tag green">已上架 {{ stats.listed }} 台（非在线）</span></template>
           <FarmMap :machines="allMachines" :lands="lands" :height="480" @select-machine="openDetail" />
         </PanelCard>
       </el-tab-pane>
@@ -141,8 +160,10 @@
             <div class="detail-title">{{ detail.code }} · {{ detail.model }}</div>
             <div class="detail-sub">{{ detail.type }} · {{ detail.district }} · 关联机手 {{ detail.operatorName }}</div>
           </div>
-          <StatusTag :status="detail.online ? 'online' : 'offline'" />
-          <StatusTag :status="detail.workStatus" />
+          <StatusTag v-if="detail.hasOnlineStatus" :status="detail.online ? 'online' : 'offline'" />
+          <StatusTag v-else label="在线状态暂无" status="" />
+          <StatusTag :status="detail.available ? '已上架' : '已下架'" />
+          <StatusTag v-if="detail.workStatus" :status="detail.workStatus" />
         </div>
 
         <div class="detail-grid">
@@ -246,14 +267,18 @@ const tab = ref('machines')
 
 const allMachines = ref([])
 const tableMachines = ref([])
+const baseError = ref('')
+const tableError = ref('')
+const machineTotal = ref(0)
+const machineTruncated = ref(false)
 const operators = ref([])
 const lands = ref([])
 const typeOptions = ['全部', '拖拉机', '收割机', '植保机']
 const type = ref('全部')
 const district = ref('全部')
-const workStatus = ref('全部')
+const listing = ref('全部')
+const listingOptions = ['全部', '已上架', '已下架']
 const keyword = ref('')
-const statusOptions = ['全部', '作业中', '待机', '离线', '维修']
 const page = ref(1)
 const pageSize = ref(6)
 
@@ -267,13 +292,9 @@ const COLLAB = ['NJ-004', 'NJ-008']
 
 const stats = computed(() => {
   const total = allMachines.value.length
-  const online = allMachines.value.filter((m) => m.online).length
   return {
     total,
-    online,
-    onlineRate: total ? +((online / total) * 100).toFixed(1) : 0,
-    working: allMachines.value.filter((m) => m.workStatus === '作业中').length,
-    idle: allMachines.value.filter((m) => ['待机', '离线', '维修'].includes(m.workStatus)).length
+    listed: allMachines.value.filter((m) => m.available).length
   }
 })
 const districtOptions = computed(() => ['全部', ...new Set(allMachines.value.map((m) => m.district))])
@@ -290,13 +311,18 @@ const posText = (pos) => (Array.isArray(pos) && pos.length >= 2 ? `${pos[0]}, ${
 
 async function loadBase() {
   loading.value = true
+  baseError.value = ''
   // 三个数据源互不依赖：用 allSettled，避免机手/地块接口不可用时拖垮整页农机档案
   const [ms, ops, ls] = await Promise.allSettled([listMachines(), listOperators(), listLands()])
   if (ms.status === 'fulfilled') {
     allMachines.value = ms.value || []
+    machineTotal.value = ms.value?.__total ?? allMachines.value.length
+    machineTruncated.value = !!ms.value?.__truncated
   } else {
     allMachines.value = []
-    ElMessage.error(`农机列表加载失败：${ms.reason?.message || '未知错误'}`)
+    machineTotal.value = 0
+    machineTruncated.value = false
+    baseError.value = `农机列表加载失败：${ms.reason?.message || '未知错误'}`
   }
   if (ops.status === 'fulfilled') {
     operators.value = ops.value || []
@@ -310,24 +336,32 @@ async function loadBase() {
   loading.value = false
 }
 async function loadTable() {
+  tableError.value = ''
   try {
-    tableMachines.value = await listMachines({
+    const rows = await listMachines({
       type: type.value,
       district: district.value,
-      status: workStatus.value,
       keyword: keyword.value.trim()
     })
+    // 上架/下架是真实业务状态；在线/作业状态后端未提供，不参与筛选
+    tableMachines.value = listing.value === '全部'
+      ? rows
+      : rows.filter((m) => (listing.value === '已上架' ? m.available : !m.available))
   } catch (e) {
     tableMachines.value = []
-    ElMessage.error(`农机档案加载失败：${e.message}`)
+    tableError.value = `农机档案加载失败：${e.message}`
   }
   page.value = 1
+}
+async function retryBase() {
+  await loadBase()
+  await loadTable()
 }
 onMounted(async () => {
   await loadBase()
   await loadTable()
 })
-watch([type, district, workStatus], loadTable)
+watch([type, district, listing], loadTable)
 
 async function openDetail(row) {
   if (!row) return

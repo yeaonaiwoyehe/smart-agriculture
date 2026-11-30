@@ -12,8 +12,15 @@
       </template>
     </PageHeader>
 
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon class="mt-3" :title="loadError.message">
+      <template #default><el-button size="small" type="primary" @click="loadLands">重试</el-button></template>
+    </el-alert>
+    <el-alert v-if="!loadError && landTruncated" type="warning" :closable="false" show-icon class="mt-3"
+      title="地块数据未完整加载，列表与统计仅基于已加载部分"
+      :description="`后端总数 ${landTotal} 块，已加载 ${lands.length} 块`" />
+
     <div class="grid cols-4">
-      <StatCard label="地块总数" :value="lands.length" unit="块" icon="MapLocation" foot="一地一码主数据" />
+      <StatCard label="地块总数" :value="loadError ? '—' : landTotal" unit="块" icon="MapLocation" foot="后端分页总数" />
       <StatCard label="总面积" :value="totalArea" unit="亩" icon="DataLine" foot="矢量边界核算面积" />
       <StatCard label="一地一码覆盖率" :value="codeRate" unit="%" icon="CircleCheck" foot="全部地块已赋码" />
       <StatCard label="待作业地块" :value="pendingCount" unit="块" icon="Warning" tone="amber" foot="需纳入下一轮派单" />
@@ -234,6 +241,9 @@ import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const lands = ref([])
 const loading = ref(false)
+const loadError = ref(null)
+const landTotal = ref(0)
+const landTruncated = ref(false)
 const keyword = ref('')
 const district = ref('全部')
 const crop = ref('全部')
@@ -275,11 +285,17 @@ const pagedLands = computed(() => filtered.value.slice((page.value - 1) * pageSi
 
 async function loadLands() {
   loading.value = true
+  loadError.value = null
   try {
-    lands.value = await listLands()
+    const rows = await listLands()
+    lands.value = rows
+    landTotal.value = rows.__total ?? rows.length
+    landTruncated.value = !!rows.__truncated
   } catch (e) {
     lands.value = []
-    ElMessage.error(`地块列表加载失败：${e.message}`)
+    landTotal.value = 0
+    landTruncated.value = false
+    loadError.value = { message: `地块列表加载失败：${e.message}` }
   } finally {
     loading.value = false
   }
@@ -307,12 +323,20 @@ async function openDetail(row) {
   detailLoading.value = true
   try {
     detail.value = await getLand(row.id)
-    const orders = await listWorkorders().catch(() => [])
-    landOrders.value = orders.filter((w) => w.landId === row.id)
   } catch (e) {
     detail.value = null
     landOrders.value = []
+    detailLoading.value = false
     ElMessage.error(`地块详情加载失败：${e.message}`)
+    return
+  }
+  // 关联作业单是辅助数据：失败时明确提示，不能显示成“没有关联作业单”
+  try {
+    const orders = await listWorkorders()
+    landOrders.value = orders.filter((w) => w.landId === row.id)
+  } catch (e) {
+    landOrders.value = []
+    ElMessage.warning(`关联作业单加载失败（不影响地块基本信息）：${e.message}`)
   } finally {
     detailLoading.value = false
   }

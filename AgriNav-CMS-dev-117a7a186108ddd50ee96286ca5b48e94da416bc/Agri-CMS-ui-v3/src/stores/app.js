@@ -49,7 +49,7 @@ export const useAppStore = defineStore('app', {
     searchOpen: false,
     assistantOpen: false,
     assistantAgent: 'MA-05',
-    navBadges: { workorders: 3, dispatch: 4, system: 1 },
+    // 侧边栏不展示待办数字：后端暂无对应统计接口，避免使用硬编码假数据
 
     // --- 兼容同事的旧框架基础状态 ---
     device: 'desktop',

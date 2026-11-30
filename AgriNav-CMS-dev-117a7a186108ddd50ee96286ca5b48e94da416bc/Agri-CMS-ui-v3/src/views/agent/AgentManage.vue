@@ -8,15 +8,17 @@
     >
       <template #actions>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="createOpen = true">新建 Agent</el-button>
+        <el-tooltip content="后端暂未提供 Agent 配置接口" placement="bottom">
+          <span><el-button type="primary" :icon="Plus" disabled>新建 Agent</el-button></span>
+        </el-tooltip>
       </template>
     </PageHeader>
 
     <div class="grid cols-4">
-      <StatCard label="Agent 总数" :value="list.length" unit="个" icon="Cpu" foot="覆盖 5 类业务场景" />
-      <StatCard label="运行中" :value="runningCount" unit="个" icon="VideoPlay" tone="blue" foot="灰度 1 个" />
-      <StatCard label="累计调用" :value="totalCalls.toLocaleString()" unit="次" icon="DataLine" :delta="12.6" foot="较上周" />
-      <StatCard label="平均成功率" value="97.4" unit="%" icon="CircleCheck" tone="amber" foot="失败主要来自工具超时" />
+      <StatCard label="预设 Agent" :value="list.length" unit="个" icon="Cpu" foot="前端预设配置，后端暂无 Agent 配置接口" />
+      <StatCard label="运行中" value="—" unit="" icon="VideoPlay" tone="blue" foot="后端无 Agent 运行状态接口" />
+      <StatCard label="累计调用" value="—" unit="" icon="DataLine" foot="后端无调用统计接口" />
+      <StatCard label="平均成功率" value="—" unit="" icon="CircleCheck" tone="amber" foot="后端无调用统计接口" />
     </div>
 
     <div class="grid cols-3 mt-3">
@@ -33,21 +35,14 @@
         <div class="agent-tools">
           <span v-for="t in toolNames(a.tools)" :key="t" class="tag no-dot gray" style="font-size: 10px; height: 20px">{{ t }}</span>
         </div>
-        <div class="agent-metrics">
-          <div class="agent-metric"><div class="v num">{{ a.calls.toLocaleString() }}</div><div class="l">调用次数</div></div>
-          <div class="agent-metric"><div class="v num">{{ a.successRate }}%</div><div class="l">成功率</div></div>
-          <div class="agent-metric"><div class="v num">{{ a.latency }}s</div><div class="l">平均响应</div></div>
-          <div class="agent-metric"><div class="v num">{{ (a.tokens / 1000).toFixed(0) }}k</div><div class="l">Token</div></div>
-        </div>
+        <div class="hint" style="font-size: 11px; margin-top: 8px">调用次数 / 成功率 / 响应耗时 / Token 统计后端暂未提供。</div>
         <div class="agent-foot">
           <el-button size="small" @click="openConfig(a)">配置</el-button>
           <el-button size="small" text @click="openRuns(a)">运行记录</el-button>
           <span style="flex: 1" />
-          <el-switch
-            :model-value="a.status === '运行中'"
-            size="small"
-            @change="(v) => toggle(a, v)"
-          />
+          <el-tooltip content="后端无 Agent 运行状态接口，无法启停" placement="top">
+            <el-switch :model-value="a.status === '运行中'" size="small" disabled />
+          </el-tooltip>
         </div>
       </div>
     </div>
@@ -113,7 +108,7 @@
     </el-drawer>
 
     <el-drawer v-model="runsOpen" :title="`${runAgent?.id} 运行记录`" size="640px">
-      <el-table :data="runs" size="small">
+      <el-table :data="runs" size="small" empty-text="后端暂无 Agent 运行记录接口">
         <el-table-column prop="at" label="时间" width="130" />
         <el-table-column prop="user" label="调用人" width="80" />
         <el-table-column prop="question" label="问题 / 任务" show-overflow-tooltip />
@@ -126,57 +121,36 @@
         <el-table-column prop="toolCalls" label="工具" width="56" />
       </el-table>
     </el-drawer>
-
-    <el-dialog v-model="createOpen" title="新建 Agent" width="480px">
-      <el-form label-position="top">
-        <el-form-item label="名称"><el-input v-model="newAgent.name" placeholder="如：地块巡查 Agent" /></el-form-item>
-        <el-form-item label="职责描述"><el-input v-model="newAgent.desc" type="textarea" :rows="2" /></el-form-item>
-        <el-form-item label="模型">
-          <el-select v-model="newAgent.model" style="width: 100%">
-            <el-option label="GLM-4.5-Air" value="GLM-4.5-Air" />
-            <el-option label="Qwen2.5-32B" value="Qwen2.5-32B" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="createOpen = false">取消</el-button>
-        <el-button type="primary" @click="createAgent">创建</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { Plus, Refresh } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { getAgents, getTools, getAgentMonitor, saveAgent } from '@/services/api'
+import { ElMessage } from 'element-plus'
+import { getAgents, getTools, saveAgent } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 
 const list = ref([])
 const tools = ref([])
-const logs = ref([])
+const runs = ref([])
 const configOpen = ref(false)
 const runsOpen = ref(false)
-const createOpen = ref(false)
 const saving = ref(false)
 const tab = ref('base')
 const form = reactive({})
 const runAgent = ref(null)
-const newAgent = reactive({ name: '', desc: '', model: 'GLM-4.5-Air' })
 
-const runningCount = computed(() => list.value.filter((a) => a.status === '运行中').length)
-const totalCalls = computed(() => list.value.reduce((s, a) => s + a.calls, 0))
-const runs = computed(() => logs.value.filter((l) => l.agent === runAgent.value?.id))
 const toolNames = (ids) => ids.map((id) => tools.value.find((t) => t.id === id)?.name || id)
 
 async function load() {
-  const [a, t, m] = await Promise.all([getAgents(), getTools(), getAgentMonitor()])
+  const [a, t] = await Promise.all([getAgents(), getTools()])
   list.value = a
   tools.value = t
-  logs.value = m.logs
+  // 后端无 Agent 运行记录接口，运行记录保持为空，不展示示例日志
+  runs.value = []
 }
 onMounted(load)
 
@@ -192,52 +166,13 @@ function openRuns(a) {
 async function save() {
   saving.value = true
   try {
-    const res = await saveAgent({ ...form })
-    const idx = list.value.findIndex((a) => a.id === form.id)
-    if (idx >= 0) list.value[idx] = { ...list.value[idx], ...form }
-    configOpen.value = false
-    ElMessage.success(res.message)
+    await saveAgent({ ...form })
+    ElMessage.warning('后端暂未提供 Agent 配置接口，本次修改未保存')
+  } catch (err) {
+    ElMessage.error(err?.message || '保存失败：后端暂未提供 Agent 配置接口')
   } finally {
     saving.value = false
   }
-}
-async function toggle(a, v) {
-  const next = v ? '运行中' : '停用'
-  try {
-    await ElMessageBox.confirm(
-      `${v ? '启用' : '停用'} ${a.id} ${a.name}？停用后该 Agent 将无法被业务页面调用。`,
-      '变更 Agent 状态',
-      { type: 'warning', confirmButtonText: '确认变更', cancelButtonText: '取消' }
-    )
-    a.status = next
-    ElMessage.success(`已${v ? '启用' : '停用'} ${a.name}`)
-  } catch {
-    a.status = v ? '停用' : '运行中'
-  }
-}
-function createAgent() {
-  if (!newAgent.name.trim()) return ElMessage.warning('请填写 Agent 名称')
-  list.value.push({
-    id: `MA-0${list.value.length + 1}`,
-    name: newAgent.name,
-    type: '自定义',
-    status: '停用',
-    model: newAgent.model,
-    temperature: 0.3,
-    scope: '本片区 / 全公司',
-    desc: newAgent.desc || '新建自定义 Agent',
-    tools: [],
-    prompt: '',
-    calls: 0,
-    successRate: 0,
-    latency: 0,
-    tokens: 0,
-    updatedAt: '2026-11-23 10:00'
-  })
-  createOpen.value = false
-  newAgent.name = ''
-  newAgent.desc = ''
-  ElMessage.success('Agent 已创建，默认停用，请完成配置后启用')
 }
 </script>
 

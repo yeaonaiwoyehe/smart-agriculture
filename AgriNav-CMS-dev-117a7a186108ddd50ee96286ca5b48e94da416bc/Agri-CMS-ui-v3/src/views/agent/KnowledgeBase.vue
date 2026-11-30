@@ -8,15 +8,27 @@
     >
       <template #actions>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
-        <el-button type="primary" :icon="Upload" @click="uploadOpen = true">上传文档</el-button>
+        <el-tooltip content="后端暂未提供知识库管理接口" placement="bottom">
+          <span><el-button type="primary" :icon="Upload" disabled>上传文档</el-button></span>
+        </el-tooltip>
       </template>
     </PageHeader>
 
-    <div class="grid cols-4">
-      <StatCard label="知识文档" :value="docs.length" unit="份" icon="Collection" foot="3 个知识域" />
-      <StatCard label="知识切片" :value="totalChunks" unit="段" icon="Files" tone="blue" foot="按 512 token 切分" />
-      <StatCard label="已向量化" :value="vectorized" unit="份" icon="CircleCheck" foot="向量库：Milvus" />
-      <StatCard label="处理中" :value="docs.length - vectorized" unit="份" icon="Loading" tone="amber" foot="预计 2 分钟内完成" />
+    <el-alert
+      v-if="unavailable"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="mt-3"
+      title="后端暂未提供知识库文档、检索与向量化管理接口"
+      description="本页不展示示例文档、不伪造检索命中或向量化成功，相关能力待后端接口补充后开放。"
+    />
+
+    <div class="grid cols-4 mt-3">
+      <StatCard label="知识文档" :value="docs.length" unit="份" icon="Collection" foot="后端暂无知识库接口" />
+      <StatCard label="知识切片" :value="totalChunks" unit="段" icon="Files" tone="blue" foot="后端暂无知识库接口" />
+      <StatCard label="已向量化" :value="vectorized" unit="份" icon="CircleCheck" foot="后端暂无向量化接口" />
+      <StatCard label="处理中" :value="docs.length - vectorized" unit="份" icon="Loading" tone="amber" foot="后端暂无处理队列接口" />
     </div>
 
     <div class="kb-grid mt-3">
@@ -75,6 +87,7 @@
           </div>
           <el-input v-model="query" type="textarea" :rows="3" placeholder="例如：质量不达标如何扣减？" />
           <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" :loading="searching" @click="doSearch">检索知识库</el-button>
+          <div class="hint" style="font-size: 10.5px; margin-top: 6px">后端暂未提供知识库检索接口，检索将返回明确的不可用提示。</div>
 
           <div v-if="hits.length" class="kb-hits">
             <div class="hint" style="font-size: 10.5px; margin-bottom: 6px">命中 {{ hits.length }} 条切片（已按角色过滤）</div>
@@ -89,7 +102,7 @@
             </div>
           </div>
           <div v-else-if="searched" class="empty" style="padding: 24px 6px; font-size: 11.5px">
-            当前权限范围内没有命中，请更换问法或联系管理员补充文档。
+            后端暂未提供知识库检索接口，未返回任何检索结果（不展示示例条款）。
           </div>
           <div v-else class="hint" style="font-size: 11px; line-height: 1.7; margin-top: 10px">
             检索结果只用于问答引用；结算金额、面积等数值仍由业务接口返回，模型不得自行推算。
@@ -98,59 +111,26 @@
       </div>
     </div>
 
-    <el-dialog v-model="uploadOpen" title="上传知识文档" width="520px">
-      <el-form label-position="top">
-        <el-form-item label="文档">
-          <el-upload drag :auto-upload="false" :limit="1" :on-change="onFile" style="width: 100%">
-            <el-icon :size="28" style="color: var(--brand-500)"><UploadFilled /></el-icon>
-            <div style="font-size: 12px; margin-top: 6px">拖拽 PDF / Word / TXT 到此处，或点击选择</div>
-          </el-upload>
-        </el-form-item>
-        <el-form-item label="知识分类">
-          <el-select v-model="uploadForm.category" style="width: 100%">
-            <el-option v-for="c in categories.slice(1)" :key="c" :value="c" :label="c" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="可见角色">
-          <el-checkbox-group v-model="uploadForm.roles">
-            <el-checkbox value="admin">管理员</el-checkbox>
-            <el-checkbox value="leader">生产队长</el-checkbox>
-            <el-checkbox value="finance">财务</el-checkbox>
-          </el-checkbox-group>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="uploadOpen = false">取消</el-button>
-        <el-button type="primary" @click="confirmUpload">上传并向量化</el-button>
-      </template>
-    </el-dialog>
-
     <el-drawer v-model="versionOpen" :title="`版本历史 · ${currentDoc?.name}`" size="440px">
-      <el-timeline>
-        <el-timeline-item v-for="(v, i) in versions" :key="i" :timestamp="v.at" :type="i === 0 ? 'primary' : ''">
-          <div class="strong" style="font-size: 12px">{{ v.version }}</div>
-          <div class="hint" style="font-size: 11px">{{ v.note }} · {{ v.user }}</div>
-        </el-timeline-item>
-      </el-timeline>
+      <el-empty description="后端暂未提供文档版本历史接口" />
     </el-drawer>
 
     <el-dialog v-model="permOpen" :title="`知识权限 · ${currentDoc?.name}`" width="420px">
-      <div class="hint" style="font-size: 11.5px; margin-bottom: 8px">未勾选的角色在检索时不会召回该文档切片。</div>
-      <el-checkbox-group v-model="permRoles">
+      <el-alert type="warning" :closable="false" show-icon title="后端暂未提供知识权限维护接口，无法保存权限变更" />
+      <el-checkbox-group v-model="permRoles" style="margin-top: 10px">
         <el-checkbox value="admin" style="display: block; margin: 6px 0">公司管理员</el-checkbox>
         <el-checkbox value="leader" style="display: block; margin: 6px 0">片区生产队长</el-checkbox>
         <el-checkbox value="finance" style="display: block; margin: 6px 0">财务人员</el-checkbox>
       </el-checkbox-group>
       <template #footer>
-        <el-button @click="permOpen = false">取消</el-button>
-        <el-button type="primary" @click="savePerm">保存权限</el-button>
+        <el-button @click="permOpen = false">关闭</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores/app'
@@ -169,13 +149,11 @@ const query = ref('')
 const hits = ref([])
 const searching = ref(false)
 const searched = ref(false)
-const uploadOpen = ref(false)
+const unavailable = ref(false)
 const versionOpen = ref(false)
 const permOpen = ref(false)
 const currentDoc = ref(null)
 const permRoles = ref([])
-const uploadForm = reactive({ category: '公开制度', roles: ['admin', 'leader', 'finance'] })
-const pendingFile = ref(null)
 let vecTimer = null
 
 const categories = ['全部', '公开制度', '内部管理办法', '结算与单价规则']
@@ -188,19 +166,22 @@ const visibleCategories = computed(() => {
   const set = new Set(chunks.value.filter((c) => c.roles.includes(store.role)).map((c) => c.category))
   return [...set].join('、') || '无'
 })
-const versions = computed(() => [
-  { version: currentDoc.value?.version || 'V1.0', at: currentDoc.value?.updatedAt || '2026-11-01', note: '当前生效版本，已完成向量化', user: currentDoc.value?.uploader },
-  { version: 'V1.0', at: '2026-09-12', note: '首次上传并切片', user: '王建民' },
-  { version: 'V0.9', at: '2026-08-20', note: '草稿版本，未生效', user: '王建民' }
-])
 
 const roleName = (r) => ({ admin: '管理员', leader: '队长', finance: '财务' }[r] || r)
 const relevance = (i) => 96 - i * 4
 
 async function load() {
-  const d = await getKnowledge()
-  docs.value = d.docs
-  chunks.value = d.chunks
+  try {
+    const d = await getKnowledge()
+    docs.value = d.docs
+    chunks.value = d.chunks
+    unavailable.value = false
+  } catch {
+    // 后端无知识库接口：保持空态并明确提示，不使用 mock 文档
+    docs.value = []
+    chunks.value = []
+    unavailable.value = true
+  }
 }
 onMounted(load)
 
@@ -210,37 +191,13 @@ async function doSearch() {
   try {
     hits.value = await searchKnowledge(query.value, store.role)
     searched.value = true
+  } catch (err) {
+    hits.value = []
+    searched.value = true
+    ElMessage.warning(err?.message || '知识库检索暂不可用：后端暂未提供检索接口')
   } finally {
     searching.value = false
   }
-}
-function onFile(file) {
-  pendingFile.value = file
-}
-function confirmUpload() {
-  if (!pendingFile.value) return ElMessage.warning('请选择要上传的文档')
-  const name = pendingFile.value.name
-  const doc = {
-    id: `K${String(docs.value.length + 1).padStart(2, '0')}`,
-    name,
-    category: uploadForm.category,
-    version: 'V1.0',
-    chunks: 0,
-    status: '处理中',
-    updatedAt: '2026-11-23',
-    uploader: store.roleMeta.user,
-    roles: [...uploadForm.roles],
-    size: `${(pendingFile.value.size / 1024).toFixed(0)} KB`
-  }
-  docs.value.unshift(doc)
-  uploadOpen.value = false
-  pendingFile.value = null
-  ElMessage.success('文档已进入解析队列')
-  vecTimer = setTimeout(() => {
-    doc.status = '已向量化'
-    doc.chunks = 24
-    ElMessage.success(`${name} 向量化完成，可被 Agent 检索`)
-  }, 2600)
 }
 function openVersions(doc) {
   currentDoc.value = doc
@@ -251,12 +208,6 @@ function openPerm(doc) {
   permRoles.value = [...doc.roles]
   permOpen.value = true
 }
-function savePerm() {
-  currentDoc.value.roles = [...permRoles.value]
-  permOpen.value = false
-  ElMessage.success('知识权限已更新，检索过滤将在下一次调用生效')
-}
-onBeforeUnmount(() => vecTimer && clearTimeout(vecTimer))
 </script>
 
 <style scoped>

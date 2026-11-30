@@ -6,6 +6,10 @@ import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permission'
 import { useAppStore } from '@/stores/app'
 
+// 无权限提示节流：同一路径 5 秒内只提示一次，避免重复弹窗
+let lastDeniedPath = ''
+let lastDeniedAt = 0
+
 const whiteList = ['/login', '/bind-phone']
 let initPromise = null
 // 会话代数：每次清理会话后自增，用于丢弃“清理过程中仍在飞行”的旧初始化结果。
@@ -157,11 +161,23 @@ router.beforeEach(async (to, _from, next) => {
     await initializeAuthState()
     console.debug('[AUTH-TRACE] beforeEach(guarded): AFTER initializeAuthState')
     const appStore = useAppStore()
+    const permissionStore = usePermissionStore()
     const key = to.meta?.menuKey
     // permissionStore.loaded=false（getRouters 失败）时 canAccess 返回 false，
     // 非白名单业务页一律不放行，防止在无权限数据下进入业务页面。
     console.debug('[AUTH-TRACE] beforeEach(guarded): canAccess check', 'hasMenuKey=', !!key)
     if (key && !appStore.canAccess(key)) {
+      // 无权限：明确提示后回落首页（fail-closed），同路径 5 秒内只提示一次。
+      // 路由不存在由 catch-all 展示 NotFound；接口 403 由请求层/页面错误态处理，三者互不混淆。
+      const now = Date.now()
+      if (lastDeniedPath !== to.fullPath || now - lastDeniedAt > 5000) {
+        // 区分“确实无权限”与“权限数据未加载成功”，避免把加载失败误报成无权限
+        ElMessage.warning(permissionStore.loaded
+          ? '当前账号没有访问该页面的权限'
+          : '权限数据未加载，暂时无法访问该页面，请稍后重试')
+        lastDeniedPath = to.fullPath
+        lastDeniedAt = now
+      }
       console.debug('[AUTH-TRACE] beforeEach(guarded): canAccess FALSE -> /dashboard')
       next({ path: '/dashboard', replace: true })
       return

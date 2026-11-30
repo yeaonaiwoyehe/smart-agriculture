@@ -149,6 +149,12 @@ function confirmBind() {
                         console.error('路由跳转失败:', err)
                       })
                   })
+                  .catch(err => {
+                    // 权限路由生成失败时明确提示，避免用户停留在无反馈的空白状态
+                    console.error('权限路由生成失败:', err)
+                    ElMessage.warning('权限菜单加载失败，请重新登录后重试')
+                    router.push({ path: '/login' }).catch(() => {})
+                  })
               })
           } else {
             ElMessage.error(res.msg || '绑定失败，请重试')

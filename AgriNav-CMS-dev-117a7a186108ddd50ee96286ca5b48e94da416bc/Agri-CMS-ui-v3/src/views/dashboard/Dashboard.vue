@@ -1,7 +1,6 @@
 <template>
   <div class="page" v-loading="loading">
-    <PageHeader title="农业土地与作物种植面积监测系统" code="MP-00" group="运营总览"
-      desc="地块、农机与作业完成情况的真实数据视图。">
+    <PageHeader class="dashboard-head" title="运营总览" desc="地块 · 农机 · 作业数据概览">
       <template #actions>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
         <el-button type="primary" :icon="MagicStick" @click="store.openAssistant('MA-04')">AI 运营分析</el-button>
@@ -119,10 +118,10 @@ function fmtNumber(value, digits = 1) {
   return n.toLocaleString('zh-CN', { maximumFractionDigits: digits })
 }
 
-const landCount = computed(() => (data.value?.lands?.error ? '—' : String(lands.value.length)))
+const landCount = computed(() => (data.value?.lands?.error ? '—' : String(data.value?.lands?.total ?? lands.value.length)))
 const landsFoot = computed(() => {
   if (data.value?.lands?.error) return '不可用'
-  if (data.value?.lands?.truncated) return '已取前 1000 条，实际可能更多'
+  if (data.value?.lands?.truncated) return '数据未完整加载，实际可能更多'
   return '数据范围：当前账号可见地块'
 })
 
@@ -137,7 +136,7 @@ const machineTotalText = computed(() => (data.value?.machines?.error ? '—' : f
 const listedText = computed(() => (data.value?.machines?.error ? '—' : fmtNumber(data.value?.machines?.listedCount, 0)))
 const machineFoot = computed(() => {
   if (data.value?.machines?.error) return data.value.machines.error.message
-  if (data.value?.machines?.truncated) return '已取前 1000 条，实际可能更多'
+  if (data.value?.machines?.truncated) return '数据未完整加载，实际可能更多'
   return '管理员全量 / 其他账号本人'
 })
 
@@ -215,6 +214,10 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* 首页标题区：去掉小标签后收紧垂直间距，标题与右侧操作按钮横向居中对齐 */
+.dashboard-head { margin-bottom: 12px; align-items: center; flex-wrap: wrap; }
+.dashboard-head :deep(.page-title) { font-size: 22px; letter-spacing: -0.1px; }
+.dashboard-head :deep(.page-desc) { margin-top: 4px; }
 .stat-grid { grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
 .quick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .quick-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; transition: border-color .15s; }

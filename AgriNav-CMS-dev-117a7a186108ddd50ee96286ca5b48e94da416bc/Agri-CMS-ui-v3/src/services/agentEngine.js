@@ -1,24 +1,37 @@
 import * as api from '@/services/api'
-import { workorders, agents, tools } from '@/mock'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const toolName = (id) => tools.find((t) => t.id === id)?.name || id
-const fmt = (n, d = 1) => Number(n).toFixed(d)
+
+// 工具展示名：仅用于执行步骤 UI，后端暂无 Agent 工具配置接口，元数据待补充。
+// 不再从 mock/tools 读取，避免把示例工具配置当成真实配置。
+const TOOL_NAMES = {
+  T01: '查询地块',
+  T02: '查询农机信息',
+  T03: '查询待作业任务',
+  T04: '查询历史作业效率',
+  T05: '创建调度建议',
+  T06: '查询作业单',
+  T07: '查询异常记录',
+  T08: '查询结算单',
+  T09: '查询统计报表',
+  T10: '检索制度知识库'
+}
+const toolName = (id) => TOOL_NAMES[id] || id
 
 export const QUICK_ASKS = {
-  'MA-01': ['为河东片区生成今日派单建议', '哪些农机目前闲置？', '批量生成明日调度方案'],
-  'MA-02': ['研判 ZY-20261123-002 为什么面积偏小', '最近有哪些超界作业？', '解释异常停留的判定依据'],
-  'MA-03': ['合作农机的结算周期是多久？', '质量不达标如何扣减？', '跨片区调度需要谁确认？'],
-  'MA-04': ['本月哪个片区作业效率最高？', '最近七天作业面积变化', '哪些任务存在超期风险？'],
-  'MA-05': ['汇总本周异常并生成复核清单', '生成本周运营简报', '协调调度与结算待办']
+  'MA-01': ['当前有哪些可接单作业需求？', '如何查看调度看板？', '派单建议为什么需要后端补接口？'],
+  'MA-02': ['最近有哪些疑似异常轨迹？', '这条轨迹的面积差异怎么看？', '哪些轨迹还未完成复核？'],
+  'MA-03': ['制度知识库当前可用吗？', '为什么检索不到制度条款？'],
+  'MA-04': ['当前作业完成率与用户活跃率', '哪些作业需求已超期？', '地块总面积与有效轨迹数'],
+  'MA-05': ['汇总待复核与待确认结算', '当前运营待办概览', '协调调度与结算待办']
 }
 
 const AGENT_GREETING = {
-  'MA-01': '我是调度建议 Agent。我会结合待作业地块、农机实时位置与历史效率生成派单建议，所有派单都需要你确认后才会执行。',
+  'MA-01': '我是调度建议 Agent。后端暂未提供农机实时位置、机手档案与历史效率的关联接口，我目前只能列出可接单作业需求，无法生成匹配建议，也不会伪造方案。',
   'MA-02': '我是异常研判 Agent。我只会基于轨迹点位、边界与核算结果解释异常，不会估算面积或直接修改复核状态。',
-  'MA-03': '我是制度与口径问答 Agent。回答会标注制度名称、版本与条款号，并只检索你有权限访问的知识域。',
-  'MA-04': '我是数据分析 Agent。所有数字来自统计接口，我会标注统计区间与口径。',
-  'MA-05': '我是综合运营 Agent。我可以编排调度、核算、结算等多个工具完成复杂任务，写操作会先请你确认。'
+  'MA-03': '我是制度与口径问答 Agent。后端暂未提供知识库检索接口，我无法给出来自制度原文的条款引用，也不会用示例内容冒充检索结果。',
+  'MA-04': '我是数据分析 Agent。只展示后端统计接口真实返回的指标；片区排行、7 日趋势等后端未提供的维度会明确标注暂不可用。',
+  'MA-05': '我是综合运营 Agent。可汇总有效轨迹、复核申请与结算待确认项；异常/待复核判定后端未提供，不会估算。'
 }
 
 export function agentGreeting(agentId) {
@@ -32,32 +45,28 @@ function plan(agentId, message, role) {
   ]
   const tail = {
     'MA-01': [
-      { text: '查询待作业地块 T03', status: 'pending' },
-      { text: '查询农机实时位置与作业状态 T02', status: 'pending' },
-      { text: '查询近 30 天历史作业效率 T04', status: 'pending' },
-      { text: '综合时限、距离与效率生成调度建议', status: 'pending' }
+      { text: '查询待接单作业需求 T03', status: 'pending' },
+      { text: '确认后端能力边界（无农机位置/效率接口）', status: 'pending' },
+      { text: '返回可接单需求与能力说明', status: 'pending' }
     ],
     'MA-02': [
-      { text: '查询作业单与轨迹 T06', status: 'pending' },
-      { text: '查询异常记录与扣减项 T07', status: 'pending' },
-      { text: '定位异常轨迹点位并比对地块边界', status: 'pending' },
-      { text: '生成可追溯的异常研判结论', status: 'pending' }
+      { text: '查询有效轨迹与面积 T06', status: 'pending' },
+      { text: '检查后端异常判定结果 T07', status: 'pending' },
+      { text: '比对面积并生成可追溯说明', status: 'pending' }
     ],
     'MA-03': [
-      { text: '计算可访问知识域（服务端权限过滤）', status: 'pending' },
-      { text: '检索制度知识库 T10', status: 'pending' },
-      { text: '提取原文片段与条款号', status: 'pending' }
+      { text: '检查知识库检索接口可用性', status: 'pending' },
+      { text: '返回能力可用性说明（不伪造检索结果）', status: 'pending' }
     ],
     'MA-04': [
-      { text: '解析统计指标、维度与时间区间', status: 'pending' },
-      { text: '调用统计报表接口 T09', status: 'pending' },
-      { text: '生成表格与图表结果', status: 'pending' }
+      { text: '调用统计接口（地块/完成率/活跃率）', status: 'pending' },
+      { text: '返回真实指标与暂不可用维度', status: 'pending' }
     ],
     'MA-05': [
-      { text: '拆解复杂任务为可执行子步骤', status: 'pending' },
-      { text: '查询异常作业单 T07', status: 'pending' },
-      { text: '查询结算待办 T08', status: 'pending' },
-      { text: '汇总生成协同处置清单', status: 'pending' }
+      { text: '查询有效轨迹总数 T06', status: 'pending' },
+      { text: '查询复核申请待办', status: 'pending' },
+      { text: '查询结算待确认 T08', status: 'pending' },
+      { text: '汇总协同处置清单', status: 'pending' }
     ]
   }[agentId] || [{ text: '生成回答', status: 'pending' }]
   return [...base, ...tail]
@@ -92,25 +101,25 @@ export async function runAgent({ agentId, message, role = 'admin', emit = () => 
   await mark(1, 'done', 380)
 
   let reply
-  if (agentId === 'MA-01') reply = await runDispatch(steps, mark, tool, role, message)
-  else if (agentId === 'MA-02') reply = await runAnomaly(steps, mark, tool, role, message)
-  else if (agentId === 'MA-03') reply = await runKnowledge(steps, mark, tool, role, message)
-  else if (agentId === 'MA-04') reply = await runAnalysis(steps, mark, tool, role, message)
-  else reply = await runOrchestrator(steps, mark, tool, role, message)
+  if (agentId === 'MA-01') reply = await runDispatch(steps, mark, tool, message)
+  else if (agentId === 'MA-02') reply = await runAnomaly(steps, mark, tool, message)
+  else if (agentId === 'MA-03') reply = await runKnowledge(steps, mark, tool, message)
+  else if (agentId === 'MA-04') reply = await runAnalysis(steps, mark, tool, message)
+  else reply = await runOrchestrator(steps, mark, tool, message)
 
   emit({ type: 'reply', reply })
   return reply
 }
 
-async function runDispatch(steps, mark, tool, role, message) {
+async function runDispatch(steps, mark, tool, message) {
   // 后端无调度建议/推荐接口，无法基于真实距离与历史效率生成建议。
   // 这里改为读取真实待接单作业需求（FarmWork status=0），如实说明"无匹配建议能力"，
   // 不再用硬编码的建议列表制造"AI 已给出方案"的假象。
   // 查询异常必须向上传递，不能把接口失败误报成“没有可接单需求”。
   const { list: pending } = await api.listTasks({ status: 0 })
-  await tool(2, 'T03', { district: role === 'leader' ? '河东片区' : '全公司', status: '可接单' }, { count: pending.length, sample: pending.slice(0, 3).map((t) => t.landName || t.name) })
+  await tool(2, 'T03', { status: '可接单', scope: '按后端权限' }, { count: pending.length, sample: pending.slice(0, 3).map((t) => t.landName || t.name) })
   await mark(2)
-  await tool(3, 'T02', { district: role === 'leader' ? '河东片区' : '全公司' }, { source: 'agriculturalMachinery' })
+  await tool(3, 'T02', { source: 'agriculturalMachinery' }, { note: '后端无农机实时位置/作业态接口' })
   await mark(3)
   await mark(4, 'done', 600)
 
@@ -140,126 +149,183 @@ async function runDispatch(steps, mark, tool, role, message) {
   }
 }
 
-async function runAnomaly(steps, mark, tool, role, message) {
+async function runAnomaly(steps, mark, tool, message) {
   const idMatch = message.match(/ZY-\d{8}-\d{3}/)
-  const targetId = idMatch ? idMatch[0] : workorders.find((w) => w.status === '异常')?.id
-  const order = await api.getWorkorder(targetId)
-  await tool(2, 'T06', { workorderId: targetId }, { effectiveArea: order?.effectiveArea, gpsArea: order?.gpsArea, points: order?.pointCount })
+  let targetId = idMatch ? idMatch[0] : null
+  if (!targetId) {
+    // 真实轨迹没有“异常”状态字段，只能按后端返回的异常判定结果挑选；为空则取第一条
+    const list = await api.listWorkorders()
+    targetId = (list.find((w) => (w.anomalies || []).length) || list[0])?.id || null
+  }
+  await tool(2, 'T06', { workorderId: targetId }, { found: !!targetId })
   await mark(2)
-  await tool(3, 'T07', { workorderId: targetId, type: '全部' }, { anomalies: order?.anomalies?.length || 0 })
+  if (!targetId) {
+    await mark(3, 'done', 300)
+    await mark(4, 'done', 300)
+    return {
+      content: '当前没有可研判的有效轨迹记录（/effectiveTrajectory 未返回数据）。',
+      steps,
+      artifacts: { links: [{ text: '前往核算列表', route: '/workorders' }] }
+    }
+  }
+  const order = await api.getWorkorder(targetId)
+  await tool(3, 'T07', { workorderId: targetId }, { anomalies: order?.anomalies?.length || 0 })
   await mark(3)
   await mark(4, 'done', 760)
-  await mark(5, 'done', 700)
 
   if (!order) {
-    return { content: '暂时查不到这条作业单记录，请确认单据号。', steps, artifacts: { links: [{ text: '前往核算列表', route: '/workorders' }] } }
+    return { content: '暂时查不到这条轨迹记录，请确认单据号。', steps, artifacts: { links: [{ text: '前往核算列表', route: '/workorders' }] } }
   }
   const a = order.anomalies || []
-  const lines = a.map((x) => `· <b>${x.type}</b>｜${x.at}（第 ${x.point} 个轨迹点）：${x.desc}`).join('<br/>')
-  const content = `作业单 <b>${order.id}</b>（${order.landName}）GPS 轨迹面积 <b>${order.gpsArea} 亩</b>，系统有效面积 <b>${order.effectiveArea} 亩</b>，差异 <b>${order.diffRate}%</b>。<br/>` +
-    (a.length ? `共识别 ${a.length} 处异常：<br/>${lines}<br/>以上判断均来自轨迹点位与地块边界裁剪结果，未做任何模型估算。` : '未发现异常轨迹，面积差异在允许误差范围内。')
+  const show = (v, unit = '') => (v === null || v === undefined || v === '' ? '暂无数据' : `${v}${unit}`)
+  const diff = order.diffRate === null || order.diffRate === undefined ? null : `${order.diffRate}%`
+  const content = `轨迹 <b>${order.id}</b>（${order.landName || '未关联地块'}）GPS 轨迹面积 <b>${show(order.gpsArea, ' 亩')}</b>，有效作业面积 <b>${show(order.effectiveArea, ' 亩')}</b>，差异率 <b>${show(diff)}</b>。<br/>` +
+    (a.length
+      ? `后端返回 ${a.length} 处异常判定：<br/>${a.map((x) => `· <b>${x.type}</b>｜${x.at}（第 ${x.point} 个轨迹点）：${x.desc}`).join('<br/>')}`
+      : '后端当前<b>未返回异常判定结果</b>，因此无法认定“无异常”；以上仅为轨迹面积与有效面积的原始对比，不做模型估算。')
 
   return {
     content,
     steps,
     artifacts: {
       table: {
-        columns: ['异常类型', '发生时间', '轨迹点', '影响'],
-        rows: a.map((x) => [x.type, x.at, `#${x.point}`, x.area ? `扣除 ${x.area} 亩` : `${x.minutes} 分钟`])
+        columns: ['指标', '数值'],
+        rows: [
+          ['GPS 轨迹面积', show(order.gpsArea, ' 亩')],
+          ['有效作业面积', show(order.effectiveArea, ' 亩')],
+          ['面积差异率', show(diff)],
+          ['轨迹点数', show(order.pointCount, ' 点')],
+          ['异常判定', a.length ? `${a.length} 处` : '后端未返回']
+        ]
       },
       links: [{ text: '打开作业单详情', route: '/workorders' }]
     },
     approval: {
       id: `AP-${Date.now()}`,
       title: '研判结果待复核确认',
-      desc: 'Agent 仅提供研判建议，复核状态变更需你确认后由后端接口执行。',
+      desc: 'Agent 仅提供面积对比说明，复核状态变更需你确认后由后端接口执行。',
       payload: { workorderId: order.id }
     }
   }
 }
 
-async function runKnowledge(steps, mark, tool, role, message) {
+async function runKnowledge(steps, mark, tool, message) {
   await mark(2, 'done', 380)
-  const hits = await api.searchKnowledge(message, role)
-  await tool(3, 'T10', { query: message, category: '按角色过滤' }, { hits: hits.length })
+  // 后端未实现知识库检索接口（/knowledge/search 缺失），不能返回 mock 条款冒充检索结果。
+  await tool(3, 'T10', { query: message }, { available: false, reason: '后端无知识库检索接口' })
   await mark(3)
-  await mark(4, 'done', 620)
 
-  if (!hits.length) {
-    return {
-      content: '在你的权限范围内没有检索到相关制度条款。请换一种问法，或联系管理员确认知识库是否已上传对应文档。',
-      steps,
-      artifacts: { links: [{ text: '查看知识库', route: '/agent/knowledge' }] }
-    }
-  }
-  const body = hits.map((h) => `<b>${h.doc}</b>（${h.version}，${h.clause}）：${h.text}`).join('<br/>')
   return {
-    content: `根据知识库检索结果：<br/>${body}`,
+    content: '制度与口径知识库检索<b>暂不可用</b>：后端当前未提供知识库文档与检索接口，我无法给出来自制度原文的条款引用，也不会用本地示例内容冒充检索结果。' +
+      '如需确认结算周期、单价规则、扣减口径等，请以「内部结算管理」页面的后端数据与线下制度文件为准。',
     steps,
-    artifacts: {
-      citations: hits.map((h) => ({ doc: h.doc, version: h.version, clause: h.clause, text: h.text, category: h.category })),
-      links: [{ text: '打开知识库', route: '/agent/knowledge' }]
-    }
+    artifacts: { links: [{ text: '打开内部结算', route: '/settlement' }] }
   }
 }
 
-async function runAnalysis(steps, mark, tool, role, message) {
-  const report = await api.getReport('week')
-  await tool(2, 'T09', { metric: '作业面积/效率/异常率', dimension: '片区/农机/日期', range: '2026-11-17 ~ 2026-11-23' }, { districts: report.district.length, days: 7 })
+async function runAnalysis(steps, mark, tool, message) {
+  // 只调用已有真实统计接口；片区效率排行、7 日趋势后端未提供，明确标注暂不可用，
+  // 不再用 mock 报表数据（db.reportData）冒充统计结果。
+  const [dash, tasks] = await Promise.all([
+    api.getDashboard(),
+    api.listTaskRows().catch(() => null)
+  ])
+  const valueOf = (mod) => (mod && !mod.error ? mod.value : null)
+  const totalArea = valueOf(dash.totalArea)
+  const completion = valueOf(dash.completionRate)
+  const activeRate = valueOf(dash.activeRate)
+  const landCount = dash.lands.error ? null : dash.lands.list.length
+  const failedModules = [
+    ['地块', dash.lands.error],
+    ['地块总面积', dash.totalArea.error],
+    ['作业完成率', dash.completionRate.error],
+    ['用户活跃率', dash.activeRate.error]
+  ].filter(([, e]) => e).map(([name, e]) => `${name}（${e.message}）`)
+  if (!tasks) failedModules.push('作业需求（加载失败，超期数量暂不可用）')
+
+  const now = Date.now()
+  const overdue = tasks
+    ? tasks.filter((t) => {
+        const end = Array.isArray(t.endTime)
+          ? new Date(t.endTime[0], (t.endTime[1] || 1) - 1, t.endTime[2] || 1, t.endTime[3] || 0, t.endTime[4] || 0, t.endTime[5] || 0).getTime()
+          : new Date(t.endTime).getTime()
+        return Number(t.status) === 0 && Number.isFinite(end) && end <= now
+      })
+    : []
+
+  await tool(2, 'T09', { source: '/screen/* 与列表接口' }, { totalArea, completion, activeRate, landCount, overdue: tasks ? overdue.length : null })
   await mark(2)
   await mark(3, 'done', 760)
 
-  const isTrend = message.includes('趋势') || message.includes('变化') || message.includes('七天') || message.includes('7天')
-  if (isTrend) {
+  const show = (v, unit = '') => (v === null || v === undefined ? '暂无数据' : `${v}${unit}`)
+  const rows = [
+    ['地块数量（当前账号可见）', landCount === null ? '暂无数据' : landCount],
+    ['地块总面积', show(totalArea, ' 亩')],
+    ['作业完成率', show(completion, '%')],
+    ['用户活跃率', show(activeRate, '%')],
+    ['超期未接单作业需求', tasks ? overdue.length : '暂无数据']
+  ]
+  const scopeNote = '统计口径：来自后端 /screen 统计接口与 /landPlot、/farmWork 列表，前端不做任何估算。' +
+    (failedModules.length ? `<br/>以下模块本次请求失败：${failedModules.join('、')}。` : '')
+
+  const isTrend = /趋势|变化|七天|7天|近7|周/.test(message)
+  const isRank = /排行|排名|最高|哪个片区|效率/.test(message)
+
+  if (isTrend || isRank) {
+    const dim = isTrend ? '7 日作业面积趋势' : '片区作业效率排行'
     return {
-      content: `近 7 天作业面积从 <b>${report.trend7.area[0]}</b> 亩增长至 <b>${report.trend7.area[6]}</b> 亩，11-22 达到峰值 1,428 亩；11-23 环比下降 9.9%，主要受北塬片区降雨影响。统计区间：2026-11-17 至 2026-11-23，数据来源：统计报表接口 T09。`,
+      content: `后端暂未提供「${dim}」统计接口，因此无法给出该维度的真实数据，也不会用示例数据代替。<br/>当前可通过真实接口获取的指标如下：`,
       steps,
-      artifacts: {
-        chart: { type: 'line', categories: report.trend7.days, series: [{ name: '作业面积(亩)', data: report.trend7.area }] },
-        links: [{ text: '查看统计报表', route: '/reports' }]
-      }
+      artifacts: { table: { columns: ['指标', '数值'], rows }, links: [{ text: '查看统计报表', route: '/reports' }] }
     }
   }
-  const top = [...report.district].sort((a, b) => b.eff - a.eff)[0]
+
   return {
-    content: `按片区维度统计，<b>${top.name}</b> 平均作业效率最高，为 <b>${top.eff} 亩/小时</b>，完成率 ${top.rate}%。统计区间：2026-11-17 至 2026-11-23，口径：有效作业面积 ÷ 作业时长，数据来自统计报表接口 T09。`,
+    content: `当前真实统计指标如下（片区排行与 7 日趋势后端暂未提供，未纳入）：<br/>${scopeNote}`,
     steps,
-    artifacts: {
-      table: {
-        columns: ['片区', '作业面积(亩)', '完成率', '平均效率(亩/小时)', '异常数'],
-        rows: report.district.map((d) => [d.name, d.area, `${d.rate}%`, d.eff, d.abnormal])
-      },
-      links: [{ text: '查看统计报表', route: '/reports' }]
-    }
+    artifacts: { table: { columns: ['指标', '数值'], rows }, links: [{ text: '查看统计报表', route: '/reports' }] }
   }
 }
 
-async function runOrchestrator(steps, mark, tool, role, message) {
-  const abnormal = workorders.filter((w) => w.status === '异常' || w.status === '待复核')
-  await tool(3, 'T07', { status: '异常/待复核', district: role === 'leader' ? '河东片区' : '全公司' }, { count: abnormal.length })
+async function runOrchestrator(steps, mark, tool, message) {
+  const [workorders, reviewRes, statements] = await Promise.all([
+    api.listWorkorders(),
+    // 复核申请为辅助数据：失败时保留错误标记，回答中明确“加载失败”，不伪装成 0 条
+    api.listReviewRequests({ pageNum: 1, pageSize: 1000 }).catch((e) => e),
+    api.listStatements({ status: 0, pageNum: 1, pageSize: 5 })
+  ])
+  const reviewsFailed = !Array.isArray(reviewRes)
+  const reviews = reviewsFailed ? [] : reviewRes
+  const pendingReview = reviews.filter((r) => r.status === 0 || r.status === 1)
+  const pendingReviewText = reviewsFailed ? '加载失败' : `${pendingReview.length} 份`
+  await tool(2, 'T06', { source: '有效轨迹' }, { trajectories: workorders.length })
+  await mark(2)
+  await tool(3, 'T07', { scope: '复核申请' }, { pendingReview: reviewsFailed ? null : pendingReview.length })
   await mark(3)
-  const statements = await api.listStatements({})
-  await tool(4, 'T08', { period: '2026-11 上半月', status: '待核对' }, { count: statements.filter((s) => s.status === '待核对').length })
+  await tool(4, 'T08', { status: '已生成（待确认）' }, { pending: statements.total ?? null })
   await mark(4)
   await mark(5, 'done', 900)
 
+  const pendingText = statements.total === null || statements.total === undefined ? '暂无数据' : `${statements.total} 份`
+  const reviewNote = reviewsFailed ? '复核申请接口加载失败，待复核数量暂不可用。' : ''
+  const content = `当前共 <b>${workorders.length} 条</b>有效轨迹（来自 /effectiveTrajectory，非作业单）；复核申请中待初核/初核通过 <b>${pendingReviewText}</b>；结算单待确认（已生成）<b>${pendingText}</b>。` +
+    `<br/>说明：后端未返回异常判定结果，也没有「待复核作业单」状态字段，因此异常/待复核作业单数量暂不可用，不做估算。${reviewNote}建议先核对复核申请与结算待确认项。`
+
   return {
-    content: `已完成跨域编排：当前有 <b>${abnormal.length} 份</b>异常/待复核作业单，其中 <b>${abnormal.filter((w) => w.status === '异常').length} 份</b>涉及面积扣减；结算侧有 <b>${statements.filter((s) => s.status === '待核对').length} 份</b>结算单待核对。建议先完成异常复核，再生成结算，避免金额二次调整。`,
+    content,
     steps,
     artifacts: {
       table: {
-        columns: ['类型', '单据号', '地块/机手', '状态', '处理建议'],
+        columns: ['类型', '单据号', '主体', '状态', '处理建议'],
         rows: [
-          ...abnormal.slice(0, 4).map((w) => ['异常复核', w.id, w.landName, w.status, '确认轨迹点位后完成复核']),
-          ...statements.filter((s) => s.status === '待核对').slice(0, 2).map((s) => ['结算核对', s.id, s.operatorName, s.status, '核对扣减项后提交付款'])
+          ...pendingReview.slice(0, 3).map((r) => ['复核申请', r.id, r.trajectoryInfoId || '—', r.statusLabel || '—', '完成初核/终审']),
+          ...statements.list.slice(0, 2).map((s) => ['结算待确认', s.id, s.operatorName || '—', s.status, '核对后确认结算'])
         ]
       },
       links: [
-        { text: '去处理异常', route: '/workorders' },
+        { text: '去处理复核', route: '/workorders' },
         { text: '去核对结算', route: '/settlement' }
       ]
     }
   }
 }
-
-export { agents }

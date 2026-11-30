@@ -147,7 +147,7 @@ import { computed, nextTick, reactive, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { runAgent, QUICK_ASKS, agentGreeting } from '@/services/agentEngine'
 import { runAssistant } from '@/services/assistantEngine'
-import { batchDispatch, reviewWorkorder } from '@/services/api'
+import { batchDispatch, reviewWorkorder, classifyApiError } from '@/services/api'
 import ChartPanel from '@/components/ChartPanel.vue'
 
 const props = defineProps({
@@ -265,11 +265,14 @@ async function send(text, skipUser = false) {
       await runAgent({ agentId: props.agentId, message: content, role: store.role, emit })
     }
   } catch (err) {
-    const reason = err?.payload?.msg || err?.msg || err?.message || '未知错误'
-    msg.text = `工具调用失败：${reason}。请核实当前业务状态后再决定是否重试。`
+    // 真实 Service 失败必须有可见反馈，不能静默中断对话；区分 403 / 网络异常 / 业务错误。
+    const info = classifyApiError(err)
+    const prefix = info.kind === 'forbidden' ? '权限不足' : '本次工具调用未完成'
+    msg.text = `${prefix}：${info.message}${info.kind === 'error' ? '' : ' 可稍后点击重试。'}`
     msg.streaming = false
     msg.failed = true
     msg.steps.forEach((s) => (s.status = s.status === 'pending' ? 'error' : s.status))
+    msg.tools.forEach((t) => { if (t.status === 'running') t.status = 'error' })
   } finally {
     loading.value = false
     scrollToEnd()

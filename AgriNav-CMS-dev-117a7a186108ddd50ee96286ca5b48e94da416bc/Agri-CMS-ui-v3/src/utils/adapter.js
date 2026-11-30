@@ -174,6 +174,21 @@ export function landFromBackend(row = {}, index = 0) {
  * status 取值仅为 Constants.AVAILABLE=0（上架/有效）与 NO_LONGER_AVAILABLE=1（已下架），
  * 不是“作业中/待机/离线/维修”作业态；后者后端无字段，不得伪造。
  */
+/**
+ * 解析后端在线字段：仅识别 boolean 与明确的 0/1、true/false 字符串。
+ * 注意 "0"/"false" 绝不能被当作在线；无法识别的值返回 null（按“暂无在线状态”处理）。
+ */
+function parseOnlineFlag(raw) {
+  if (raw === true || raw === 1) return true
+  if (raw === false || raw === 0) return false
+  if (typeof raw === 'string') {
+    const v = raw.trim().toLowerCase()
+    if (['1', 'true', 'online', 'yes', 'on'].includes(v)) return true
+    if (['0', 'false', 'offline', 'no', 'off'].includes(v)) return false
+  }
+  return null
+}
+
 export function machineFromBackend(row = {}, index = 0) {
   const id = str(row.id)
   const status = num(row.status, 0)
@@ -181,6 +196,10 @@ export function machineFromBackend(row = {}, index = 0) {
   const pos = row.pos || [40 + ((index * 137) % 900), 40 + ((index * 89) % 520)]
   const lng = num(row.longitude ?? row.lng, NaN)
   const lat = num(row.latitude ?? row.lat, NaN)
+  // 后端农机实体只有上架/下架（status），没有真实在线字段。
+  // 仅当后端明确返回 online 时才允许展示在线状态；不得由上架/作业态推算。
+  const onlineValue = parseOnlineFlag(row.online)
+  const hasOnlineStatus = onlineValue !== null
   return {
     id,
     code: row.code || id,
@@ -192,10 +211,13 @@ export function machineFromBackend(row = {}, index = 0) {
     // 后端无农机手表，phoneNumber 是发布人联系方式，不能当作机手姓名
     operatorName: row.operatorName || '',
     phone: row.phoneNumber || '',
-    online: row.online !== undefined ? !!row.online : available,
-    // 只有上架/下架两态可用；真实作业态后端无来源
+    // 在线状态：仅后端明确字段可用，否则为 null（页面显示“暂无在线状态数据”）
+    online: onlineValue,
+    hasOnlineStatus,
+    // 上架/下架是独立业务状态，与在线状态无关
     available,
-    workStatus: row.workStatus || (available ? '待机' : '离线'),
+    // 后端无真实作业态来源时保持 null，页面显示“暂无作业状态”，不做推算
+    workStatus: row.workStatus || null,
     totalArea: num(row.totalArea),
     efficiency: num(row.efficiency),
     todayArea: num(row.todayArea),

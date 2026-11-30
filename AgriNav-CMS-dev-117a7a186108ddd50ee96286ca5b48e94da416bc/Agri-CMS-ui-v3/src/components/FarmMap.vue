@@ -160,7 +160,8 @@
       <span><i style="background: #e9f1ec" />待作业</span>
       <span><i style="background: #dcecdc" />已完成</span>
       <span><i style="background: #fbe3c2" />待复核</span>
-      <span><i style="background: #1fae6b;border-radius:50%" />在线农机</span>
+      <span v-if="hasOnlineData"><i style="background: #1fae6b;border-radius:50%" />在线农机</span>
+      <span v-else><i style="background: #a8b4ae;border-radius:50%" />在线状态暂无</span>
     </div>
   </div>
 </template>
@@ -219,7 +220,12 @@ const landFill = (l) => {
     待复核: '#fbe3c2'
   }[l.status] || '#eef4f0'
 }
-const machineColor = (m) => (!m.online ? '#a8b4ae' : m.workStatus === '作业中' ? '#0f7a4e' : m.workStatus === '待机' ? '#3b7cf0' : '#e08a12')
+const hasOnlineData = computed(() => props.machines.some((m) => m.hasOnlineStatus))
+// 无在线状态字段时用中性灰表示“未知”，不表达在线/离线；有真实字段时才按在线与作业态着色
+const machineColor = (m) => {
+  if (!m.hasOnlineStatus || !m.online) return '#a8b4ae'
+  return m.workStatus === '作业中' ? '#0f7a4e' : '#3b7cf0'
+}
 </script>
 
 <style scoped>

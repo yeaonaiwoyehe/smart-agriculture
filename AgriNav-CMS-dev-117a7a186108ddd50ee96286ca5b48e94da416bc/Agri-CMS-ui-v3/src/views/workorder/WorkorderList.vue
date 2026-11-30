@@ -7,17 +7,26 @@
       </template>
     </PageHeader>
 
+    <el-alert v-if="loadError" :type="alertType" :closable="false" show-icon class="mt-3" :title="loadError.message">
+      <template #default><el-button size="small" type="primary" @click="reload">重试</el-button></template>
+    </el-alert>
+    <el-alert v-if="!loadError && reviewError" type="warning" :closable="false" show-icon class="mt-3"
+      title="复核申请加载失败，待复核与复核覆盖率暂不可用" :description="reviewError.message" />
+    <el-alert v-if="!loadError && trajectoryTruncated" type="warning" :closable="false" show-icon class="mt-3"
+      title="有效轨迹未完整加载，以下统计仅基于已加载部分"
+      :description="`后端总数 ${trajectoryTotal} 条，已加载 ${allRows.length} 条`" />
+
     <div class="grid cols-4">
-      <StatCard label="有效轨迹总数" :value="stats.total" unit="条" icon="Tickets" :foot="`来自有效轨迹接口，非作业单 · ${displayDistrictCount} 个片区`" />
-      <StatCard label="未终审轨迹" :value="stats.pending" unit="单" icon="DataLine" tone="amber" foot="无终审结果的有效轨迹数" />
-      <StatCard label="待队长初核" :value="stats.review" unit="单" icon="View" tone="blue" foot="含待初核与已通过初核的复核申请" />
-      <StatCard label="已驳回复核" :value="stats.abnormal" unit="单" icon="Warning" tone="red" foot="含初核驳回与终审驳回" />
+      <StatCard label="有效轨迹总数" :value="loadError ? '—' : stats.total" unit="条" icon="Tickets" :foot="`来自有效轨迹接口，非作业单 · ${displayDistrictCount} 个片区`" />
+      <StatCard label="未终审轨迹" :value="loadError || reviewError ? '—' : stats.pending" unit="单" icon="DataLine" tone="amber" foot="无终审结果的有效轨迹数" />
+      <StatCard label="待队长初核" :value="loadError || reviewError ? '—' : stats.review" unit="单" icon="View" tone="blue" foot="含待初核与已通过初核的复核申请" />
+      <StatCard label="已驳回复核" :value="loadError || reviewError ? '—' : stats.abnormal" unit="单" icon="Warning" tone="red" foot="含初核驳回与终审驳回" />
     </div>
 
     <div class="card compact-stats mt-3">
-      <div class="cs-item"><span class="l">轨迹面积合计</span><b class="num">{{ stats.effective }} <small>亩</small></b></div>
-      <div class="cs-item"><span class="l">作业时长合计</span><b class="num">{{ formatTotalDuration }} <small>h</small></b></div>
-      <div class="cs-item"><span class="l">复核覆盖率</span><b class="num">{{ reviewCoverage }}</b></div>
+      <div class="cs-item"><span class="l">轨迹面积合计</span><b class="num">{{ loadError ? '—' : stats.effective }} <small>亩</small></b></div>
+      <div class="cs-item"><span class="l">作业时长合计</span><b class="num">{{ loadError ? '—' : formatTotalDuration }} <small>h</small></b></div>
+      <div class="cs-item"><span class="l">复核覆盖率</span><b class="num">{{ loadError || reviewError ? '—' : reviewCoverage }}</b></div>
     </div>
 
     <div class="filter-bar mt-3">
@@ -34,7 +43,12 @@
 
     <PanelCard title="作业单核算列表" sub="差异率 =（GPS 面积 − 有效面积）/ GPS 面积 · 点击单号查看轨迹回放">
       <template #extra><span class="tag no-dot gray">按开始时间倒序</span></template>
-      <el-table :data="paged" size="small" row-key="id" style="width: 100%" :row-class-name="rowClassName">
+      <div v-if="loadError" class="list-state">
+        <el-empty :description="loadError.message">
+          <el-button type="primary" @click="reload">重新加载</el-button>
+        </el-empty>
+      </div>
+      <el-table v-show="!loadError" :data="paged" size="small" row-key="id" style="width: 100%" :row-class-name="rowClassName" empty-text="暂无有效轨迹数据">
         <el-table-column label="作业单号" width="138"><template #default="{ row }"><span class="table-link mono" style="font-size: 10.5px" @click="openDetail(row)">{{ row.id }}</span></template></el-table-column>
         <el-table-column label="地块" min-width="112"><template #default="{ row }"><div class="cell-main">{{ row.landName }}</div><div class="cell-sub">{{ row.district }} · {{ row.crop }}</div></template></el-table-column>
         <el-table-column label="机手" width="68"><template #default="{ row }"><span class="cell-main">{{ row.operatorName }}</span></template></el-table-column>
@@ -53,7 +67,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="filtered.length" layout="total, prev, pager, next" background />
+      <el-pagination v-show="!loadError" v-model:current-page="page" :page-size="pageSize" :total="filtered.length" layout="total, prev, pager, next" background />
     </PanelCard>
 
     <el-drawer v-model="detailVisible" title="作业单详情" size="76%">
@@ -153,7 +167,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, MagicStick, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, classifyApiError } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -162,8 +176,12 @@ import FarmMap from '@/components/FarmMap.vue'
 import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const loading = ref(false)
+const loadError = ref(null) // { kind, message } | null —— 区分 403 / 网络异常 / 业务错误
 const allRows = ref([])
 const reviewRequests = ref([])
+const reviewError = ref(null)
+const trajectoryTotal = ref(0)
+const trajectoryTruncated = ref(false)
 const statusFilter = ref('全部')
 const districtFilter = ref('全部')
 const keyword = ref('')
@@ -172,17 +190,34 @@ const pageSize = 8
 
 async function load() {
   loading.value = true
+  loadError.value = null
+  reviewError.value = null
   try {
-    const [ws, rs] = await Promise.all([
+    const [ws, reviewRes] = await Promise.all([
       listWorkorders(),
-      listReviewRequests({ pageNum: 1, pageSize: 1000 }).catch(() => [])
+      // 复核申请是辅助数据：失败不拖垮主列表，但必须显式提示，不能伪装成“没有复核申请”
+      listReviewRequests({ pageNum: 1, pageSize: 1000 })
+        .then((list) => ({ list, error: null }))
+        .catch((e) => ({ list: [], error: classifyApiError(e) }))
     ])
-    allRows.value = ws
-    reviewRequests.value = rs
+    allRows.value = Array.isArray(ws) ? ws : []
+    trajectoryTotal.value = ws.__total ?? allRows.value.length
+    trajectoryTruncated.value = !!ws.__truncated
+    reviewRequests.value = reviewRes.list
+    reviewError.value = reviewRes.error
+  } catch (err) {
+    // 失败时清空列表，避免残留旧数据被误认为当前真实结果；错误分类后由页面展示与重试
+    allRows.value = []
+    reviewRequests.value = []
+    trajectoryTotal.value = 0
+    trajectoryTruncated.value = false
+    loadError.value = classifyApiError(err)
   } finally {
     loading.value = false
   }
 }
+const reload = () => load()
+const alertType = computed(() => (loadError.value?.kind === 'forbidden' ? 'warning' : 'error'))
 load()
 
 const districtOptions = computed(() => {
@@ -220,7 +255,7 @@ const stats = computed(() => {
   const reviewPending = reviewRequests.value.filter((r) => r.status === 0 || r.status === 1).length
   const reviewRejected = reviewRequests.value.filter((r) => r.status === 2 || r.status === 4).length
   return {
-    total: list.length,
+    total: trajectoryTotal.value || list.length,
     pending: list.length - reviewRequests.value.filter((r) => r.status === 3 || r.status === 4).length,
     review: reviewPending,
     abnormal: reviewRejected,
@@ -485,4 +520,5 @@ function submitCorrect() {
 .abn-meta { font-size: 10.5px; color: var(--text-3); margin-top: 5px; }
 .abn-desc { font-size: 11.5px; color: var(--text-2); line-height: 1.6; margin-top: 3px; }
 .wo-actions { display: flex; align-items: center; gap: 9px; padding-top: 14px; margin-top: 16px; border-top: 1px solid var(--border); }
+.list-state { padding: 26px 0; }
 </style>

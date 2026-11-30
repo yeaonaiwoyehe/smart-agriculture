@@ -3,11 +3,11 @@
     <div ref="mapEl" class="amap-canvas" />
     <div v-if="live" class="amap-live"><span class="dot" />实时数据 · {{ live }}</div>
     <div class="amap-toolbar">
-      <button title="放大" @click="zoom(1)">＋</button>
-      <button title="缩小" @click="zoom(-1)">－</button>
-      <button title="复位" @click="fitAll">复位</button>
-      <button title="卫星图" @click="toggleSatellite">卫</button>
-      <button title="路网图" @click="toggleRoadNet">路</button>
+      <button type="button" title="放大" @click="zoom(1)">＋</button>
+      <button type="button" title="缩小" @click="zoom(-1)">－</button>
+      <button type="button" title="复位" @click="fitAll">复位</button>
+      <button type="button" title="卫星图" @click="toggleSatellite">卫星</button>
+      <button type="button" title="路况图" @click="toggleRoadNet">路况</button>
     </div>
     <div v-if="error" class="amap-error">高德地图加载失败：{{ error }}</div>
   </div>
@@ -131,7 +131,7 @@ function addMachines(allPoints) {
     if (!p) return
     const ll = new AMap.LngLat(p[0], p[1])
     allPoints.push(ll)
-    const color = !m.online ? '#a8b4ae' : m.workStatus === '作业中' ? '#0f7a4e' : '#3b7cf0'
+    const onlineText = m.hasOnlineStatus ? (m.online ? '在线' : '离线') : '在线状态暂无'
     // 沿用老版本的农机图标 trunk.png（放在 public/images 下）
     const icon = new AMap.Icon({
       image: '/images/trunk.png',
@@ -142,7 +142,7 @@ function addMachines(allPoints) {
       position: ll,
       icon,
       offset: new AMap.Pixel(-10, -10),
-      title: `${m.code || m.id} · ${m.workStatus || ''}`
+      title: `${m.code || m.id} · ${onlineText}${m.workStatus ? ` · ${m.workStatus}` : ''}`
     })
     marker.on('click', () => emit('select-machine', m))
     map.add(marker); overlays.push(marker); markerMap.set(String(m.id), marker)
@@ -207,7 +207,28 @@ onBeforeUnmount(() => { clearOverlays(); try { map?.destroy() } catch (e) {} })
 .amap-canvas { width: 100%; height: 100%; }
 .amap-live { position: absolute; right: 12px; top: 12px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 7px; background: rgba(255,255,255,.92); border: 1px solid var(--border); font-size: 10.5px; color: var(--text-2); }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: #1fae6b; }
-.amap-toolbar { position: absolute; left: 12px; top: 12px; z-index: 3; display: flex; flex-direction: column; gap: 4px; }
-.amap-toolbar button { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--border); background: rgba(255,255,255,.94); color: var(--text-2); cursor: pointer; font-size: 12px; }
+.amap-toolbar { position: absolute; left: 12px; top: 12px; z-index: 3; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.amap-toolbar button {
+  /* 固定 28px 宽会把“复位/卫星/路况”两个汉字挤成竖排，改为按横排文字自适应 */
+  width: auto;
+  min-width: 54px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(255,255,255,.94);
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  word-break: keep-all;
+  writing-mode: horizontal-tb;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
 .amap-error { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(255,255,255,.9); color: #c53030; font-size: 13px; }
 </style>

@@ -2,7 +2,6 @@ export * from './core'
 export * from './ops'
 export * from './platform'
 import { workorders } from './ops'
-import { machines, lands, tasks } from './core'
 
 export const activities = [
   { id: 1, time: '09:42', type: '异常', text: '北塬村2号地作业单触发超界预警，已推送队长复核', tone: 'red' },
@@ -44,13 +43,6 @@ export const dispatchSuggestions = [
   { landId: 'LD002', landName: '河东村5号地', area: 44.2, machineId: 'NJ-002', machineName: '约翰迪尔 6J-2104', operatorName: '李建国', distance: 1.8, efficiency: 4.2, deadline: '2026-11-23 17:30', score: 92, reason: '距离最近 1.8km，当前待机，近 30 天同类作业效率 4.2 亩/小时，可在时限内完成' },
   { landId: 'LD005', landName: '河西村2号地', area: 31.5, machineId: 'NJ-002', machineName: '约翰迪尔 6J-2104', operatorName: '李建国', distance: 6.4, efficiency: 4.2, deadline: '2026-11-24 12:00', score: 78, reason: '跨片区调度，距离 6.4km，需管理员确认；可避开河东片区高峰' },
   { landId: 'LD008', landName: '南滩村4号地', area: 58.2, machineId: 'NJ-005', machineName: '沃得锐龙 4LZ-6.0', operatorName: '刘志远', distance: 3.2, efficiency: 10.2, deadline: '2026-11-25 18:00', score: 88, reason: '机型匹配水稻收割，效率 10.2 亩/小时，预计 5.7 小时完成' }
-]
-
-export const quickSearchIndex = [
-  ...lands.map((l) => ({ type: '地块', id: l.id, name: l.name, meta: `${l.district} · ${l.area} 亩`, route: '/lands' })),
-  ...machines.map((m) => ({ type: '农机', id: m.id, name: `${m.code} ${m.model}`, meta: `${m.district} · ${m.workStatus}`, route: '/machines' })),
-  ...tasks.map((t) => ({ type: '任务', id: t.id, name: t.landName, meta: `${t.type} · ${t.status}`, route: '/dispatch' })),
-  ...workorders.map((w) => ({ type: '作业单', id: w.id, name: w.landName, meta: `${w.status} · ${w.effectiveArea} 亩`, route: '/workorders' }))
 ]
 
 export const settlementSummary = {

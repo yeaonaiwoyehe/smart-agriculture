@@ -13,10 +13,10 @@
     </PageHeader>
 
     <div class="grid cols-4">
-      <StatCard label="可用 Agent" :value="agents.length" unit="个" icon="Cpu" foot="1 个灰度中" />
-      <StatCard label="今日会话" value="128" unit="次" icon="ChatDotRound" :delta="18.2" foot="较昨日" />
-      <StatCard label="工具调用" value="1,826" unit="次" icon="Tools" tone="blue" :delta="9.4" foot="成功率 98.2%" />
-      <StatCard label="待人工确认" value="3" unit="项" icon="Warning" tone="amber" foot="派单 2 · 复核 1" />
+      <StatCard label="预设 Agent" :value="agents.length" unit="个" icon="Cpu" foot="前端预设配置，后端暂无 Agent 配置接口" />
+      <StatCard label="今日会话" value="—" unit="" icon="ChatDotRound" foot="暂无会话统计接口" />
+      <StatCard label="工具调用" value="—" unit="" icon="Tools" tone="blue" foot="暂无工具调用统计接口" />
+      <StatCard label="待人工确认" value="—" unit="" icon="Warning" tone="amber" foot="暂无统计接口" />
     </div>
 
     <div class="workbench mt-3">
@@ -86,6 +86,9 @@
         </div>
         <div class="ctx-block" style="flex: 1; min-height: 0">
           <div class="ctx-label">最近会话</div>
+          <div v-if="!sessions.length" class="hint" style="font-size: 11px; padding: 8px 0">
+            后端暂未提供会话列表接口，暂无可展示的历史会话。
+          </div>
           <div v-for="s in sessions" :key="s.id" class="session-row" @click="openSession(s)">
             <div class="session-title">{{ s.title }}</div>
             <div class="session-meta">{{ s.agent }} · {{ s.user }} · {{ s.at.slice(5, 16) }}</div>
@@ -113,7 +116,7 @@ import { computed, onMounted, ref } from 'vue'
 import { Plus, Refresh, Delete } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores/app'
-import { getAgents, getTools, getCockpitSessions } from '@/services/api'
+import { getAgents, getTools } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import AgentChat from '@/components/AgentChat.vue'
@@ -131,16 +134,17 @@ const active = computed(() => agents.value.find((a) => a.id === activeId.value))
 const activeTools = computed(() => tools.value.filter((t) => active.value?.tools.includes(t.id)))
 
 async function load() {
-  const [a, t, s] = await Promise.all([getAgents(), getTools(), getCockpitSessions()])
+  const [a, t] = await Promise.all([getAgents(), getTools()])
   agents.value = a
   tools.value = t
-  sessions.value = s
+  // 后端暂未提供会话列表接口，最近会话保持为空，不展示示例会话
+  sessions.value = []
 }
 onMounted(load)
 
 function reload() {
   load()
-  ElMessage.success('Agent 列表与会话上下文已刷新')
+  ElMessage.info('已重新加载预设 Agent 与工具配置')
 }
 function newSession() {
   resetChat()

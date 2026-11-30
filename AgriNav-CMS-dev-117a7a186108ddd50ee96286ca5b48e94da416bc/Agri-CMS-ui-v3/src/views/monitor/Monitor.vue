@@ -12,6 +12,8 @@
       </template>
     </PageHeader>
 
+    <el-alert v-if="truncatedNote" type="warning" :closable="false" show-icon class="mt-3" :title="truncatedNote" />
+
     <div class="grid cols-4 compact-stats">
       <StatCard label="轨迹农机" :value="stats.tracked" unit="台" icon="Van" :foot="`农机档案共 ${stats.total} 台`" />
       <StatCard label="有效轨迹" :value="stats.records" unit="条" icon="VideoPlay" foot="按有效轨迹记录统计" />
@@ -46,14 +48,15 @@
               :class="{ active: m.id === selectedId }"
               @click="selectMachine(m)"
             >
-              <span class="m-dot" :class="m.workStatus === '作业中' ? 'green' : 'blue'" />
+              <span class="m-dot" :class="!m.workStatus ? 'gray' : m.workStatus === '作业中' ? 'green' : 'blue'" />
               <div style="min-width: 0">
                 <div class="strong" style="font-size: 12px">
                   {{ m.code }} <span class="hint" style="font-size: 10.5px">{{ m.operatorName }}</span>
                 </div>
                 <div class="hint" style="font-size: 10.5px">{{ m.landName || '未关联地块' }} · {{ m.pointCount }} 个轨迹点</div>
               </div>
-              <StatusTag :status="m.workStatus" />
+              <StatusTag v-if="m.workStatus" :status="m.workStatus" />
+              <span v-else class="hint" style="font-size: 10.5px">状态暂无</span>
             </div>
           </div>
         </PanelCard>
@@ -145,6 +148,7 @@ const playIndex = ref(0)
 const playing = ref(false)
 const playSpeed = ref(1)
 const nowText = ref('等待数据')
+const truncatedNote = ref('')
 const trackMode = ref('effective')
 const originalTrajectory = ref({ track: [], trackTimes: [] })
 const originalLoading = ref(false)
@@ -272,6 +276,12 @@ async function load(showTip = false, silent = false) {
     machines.value = ms
     lands.value = ls
     workorders.value = rows
+    // 若后端分页全量抓取仍达到上限，明确提示“仅展示部分”，不把截断数据当完整结果
+    const parts = []
+    if (ms.__truncated) parts.push(`农机 ${ms.length}/${ms.__total}`)
+    if (ls.__truncated) parts.push(`地块 ${ls.length}/${ls.__total}`)
+    if (ws.__truncated) parts.push(`轨迹 ${ws.length}/${ws.__total}`)
+    truncatedNote.value = parts.length ? `数据未完整加载，当前仅展示部分：${parts.join('、')}` : ''
     if (selectedOrderId.value && !rows.some((w) => w.id === selectedOrderId.value)) selectedOrderId.value = ''
     if (!monitoredMachines.value.some((m) => m.id === selectedId.value)) {
       selectedId.value = monitoredMachines.value[0]?.id || ''
@@ -286,6 +296,7 @@ async function load(showTip = false, silent = false) {
     nowText.value = `${fmtTime(new Date())} 更新`
     if (showTip) ElMessage.success('实时监控数据已刷新')
   } catch (error) {
+    truncatedNote.value = ''
     nowText.value = '刷新失败'
     if (!silent || showTip) {
       ElMessage.error('实时监控数据加载失败：' + (error?.payload?.msg || error?.msg || error?.message || '未知错误'))
@@ -508,6 +519,9 @@ onBeforeUnmount(() => {
 }
 .m-dot.blue {
   background: var(--blue-500);
+}
+.m-dot.gray {
+  background: #a8b4ae;
 }
 .sel-head {
   display: flex;
