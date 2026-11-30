@@ -1,0 +1,6 @@
+trajectoryId,plotCode,workMethod,registeredWidthCm,actualSwathWidthCm,suggestedCoefficient,geometricTruthSquareMetres,geometricTruthMu,algorithmSquareMetres,algorithmMu,errorPercent,warnings
+DEMO-TRAJ-20261124-01,DEMO-B-P01,往复式,300,300,1.0000,5307.61,7.9614,5222.68,7.8340,-1.60,登记幅宽与实测一致，误差在 ±5% 内（软件模型偏差）
+DEMO-TRAJ-20261124-02,DEMO-B-P02,往复式,300,300,1.0000,4868.42,7.3026,4784.78,7.1772,-1.72,登记幅宽与实测一致，误差在 ±5% 内（软件模型偏差）
+DEMO-TRAJ-20261124-03,DEMO-B-P03,往复式,300,280,0.9333,4631.90,6.9478,4796.45,7.1947,3.55,登记幅宽与实测作业带不一致，误差在 ±5% 内，可按建议系数修正
+DEMO-TRAJ-20261124-04,DEMO-B-P04,往复式,320,300,0.9375,5308.60,7.9629,5315.94,7.9739,0.14,登记幅宽与实测作业带不一致，误差在 ±5% 内，可按建议系数修正
+DEMO-TRAJ-20261124-05,DEMO-B-P05,往复式,300,300,1.0000,5303.93,7.9559,5217.79,7.8267,-1.62,登记幅宽与实测一致，误差在 ±5% 内（软件模型偏差）
