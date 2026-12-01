@@ -197,7 +197,7 @@ async function load() {
   try {
     data.value = await getDashboard()
   } catch (err) {
-    fatalError.value = err?.message || '加载失败，请稍后重试。'
+    fatalError.value = '运营数据加载失败，请稍后重试。'
   } finally {
     loading.value = false
   }

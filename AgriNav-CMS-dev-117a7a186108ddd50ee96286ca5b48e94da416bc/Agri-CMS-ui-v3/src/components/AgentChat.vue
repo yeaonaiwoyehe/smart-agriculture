@@ -7,7 +7,8 @@
         <div class="hello-desc">{{ welcomeDesc || greetingText }}</div>
         <div class="hello-note">
           <el-icon :size="13"><Lock /></el-icon>
-          身份与数据范围由后端令牌校验，Agent 不是权限主体
+          <span v-if="llmEnabled">回答由后端 /llm/route 生成；接口不可用时降级为本地规则并明确标注</span>
+          <span v-else>当前未开启真实模型接入，回答来自本地规则引擎，非模型输出</span>
         </div>
       </div>
 
@@ -54,10 +55,25 @@
               </div>
             </div>
 
+            <div v-if="m.llmError" class="llm-error">
+              <el-icon :size="11"><Warning /></el-icon>
+              AI 接口未完成：{{ m.llmError }}（以下为本地规则结果）
+            </div>
+
+            <div v-if="m.origin" class="origin-tag" :class="m.origin">
+              <el-icon :size="11"><MagicStick v-if="m.origin === 'llm'" /><Cpu v-else /></el-icon>
+              <b>{{ m.origin === 'llm' ? (m.routeName || 'AI 模型回答') : m.origin === 'history' ? '历史会话记录' : '本地规则降级' }}</b>
+              <span class="hint" style="font-size: 10px">{{ m.origin === 'llm' ? '模型输出' : m.origin === 'history' ? '留痕回放' : '非模型回答' }}</span>
+              <span v-if="m.costMs" class="mono hint" style="font-size: 10px; margin-left: auto">{{ m.costMs }}ms</span>
+            </div>
+
             <div v-if="m.text" class="bubble" style="margin-top: 8px" v-html="m.text" />
             <div v-else-if="m.streaming" class="bubble typing" style="margin-top: 8px">
               <span /><span /><span /> 正在调用业务工具…
             </div>
+
+            <div v-if="m.sourceText" class="source-line">{{ m.sourceText }}</div>
+            <div v-if="m.notice" class="llm-notice">{{ m.notice }}</div>
 
             <div v-if="m.artifacts?.table" class="art-block">
               <table class="art-table">
@@ -91,12 +107,11 @@
               <div class="approval-title"><el-icon :size="13"><Warning /></el-icon>{{ m.approval.title }}</div>
               <div class="approval-desc">{{ m.approval.desc }}</div>
               <div v-if="!m.approval.decided" class="approval-actions">
-                <el-button type="warning" size="small" :loading="m.approval.loading" @click="confirmApproval(m)">确认执行</el-button>
-                <el-button size="small" @click="cancelApproval(m)">取消</el-button>
+                <el-button type="warning" size="small" @click="goApprovalPage(m)">前往业务页面处理</el-button>
+                <el-button size="small" @click="cancelApproval(m)">忽略建议</el-button>
               </div>
               <div v-else class="approval-desc" style="margin-top: 6px">
-                <b>{{ m.approval.decided === 'confirmed' ? '已确认执行' : m.approval.decided === 'failed' ? '执行失败' : '已取消' }}</b>
-                <span v-if="m.approval.receipt" class="mono"> · 回执 {{ m.approval.receipt }}</span>
+                <b>{{ m.approval.decided === 'redirected' ? '已跳转业务页面，请在该页面核对后执行' : '已忽略，未写入任何业务数据' }}</b>
               </div>
             </div>
 
@@ -129,6 +144,8 @@
       <div class="chat-toolbar">
         <span class="tag no-dot" style="font-size: 10px">工具调用需鉴权</span>
         <span class="grow" />
+        <span v-if="llmEnabled" class="tag no-dot" style="font-size: 10px">{{ conversationId ? '会话续接中' : '新会话' }}</span>
+        <el-button v-if="llmEnabled && conversationId" size="small" :disabled="loading" @click="newSession">新会话</el-button>
         <el-button size="small" :disabled="loading" @click="draft = ''">清空</el-button>
         <el-button size="small" type="primary" :loading="loading" :disabled="!draft.trim()" @click="send()">
           发送
@@ -143,11 +160,12 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { runAgent, QUICK_ASKS, agentGreeting } from '@/services/agentEngine'
 import { runAssistant } from '@/services/assistantEngine'
-import { batchDispatch, reviewWorkorder, classifyApiError } from '@/services/api'
+import { classifyApiError, routeQuestion } from '@/services/api'
 import ChartPanel from '@/components/ChartPanel.vue'
 
 const props = defineProps({
@@ -157,14 +175,36 @@ const props = defineProps({
   pageContext: { type: Object, default: () => ({}) },
   welcomeTitle: { type: String, default: '' },
   welcomeDesc: { type: String, default: '' },
-  presetQuickAsks: { type: Array, default: () => [] }
+  presetQuickAsks: { type: Array, default: () => [] },
+  // 历史会话：{ id, messages: [AgentChat 消息结构] }；传入后接管当前对话上下文
+  historyConversation: { type: Object, default: null }
 })
 
+const notifySession = defineEmits(['conversation-change'])
+
+const router = useRouter()
 const store = useAppStore()
 const messages = ref([])
 const draft = ref('')
 const loading = ref(false)
 const scrollEl = ref(null)
+// 真实模型链路开关：/llm/* 鉴权与会话归属未确认前默认关闭，避免向共享/生产环境发起模型调用
+const LLM_ENABLED = String(import.meta.env.VITE_APP_LLM_ROUTE_ENABLED || '').toLowerCase() === 'true'
+const llmEnabled = LLM_ENABLED
+// 会话 ID：由 /llm/route 返回，点击“新会话”清空后下一轮自动新建
+const conversationId = ref(null)
+
+/** 载入历史会话：接管 conversationId 与消息，后续提问自动续接该会话 */
+function loadConversation(payload) {
+  if (!payload?.id) return
+  conversationId.value = String(payload.id)
+  messages.value = Array.isArray(payload.messages) ? payload.messages : []
+  nextTick(() => scrollToEnd())
+}
+watch(
+  () => props.historyConversation,
+  (val) => { if (val?.id) loadConversation(val) }
+)
 
 const AGENT_TITLE = { 'MA-01': '调度建议 Agent', 'MA-02': '异常研判 Agent', 'MA-03': '制度与口径问答', 'MA-04': '数据分析 Agent', 'MA-05': '综合运营 Agent' }
 const agentTitle = computed(() => AGENT_TITLE[props.agentId] || '智能体')
@@ -235,6 +275,36 @@ async function send(text, skipUser = false) {
   loading.value = true
   scrollToEnd()
 
+  // 主链路：真实 AI 问答路由；失败时降级本地规则并明确标注，绝不把本地结果说成模型回答
+  if (LLM_ENABLED) {
+    try {
+      const res = await routeQuestion({ message: content, side: 'ma', conversationId: conversationId.value })
+      conversationId.value = res.conversationId || conversationId.value
+      if (res.conversationId) notifySession('conversation-change', String(res.conversationId))
+      if (!res.answer || !res.answer.trim()) throw new Error('模型返回空回答')
+      msg.origin = 'llm'
+      msg.routeName = res.routeName
+      msg.sourceText = res.source
+      msg.costMs = res.costMs
+      msg.text = res.answer
+      msg.streaming = false
+      if (res.status === 'NEED_CONFIRM') {
+        msg.notice = '后端返回待确认的写操作：CMS 不执行确认令牌，请前往对应业务页面处理。'
+      } else if (res.status === 'NEED_PARAMS') {
+        msg.notice = '后端需要补充参数，请按回答中的提示完善后重新提问。'
+      } else if (res.status === 'FAILED') {
+        msg.failed = true
+      }
+      loading.value = false
+      scrollToEnd()
+      return
+    } catch (err) {
+      msg.llmError = err?.timeout ? err.message : (err?.message || '接口不可用')
+      // 不中断对话，继续走下方本地规则，但界面会同时展示失败原因与“非模型回答”标识
+    }
+  }
+  msg.origin = msg.origin || 'local'
+
   const emit = (e) => {
     if (e.type === 'plan') msg.steps = e.steps
     if (e.type === 'step') msg.steps = [...e.steps]
@@ -285,39 +355,32 @@ function retry(m) {
   if (m.lastText) send(m.lastText, true)
 }
 
-async function confirmApproval(m) {
-  m.approval.loading = true
-  try {
-    let res
-    // 注意：batchDispatch 在当前后端不存在对应接口，会抛出「后端待补充」，
-    // 这里必须如实回执失败，不能把异常吞掉后仍输出“已执行并写入审计日志”。
-    if (m.approval.payload?.landIds) res = await batchDispatch(m.approval.payload.landIds)
-    else if (m.approval.payload?.workorderId) res = await reviewWorkorder(m.approval.payload.workorderId, 'pass', '用户确认采纳 Agent 研判')
-    else throw new Error('未识别的审批操作，未执行任何写入')
-    m.approval.decided = 'confirmed'
-    m.approval.receipt = res.receipt || ''
-    messages.value.push({
-      role: 'assistant',
-      agent: agentShort.value,
-      text: `操作结果：${res.message || '已完成'}${m.approval.receipt ? `。回执编号 <b>${m.approval.receipt}</b>` : ''}。`,
-      time: now(),
-      steps: [],
-      tools: []
-    })
-  } catch (error) {
-    m.approval.decided = 'failed'
-    messages.value.push({
-      role: 'assistant',
-      agent: agentShort.value,
-      text: `执行失败：${error?.payload?.msg || error?.msg || error?.message || '未知错误'}。请通过业务页面核实当前状态后再决定是否重试。`,
-      time: now(),
-      steps: [],
-      tools: []
-    })
-  } finally {
-    m.approval.loading = false
-    scrollToEnd()
-  }
+// 新会话：清空会话 ID 与消息，下一轮 /llm/route 不传 conversationId 即由后端新建
+function newSession() {
+  conversationId.value = null
+  messages.value = []
+  draft.value = ''
+  notifySession('conversation-change', null)
+}
+
+/**
+ * 写操作边界（S13.12）：Agent 对话内不再执行任何业务写入。
+ * 复核申请、初核、派单等写接口只允许用户在业务页面确认后触发；
+ * 这里仅跳转对应页面，不携带、不提交任何写请求。
+ */
+function goApprovalPage(m) {
+  if (m?.approval) m.approval.decided = 'redirected'
+  const toDispatch = !!m?.approval?.payload?.landIds
+  messages.value.push({
+    role: 'assistant',
+    agent: agentShort.value,
+    text: `已打开「${toDispatch ? '调度派单' : '轨迹与面积核算'}」页面，请在页面内核对数据后自行完成操作。对话内不会提交任何写请求。`,
+    time: now(),
+    steps: [],
+    tools: []
+  })
+  scrollToEnd()
+  router.push(toDispatch ? '/dispatch' : '/workorders')
 }
 
 function cancelApproval(m) {
@@ -325,7 +388,7 @@ function cancelApproval(m) {
   messages.value.push({
     role: 'assistant',
     agent: agentShort.value,
-    text: '已取消，本次建议未写入任何正式业务数据。你可以继续调整条件后重新生成。',
+    text: '已忽略该建议，本次未写入任何正式业务数据。你可以继续调整条件后重新提问。',
     time: now(),
     steps: [],
     tools: []
@@ -336,7 +399,7 @@ function cancelApproval(m) {
 function reset() {
   messages.value = []
 }
-defineExpose({ send, reset })
+defineExpose({ send, reset, newSession, loadConversation })
 </script>
 
 <style scoped>
@@ -491,5 +554,61 @@ defineExpose({ send, reset })
   text-align: center;
   border-top: 1px solid #eef3f0;
   background: #fff;
+}
+/* 回答来源标识：区分真实模型输出与本地规则降级 */
+.origin-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.origin-tag.llm {
+  border-color: rgba(31, 174, 107, 0.35);
+  background: rgba(31, 174, 107, 0.08);
+  color: var(--brand-600);
+}
+.origin-tag.local {
+  border-color: rgba(200, 145, 30, 0.35);
+  background: rgba(200, 145, 30, 0.08);
+  color: #9a6b00;
+}
+.origin-tag.history {
+  border-color: var(--border);
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+.source-line {
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  line-height: 1.6;
+}
+.llm-error {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(192, 57, 43, 0.25);
+  background: rgba(192, 57, 43, 0.06);
+  color: #a33a2c;
+  font-size: 10.5px;
+}
+.llm-notice {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(200, 145, 30, 0.3);
+  background: rgba(200, 145, 30, 0.08);
+  color: #8a6000;
+  font-size: 10.5px;
+  line-height: 1.6;
 }
 </style>

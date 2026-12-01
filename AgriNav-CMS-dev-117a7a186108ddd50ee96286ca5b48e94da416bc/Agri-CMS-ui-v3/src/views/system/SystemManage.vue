@@ -1,5 +1,8 @@
 <template>
   <div class="page">
+    <el-alert v-if="!isAdmin" class="mt-3" type="warning" :closable="false" show-icon
+      title="当前账号没有访问系统管理的权限，管理查询已被阻止。" />
+    <template v-else>
     <PageHeader title="权限与审计" code="MP-06" group="系统管理"
       desc="用户身份与数据范围由后端校验 · 全链路留痕，越权请求在接口层直接拦截。">
       <template #actions>
@@ -433,6 +436,7 @@
       </template>
       <el-empty v-else description="暂无数据" />
     </el-drawer>
+    </template>
   </div>
 </template>
 
@@ -538,6 +542,12 @@ function queryOf(filters, st) {
 
 async function runList(key, fetcher) {
   const st = state[key]
+  if (!isAdminUser()) {
+    st.list = []
+    st.total = null
+    st.error = { kind: 'forbidden', message: '当前账号没有访问该模块的权限。' }
+    return
+  }
   st.loading = true
   st.error = null
   try {
@@ -581,6 +591,10 @@ async function loadAudit() {
 }
 
 async function loadMenuTree() {
+  if (!isAdminUser()) {
+    menuError.value = { kind: 'forbidden', message: '当前账号没有访问该模块的权限。' }
+    return
+  }
   if (menuTree.value.length) return
   menuLoading.value = true
   menuError.value = null
@@ -595,6 +609,10 @@ async function loadMenuTree() {
 }
 
 async function selectRole(role) {
+  if (!isAdminUser()) {
+    roleMenuError.value = { kind: 'forbidden', message: '当前账号没有访问该模块的权限。' }
+    return
+  }
   if (!role) return
   selectedRole.value = role
   checkedKeys.value = []
@@ -623,7 +641,8 @@ const loaders = {
 const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false })
 
 function ensure(key) {
-  if (loaded[key]) return
+  // 非管理员不调用任何加载器，包括角色菜单树和审计辅助请求。
+  if (!isAdminUser() || loaded[key]) return
   loaded[key] = true
   if (key === 'roles') loadMenuTree()
   loaders[key]()
@@ -667,6 +686,7 @@ const currentLoading = computed(() => {
   return state[tab.value]?.loading || false
 })
 function reloadCurrent() {
+  if (!isAdminUser()) return
   loaders[tab.value]()
 }
 

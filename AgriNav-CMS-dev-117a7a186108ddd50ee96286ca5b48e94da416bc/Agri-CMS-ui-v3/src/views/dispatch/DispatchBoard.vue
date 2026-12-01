@@ -43,7 +43,7 @@
           <el-option label="全部作业类型" value="" />
           <el-option v-for="t in workTypeOptions" :key="t.id" :label="t.name" :value="t.id" />
         </el-select>
-        <el-input v-model="keyword" size="small" clearable placeholder="作业名称 / 地块名" style="width: 190px" @keyup.enter="handleQuery" @clear="handleQuery">
+        <el-input v-model="keyword" size="small" clearable placeholder="作业名称" style="width: 190px" @keyup.enter="handleQuery" @clear="handleQuery">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-button size="small" type="primary" @click="handleQuery">查询</el-button>
@@ -385,29 +385,37 @@
 
     <!-- 派单详情 -->
     <el-drawer v-model="dispatchDetailVisible" title="派单详情" size="520px">
-      <template v-if="dispatchDetail">
-        <div class="detail-head">
-          <div style="min-width: 0">
-            <div class="detail-title">{{ dispatchDetail.farmWorkName || dispatchDetail.dispatchNo || '-' }}</div>
-            <div class="detail-sub mono" style="font-size: 10.5px">{{ dispatchDetail.dispatchNo || dispatchDetail.id }}</div>
-          </div>
-          <div style="margin-left: auto"><StatusTag :status="dispatchDetail.statusLabel || dispatchDetail.status" /></div>
-        </div>
-        <div class="detail-grid">
-          <div class="detail-field"><div class="detail-label">机手</div><div class="detail-value">{{ dispatchDetail.assigneeNick || dispatchDetail.assigneeName || dispatchDetail.assigneeId || '-' }}</div></div>
-          <div class="detail-field"><div class="detail-label">作业类型</div><div class="detail-value">{{ dispatchDetail.workType || '—' }}</div></div>
-          <div class="detail-field"><div class="detail-label">截止时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.deadline) }}</div></div>
-          <div class="detail-field"><div class="detail-label">派单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.dispatchTime) }}</div></div>
-          <div class="detail-field"><div class="detail-label">接单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.acceptTime) }}</div></div>
-          <div class="detail-field"><div class="detail-label">完成时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.completeTime) }}</div></div>
-          <div class="detail-field"><div class="detail-label">作业 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.farmWorkId || '-' }}</div></div>
-          <div class="detail-field"><div class="detail-label">地块 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.plotId || '-' }}</div></div>
-          <div class="detail-field" style="grid-column: 1 / -1"><div class="detail-label">备注</div><div class="detail-value">{{ dispatchDetail.remark || '—' }}</div></div>
-        </div>
-        <el-alert type="info" :closable="false" show-icon style="margin-top: 10px">
-          <template #title>派单记录中的作业类型后端暂未写入，显示“—”；状态与时间均由后端返回，页面不做推算。</template>
+      <div v-loading="dispatchDetailLoading" style="min-height: 120px">
+        <el-alert v-if="dispatchDetailError" type="error" :closable="false" show-icon
+          :title="`派单详情加载失败：${dispatchDetailError}`">
+          <template #default><el-button size="small" @click="retryDispatchDetail">重新加载</el-button></template>
         </el-alert>
-      </template>
+        <template v-else-if="dispatchDetail">
+          <div class="detail-head">
+            <div style="min-width: 0">
+              <div class="detail-title">{{ dispatchDetail.farmWorkName || dispatchDetail.dispatchNo || '-' }}</div>
+              <div class="detail-sub mono" style="font-size: 10.5px">{{ dispatchDetail.dispatchNo || dispatchDetail.id }}</div>
+            </div>
+            <div style="margin-left: auto"><StatusTag :status="dispatchDetail.statusLabel || dispatchDetail.status" /></div>
+          </div>
+          <div class="detail-grid">
+            <div class="detail-field"><div class="detail-label">机手</div><div class="detail-value">{{ dispatchDetail.assigneeNick || dispatchDetail.assigneeName || dispatchDetail.assigneeId || '-' }}</div></div>
+            <div class="detail-field"><div class="detail-label">作业类型</div><div class="detail-value">{{ dispatchDetail.workType || '—' }}</div></div>
+            <div class="detail-field"><div class="detail-label">截止时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.deadline) }}</div></div>
+            <div class="detail-field"><div class="detail-label">派单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.dispatchTime) }}</div></div>
+            <div class="detail-field"><div class="detail-label">接单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.acceptTime) }}</div></div>
+            <div class="detail-field"><div class="detail-label">完成时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.completeTime) }}</div></div>
+            <div class="detail-field"><div class="detail-label">作业 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.farmWorkId || '-' }}</div></div>
+            <div class="detail-field"><div class="detail-label">地块 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.plotId || '-' }}</div></div>
+            <div class="detail-field"><div class="detail-label">派单人账号</div><div class="detail-value mono">{{ dispatchDetail.dispatchBy || '—' }}</div></div>
+            <div class="detail-field" style="grid-column: 1 / -1"><div class="detail-label">备注</div><div class="detail-value">{{ dispatchDetail.remark || '—' }}</div></div>
+          </div>
+          <el-alert type="info" :closable="false" show-icon style="margin-top: 10px">
+            <template #title>详情来自 GET /dispatch/{id}；作业类型后端暂未写入，显示“—”；状态与各时间点均由后端返回，页面不做推算。</template>
+          </el-alert>
+        </template>
+        <el-empty v-else-if="!dispatchDetailLoading" description="后端未返回派单详情" />
+      </div>
       <template #footer>
         <el-button @click="dispatchDetailVisible = false">关闭</el-button>
       </template>
@@ -422,7 +430,7 @@ import { ArrowDown, InfoFilled, Plus, Refresh, Search } from '@element-plus/icon
 import {
   acceptDispatch, cancelDispatch, completeDispatch,
   createTask, dispatchBatch, dispatchOne,
-  getDispatchStats, getDispatchSuggestions, listDispatches,
+  getDispatch, getDispatchStats, getDispatchSuggestions, listDispatches,
   listLands, listTasks, listWorkTypes, refreshDispatchTimeout,
   revokeTask, updateTask
 } from '@/services/api'
@@ -548,7 +556,7 @@ async function loadTasks() {
     const res = await listTasks(params)
     if (seq !== listSeq) return
     tasks.value = Array.isArray(res?.list) ? res.list : []
-    // 后端 FarmWorkServiceImpl.list 明确返回 total；mock 分支 total 为 null
+    // 筛选条件由后端执行；仅在后端返回 total 时展示服务端分页。
     total.value = res?.total === undefined ? null : res.total
   } catch (error) {
     if (seq !== listSeq) return
@@ -1006,12 +1014,36 @@ async function submitAssign() {
   }
 }
 
-/* ---------------- 派单详情（直接用列表返回的真实字段，不额外发请求） ---------------- */
+/* ---------------- 派单详情（GET /dispatch/{id}，真实只读查询） ---------------- */
 const dispatchDetailVisible = ref(false)
 const dispatchDetail = ref(null)
+const dispatchDetailLoading = ref(false)
+const dispatchDetailError = ref('')
+const dispatchDetailId = ref('')
+
+async function loadDispatchDetail(id) {
+  dispatchDetailLoading.value = true
+  dispatchDetailError.value = ''
+  try {
+    dispatchDetail.value = await getDispatch(id)
+  } catch (error) {
+    dispatchDetail.value = null
+    dispatchDetailError.value = errText(error)
+  } finally {
+    dispatchDetailLoading.value = false
+  }
+}
+
 function openDispatchDetail(row) {
-  dispatchDetail.value = row
+  dispatchDetailId.value = row.id
+  dispatchDetail.value = null
+  dispatchDetailError.value = ''
   dispatchDetailVisible.value = true
+  loadDispatchDetail(row.id)
+}
+
+function retryDispatchDetail() {
+  if (dispatchDetailId.value) loadDispatchDetail(dispatchDetailId.value)
 }
 </script>
 

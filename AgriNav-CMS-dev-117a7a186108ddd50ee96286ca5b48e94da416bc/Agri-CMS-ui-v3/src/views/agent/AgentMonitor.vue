@@ -107,6 +107,8 @@
       </div>
     </PanelCard>
 
+    <AgentAlertPanel />
+
     <el-drawer v-model="detailOpen" size="520px" title="审计记录详情">
       <div v-loading="detailLoading">
         <div v-if="detailError" class="state-block">
@@ -142,6 +144,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import AgentAlertPanel from '@/components/AgentAlertPanel.vue'
 
 const loading = ref(false)
 const error = ref(null)

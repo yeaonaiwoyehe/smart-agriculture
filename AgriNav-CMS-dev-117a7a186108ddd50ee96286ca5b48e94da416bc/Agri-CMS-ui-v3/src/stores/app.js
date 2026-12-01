@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import Cookies from 'js-cookie' // 保留同事的 Cookies 引入
 
 import { useUserStore } from '@/stores/user'
-import { usePermissionStore } from '@/stores/permission'
+import { usePermissionStore, isAdminUser } from '@/stores/permission'
 
 const ROLE_META = {
   admin: { name: '公司管理员', short: '管理员', scope: '全公司数据', tone: 'admin', user: '王建民' },
@@ -11,24 +11,8 @@ const ROLE_META = {
   operator: { name: '农机手', short: '农机手', scope: '仅本人数据', tone: 'operator', user: '陈立新' }
 }
 
-// 仅用于旧版角色切换器的展示映射；菜单权限不再依赖这张静态表。
-const MENU_ROLES = {
-  dashboard: ['admin', 'leader', 'finance', 'operator'],
-  lands: ['admin', 'leader'],
-  machines: ['admin', 'leader'],
-  dispatch: ['admin', 'leader'],
-  monitor: ['admin', 'leader'],
-  workorders: ['admin', 'leader'],
-  settlement: ['admin', 'finance'],
-  reports: ['admin', 'leader', 'finance'],
-  workbench: ['admin', 'leader', 'finance'],
-  agentManage: ['admin'],
-  agentTools: ['admin'],
-  agentWorkflow: ['admin'],
-  agentKnowledge: ['admin', 'leader', 'finance'],
-  agentMonitor: ['admin', 'leader'],
-  system: ['admin']
-}
+// 菜单权限以 permission store 从后端 /getRouters 派生的 allowedMenuKeys 为准；
+// 原静态 MENU_ROLES 映射已无调用方，S13.12 移除，避免两套权限口径并存。
 
 function mapBackendRole(roles) {
   if (roles.includes('admin')) return 'admin'
@@ -103,6 +87,8 @@ export const useAppStore = defineStore('app', {
     },
     canAccess(key) {
       if (key === 'dashboard') return true
+      // 系统管理仅管理员可用；角色或通配权限尚未加载时 isAdminUser() 返回 false。
+      if (key === 'system' && !isAdminUser()) return false
 
       const permissionStore = usePermissionStore()
       const userStore = useUserStore()

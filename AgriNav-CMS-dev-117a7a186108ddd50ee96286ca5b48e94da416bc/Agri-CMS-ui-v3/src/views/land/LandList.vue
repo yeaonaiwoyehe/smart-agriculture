@@ -7,6 +7,7 @@
       desc="一地一码 · 边界可信 · 面积可追溯，统一管理地块矢量边界、权属作物与版本变更，为派单、核算与结算提供唯一地块主数据。"
     >
       <template #actions>
+        <el-button :icon="Plus" @click="openCreate">新增地块</el-button>
         <el-button :icon="Upload" @click="importVisible = true">导入地块</el-button>
         <el-button type="primary" :icon="MagicStick" @click="agentVisible = true">地块 AI 助手</el-button>
       </template>
@@ -22,8 +23,8 @@
     <div class="grid cols-4">
       <StatCard label="地块总数" :value="loadError ? '—' : landTotal" unit="块" icon="MapLocation" foot="后端分页总数" />
       <StatCard label="总面积" :value="totalArea" unit="亩" icon="DataLine" foot="矢量边界核算面积" />
-      <StatCard label="一地一码覆盖率" :value="codeRate" unit="%" icon="CircleCheck" foot="全部地块已赋码" />
-      <StatCard label="待作业地块" :value="pendingCount" unit="块" icon="Warning" tone="amber" foot="需纳入下一轮派单" />
+      <StatCard label="一地一码覆盖率" :value="codeRate" unit="%" icon="CircleCheck" :foot="codeFoot" />
+      <StatCard label="待作业地块" :value="pendingValue" unit="块" icon="Warning" tone="amber" :foot="pendingFoot" />
     </div>
 
     <div class="filter-bar mt-3">
@@ -67,7 +68,7 @@
           <el-table-column type="selection" width="30" />
           <el-table-column label="编码" width="52">
             <template #default="{ row }">
-              <span class="code-cell" :title="row.code">{{ row.code.replace('YD-2026-', 'YD-') }}</span>
+              <span class="code-cell" :title="row.code">{{ (row.code || '—').replace('YD-2026-', 'YD-') }}</span>
             </template>
           </el-table-column>
           <el-table-column label="名称" min-width="72" show-overflow-tooltip>
@@ -81,18 +82,25 @@
           </el-table-column>
           <el-table-column prop="crop" label="作物" width="38" />
           <el-table-column label="面积" width="44" align="right">
-            <template #default="{ row }"><span class="num">{{ row.area }}</span></template>
+            <template #default="{ row }"><span class="num">{{ row.area === null ? '—' : row.area }}</span></template>
           </el-table-column>
-          <el-table-column prop="grade" label="等级" width="36" />
+          <el-table-column label="等级" width="36">
+            <template #default="{ row }"><span :class="row.grade ? '' : 'hint'">{{ row.grade || '—' }}</span></template>
+          </el-table-column>
           <el-table-column label="单价" width="42" align="right">
-            <template #default="{ row }"><span class="num">{{ row.price }}</span></template>
+            <template #default="{ row }"><span class="num">{{ row.price === null ? '—' : row.price }}</span></template>
           </el-table-column>
           <el-table-column label="状态" width="72">
-            <template #default="{ row }"><StatusTag :status="row.status" /></template>
+            <template #default="{ row }">
+              <StatusTag v-if="row.status" :status="row.status" />
+              <span v-else class="hint">—</span>
+            </template>
           </el-table-column>
-          <el-table-column label="操作" width="38">
+          <el-table-column label="操作" width="118">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
+              <el-button link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
+              <el-button link type="danger" size="small" @click.stop="removeLandRow(row)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -112,7 +120,7 @@
         <div class="detail-head">
           <div style="min-width: 0">
             <div class="detail-title">{{ detail.name }}</div>
-            <div class="detail-sub mono">{{ detail.code }} · {{ detail.village }} · 当前版本 {{ detail.version }}</div>
+            <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.village || '—' }} · 当前版本 {{ detail.version || '—' }}</div>
           </div>
           <StatusTag :status="detail.status" />
           <el-button size="small" :icon="CopyDocument" class="copy-btn" @click="copyCode">复制一地一码</el-button>
@@ -125,7 +133,7 @@
           <div class="detail-field"><div class="detail-label">标准幅宽</div><div class="detail-value">{{ detail.width }} 米</div></div>
           <div class="detail-field"><div class="detail-label">质量要求</div><div class="detail-value">{{ detail.quality }}</div></div>
           <div class="detail-field"><div class="detail-label">更新时间</div><div class="detail-value">{{ detail.updatedAt }}</div></div>
-          <div class="detail-field"><div class="detail-label">核算面积</div><div class="detail-value">{{ detail.area }} 亩</div></div>
+          <div class="detail-field"><div class="detail-label">核算面积</div><div class="detail-value">{{ detail.area === null ? '—' : detail.area + ' 亩' }}</div></div>
           <div class="detail-field"><div class="detail-label">作业单价</div><div class="detail-value">¥ {{ detail.price }} / 亩</div></div>
         </div>
 
@@ -140,7 +148,7 @@
           </el-image>
           <div class="photo-caption">
             <el-icon><Picture /></el-icon>
-            <span>地块实拍影像 · 来源于后端地块档案</span>
+            <span>示意图 · 后端暂未提供地块实拍影像</span>
           </div>
         </div>
 
@@ -156,14 +164,14 @@
         <el-tabs v-model="detailTab" class="mt-3">
           <el-tab-pane label="基础信息" name="base">
             <div class="grid cols-2">
-              <div class="mini-metric"><div class="v num">{{ detail.workCount }}</div><div class="l">累计作业次数</div></div>
-              <div class="mini-metric"><div class="v num">{{ detail.lastWork }}</div><div class="l">最近作业日期</div></div>
-              <div class="mini-metric"><div class="v num">{{ detail.grade }}</div><div class="l">地力等级</div></div>
-              <div class="mini-metric"><div class="v num">{{ detail.version }}</div><div class="l">当前版本</div></div>
+              <div class="mini-metric"><div class="v num">{{ detail.workCount === null ? '—' : detail.workCount }}</div><div class="l">累计作业次数</div></div>
+              <div class="mini-metric"><div class="v num">{{ detail.lastWork || '—' }}</div><div class="l">最近作业日期</div></div>
+              <div class="mini-metric"><div class="v num">{{ detail.grade || '—' }}</div><div class="l">地力等级</div></div>
+              <div class="mini-metric"><div class="v num">{{ detail.version || '—' }}</div><div class="l">当前版本</div></div>
             </div>
             <div class="hint-line mt-2">
               <el-icon :size="13"><Lock /></el-icon>
-              <span>地块编码由测绘组赋码，任何边界变更都会生成新版本并保留历史记录。</span>
+              <span>后端未提供地力等级、版本号与累计作业次数字段时，此处显示“—”，不做推算。</span>
             </div>
           </el-tab-pane>
           <el-tab-pane label="历史版本" name="history">
@@ -196,21 +204,67 @@
       </template>
     </el-drawer>
 
-    <el-dialog v-model="importVisible" title="导入地块" width="480px">
+    <el-dialog v-model="importVisible" title="导入地块" width="520px">
       <div class="upload-zone">
         <el-icon :size="26"><UploadFilled /></el-icon>
-        <div class="upload-title">{{ fileName || '支持 Shapefile / GeoJSON / KML 矢量文件' }}</div>
-        <div class="hint" style="font-size: 11px">单次导入不超过 50MB，系统自动进行坐标系与拓扑校验</div>
-        <input ref="fileInput" type="file" accept=".zip,.json,.geojson,.kml" hidden @change="onFilePicked" />
+        <div class="upload-title">{{ fileName || '支持 GeoJSON(.geojson/.json) 或 Shapefile ZIP(.zip)' }}</div>
+        <div class="hint" style="font-size: 11px">单文件不超过 10MB；确认后先由后端预检（dryRun），预检通过才写入地块</div>
+        <input ref="fileInput" type="file" accept=".zip,.json,.geojson" hidden @change="onFilePicked" />
         <el-button size="small" class="mt-2" @click="pickFile">选择文件</el-button>
+      </div>
+      <div v-if="importPreview" class="hint-line mt-2">
+        <el-icon :size="13"><InfoFilled /></el-icon>
+        <span>
+          预检结果：共 {{ importPreview.totalCount }} 条，有效 {{ importPreview.validCount }} 条，无效 {{ importPreview.invalidCount }} 条<template v-if="importPreview.importedCount">，已导入 {{ importPreview.importedCount }} 条</template>
+        </span>
+      </div>
+      <div v-if="importPreview?.items?.length" class="import-items">
+        <div v-for="it in importPreview.items.slice(0, 5)" :key="it.index" class="import-item">
+          <span class="mono" style="font-size: 10.5px">{{ it.plotCode || `#${it.index + 1}` }}</span>
+          <span :class="it.status === 'INVALID' ? 'imp-err' : 'imp-ok'">{{ importStatusText(it.status) }}</span>
+          <span class="hint" style="font-size: 10.5px">{{ it.landName }} {{ it.message }}</span>
+        </div>
+        <div v-if="importPreview.items.length > 5" class="hint" style="font-size: 10.5px">…共 {{ importPreview.items.length }} 条，仅显示前 5 条</div>
       </div>
       <div class="hint-line mt-2">
         <el-icon :size="13"><InfoFilled /></el-icon>
-        <span>导入成功后自动赋码并生成初始版本，历史版本与作业单关联不受影响。</span>
+        <span>预检不写库；写入成功后自动赋码，历史版本与作业单关联不受影响。</span>
       </div>
       <template #footer>
         <el-button @click="importVisible = false">取消</el-button>
         <el-button type="primary" :loading="importing" @click="confirmImport">确认导入</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新增 / 编辑地块：字段与后端 LandPlotVO 校验注解一致，file 为后端必填参数 -->
+    <el-dialog v-model="formVisible" :title="formMode === 'create' ? '新增地块' : '编辑地块'" width="580px" :close-on-click-modal="false">
+      <el-alert v-if="formError" type="error" :closable="false" show-icon :title="formError" style="margin-bottom: 10px" />
+      <el-form label-width="92px">
+        <el-form-item label="地块名称" required><el-input v-model="landForm.landName" maxlength="50" placeholder="如：示范田-13 规则矩形" /></el-form-item>
+        <el-form-item label="地块类型" required><el-input v-model="landForm.landType" placeholder="后端取值示例：新增 / 插花地" /></el-form-item>
+        <el-form-item label="地块地址" required><el-input v-model="landForm.address" placeholder="省 / 市 / 县 / 村" /></el-form-item>
+        <el-form-item label="地块面积" required>
+          <el-input-number v-model="landForm.landArea" :min="0.01" :precision="2" :step="0.5" style="width: 160px" />
+          <span class="hint" style="margin-left: 8px">亩，必须大于 0</span>
+        </el-form-item>
+        <el-form-item label="边界 WKT" required><el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" /></el-form-item>
+        <el-form-item label="中心点 WKT" required><el-input v-model="landForm.centerPoint" placeholder="POINT(lng lat)" /></el-form-item>
+        <el-form-item label="测量方法" required><el-input v-model="landForm.measurementMethod" placeholder="如：无人机测绘 / RTK 打点" /></el-form-item>
+        <el-form-item label="所属者" required><el-input v-model="landForm.ownerName" :placeholder="formMode === 'edit' ? '详情接口未返回，编辑时需重新填写' : '权属人姓名'" /></el-form-item>
+        <el-form-item label="所属者电话" required><el-input v-model="landForm.ownerPhone" maxlength="20" placeholder="联系电话" /></el-form-item>
+        <el-form-item label="地块影像" required>
+          <input ref="formFileInput" type="file" accept="image/*" style="display: none" @change="onPickFormFile" />
+          <el-button :icon="Picture" @click="formFileInput?.click()">选择图片</el-button>
+          <span class="hint" style="margin-left: 8px">{{ formFileName || '后端 file 参数必填，不可省略' }}</span>
+        </el-form-item>
+      </el-form>
+      <div class="hint-line">
+        <el-icon :size="13"><InfoFilled /></el-icon>
+        <span>校验规则与后端 LandPlotVO 一致；后端新增/修改均要求 multipart 的 landPlot(JSON) 与 file 两个参数。</span>
+      </div>
+      <template #footer>
+        <el-button @click="formVisible = false">取消</el-button>
+        <el-button type="primary" :loading="formSaving" @click="submitLandForm">{{ formMode === 'create' ? '确认新增' : '保存修改' }}</el-button>
       </template>
     </el-dialog>
 
@@ -221,14 +275,17 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, MagicStick, Upload, Picture } from '@element-plus/icons-vue'
+import { CopyDocument, InfoFilled, MagicStick, Picture, Plus, Upload } from '@element-plus/icons-vue'
 import {
   listLands,
   getLand,
   listWorkorders,
   importLands,
+  createLand,
+  updateLand,
+  removeLand,
   splitLand,
   mergeLands
 } from '@/services/api'
@@ -263,14 +320,154 @@ const importVisible = ref(false)
 const importing = ref(false)
 const fileName = ref('')
 const fileInput = ref(null)
+const pickedFile = ref(null)
+const importPreview = ref(null)
 const agentVisible = ref(false)
 
-const totalArea = computed(() => lands.value.reduce((s, l) => s + l.area, 0).toFixed(1))
-const codeRate = computed(() => (lands.value.length ? 100 : 0))
-const pendingCount = computed(() => lands.value.filter((l) => l.status === '待作业').length)
+/* ---------- 新增 / 编辑 / 删除（S13.4）----------
+ * 契约：POST/PUT /landPlot 均为 multipart：landPlot(JSON 字符串) + file(必填)
+ * 字段来自 LandPlotVO：landName/landType/address/boundary/landArea/centerPoint/measurementMethod/ownerName/ownerPhone
+ * 详情接口不返回 ownerName/ownerPhone，编辑时需重新填写。
+ */
+const formVisible = ref(false)
+const formMode = ref('create')
+const formSaving = ref(false)
+const formError = ref('')
+const formFileInput = ref(null)
+const formFile = ref(null)
+const formFileName = ref('')
+const editingId = ref('')
+const landForm = reactive({
+  landName: '', landType: '', address: '', landArea: null,
+  boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
+})
+
+function resetLandForm() {
+  Object.assign(landForm, {
+    landName: '', landType: '', address: '', landArea: null,
+    boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
+  })
+  formFile.value = null
+  formFileName.value = ''
+  formError.value = ''
+  editingId.value = ''
+}
+function openCreate() {
+  formMode.value = 'create'
+  resetLandForm()
+  formVisible.value = true
+}
+async function openEdit(row) {
+  formMode.value = 'edit'
+  resetLandForm()
+  editingId.value = row.id
+  formVisible.value = true
+  try {
+    const d = await getLand(row.id)
+    const raw = d?.raw || {}
+    Object.assign(landForm, {
+      landName: raw.landName || d?.name || '',
+      landType: raw.landType || d?.landType || '',
+      address: raw.address || '',
+      landArea: d?.area ?? null,
+      // 后端详情返回 WKT 原文，编辑时原样回填，避免重新构造几何
+      boundary: d?.boundaryWkt || '',
+      centerPoint: raw.centerPoint || '',
+      measurementMethod: raw.measurementMethod || '',
+      // 详情接口未返回所属者字段：保持为空，由用户重新填写
+      ownerName: raw.ownerName || '',
+      ownerPhone: raw.ownerPhone || ''
+    })
+  } catch (error) {
+    formError.value = '地块详情加载失败：' + (error?.payload?.msg || error?.message || '未知错误')
+  }
+}
+function onPickFormFile(e) {
+  const file = e?.target?.files?.[0] || null
+  formFile.value = file
+  formFileName.value = file ? file.name : ''
+}
+function validateLandForm() {
+  if (!landForm.landName.trim()) return '请填写地块名称'
+  if (!landForm.landType.trim()) return '请填写地块类型'
+  if (!landForm.address.trim()) return '请填写地块地址'
+  if (!landForm.landArea || Number(landForm.landArea) <= 0) return '地块面积必须大于 0'
+  if (!/^POLYGON\s*\(\(/i.test(landForm.boundary.trim())) return '边界需为 WKT POLYGON 格式，例如 POLYGON((lng lat, ...))'
+  if (!/^POINT\s*\(/i.test(landForm.centerPoint.trim())) return '中心点需为 WKT POINT 格式，例如 POINT(lng lat)'
+  if (!landForm.measurementMethod.trim()) return '请填写测量方法'
+  if (!landForm.ownerName.trim()) return '请填写所属者（详情接口未返回，编辑时需重新填写）'
+  if (!landForm.ownerPhone.trim()) return '请填写所属者联系电话'
+  if (!formFile.value) return '后端 landPlot 新增/修改接口的 file 参数为必填，请选择地块影像'
+  return ''
+}
+async function submitLandForm() {
+  if (formSaving.value) return
+  const err = validateLandForm()
+  if (err) { formError.value = err; return }
+  formSaving.value = true
+  formError.value = ''
+  const payload = {
+    landName: landForm.landName.trim(),
+    landType: landForm.landType.trim(),
+    address: landForm.address.trim(),
+    landArea: Number(landForm.landArea),
+    boundary: landForm.boundary.trim(),
+    centerPoint: landForm.centerPoint.trim(),
+    measurementMethod: landForm.measurementMethod.trim(),
+    ownerName: landForm.ownerName.trim(),
+    ownerPhone: landForm.ownerPhone.trim()
+  }
+  // 后端 VO.id 为 Long，雪花 ID 以字符串提交，避免 JS Number 精度丢失
+  if (formMode.value === 'edit') payload.id = editingId.value
+  try {
+    const msg = formMode.value === 'create'
+      ? await createLand(payload, formFile.value)
+      : await updateLand(payload, formFile.value)
+    ElMessage.success(msg || (formMode.value === 'create' ? '地块已新增' : '地块已更新'))
+    formVisible.value = false
+    await loadLands()
+  } catch (error) {
+    const m = error?.payload?.msg || error?.message || '未知错误'
+    const perm = formMode.value === 'create' ? 'field:square:save' : 'field:square:update'
+    formError.value = /403|无权限|Forbidden|权限/i.test(m) ? `无权限（${perm}）：${m}` : m
+  } finally {
+    formSaving.value = false
+  }
+}
+async function removeLandRow(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除地块「${row.name}」？后端执行逻辑删除（isDeleted=1），地块从列表与地图移除；后端提供恢复接口，但本页暂未开放恢复入口。`,
+      '删除地块',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  try {
+    const msg = await removeLand(row.id)
+    ElMessage.success(msg || '地块已删除')
+    await loadLands()
+  } catch (error) {
+    const m = error?.payload?.msg || error?.message || '未知错误'
+    ElMessage.error(/403|无权限|Forbidden|权限/i.test(m) ? `无权限（field:square:delete）：${m}` : `删除失败：${m}`)
+  }
+}
+
+const totalArea = computed(() => lands.value.reduce((s, l) => s + (l.area || 0), 0).toFixed(1))
+// 编码/状态均来自后端真实字段：后端未返回时不做 100% 或“待作业”的假统计
+const hasCode = computed(() => lands.value.some((l) => l.code))
+const codeRate = computed(() => {
+  if (!lands.value.length || !hasCode.value) return '—'
+  const coded = lands.value.filter((l) => l.code).length
+  return Math.round((coded / lands.value.length) * 100)
+})
+const codeFoot = computed(() => (hasCode.value ? '有编码地块占比' : '后端未返回地块编码字段'))
+const hasStatus = computed(() => lands.value.some((l) => l.status))
+const pendingValue = computed(() => (hasStatus.value ? lands.value.filter((l) => l.status === '待作业').length : '—'))
+const pendingFoot = computed(() => (hasStatus.value ? '需纳入下一轮派单' : '后端未提供作业状态字段'))
 const districtOptions = computed(() => ['全部', ...new Set(lands.value.map((l) => l.district))])
 const cropOptions = computed(() => ['全部', ...new Set(lands.value.map((l) => l.crop))])
-const statusOptions = ['全部', '作业中', '待作业', '待复核', '已完成']
+// 状态筛选只提供后端真实出现过的状态，避免出现永远筛选不到结果的固定枚举
+const statusOptions = computed(() => ['全部', ...new Set(lands.value.map((l) => l.status).filter(Boolean))])
 const filtered = computed(() => {
   const k = keyword.value.trim()
   return lands.value.filter((l) => {
@@ -431,37 +628,57 @@ async function mergeCurrent() {
 }
 
 async function adjustBoundary() {
-  if (!detail.value) return
-  try {
-    await ElMessageBox.confirm('边界微调将重新解析该地块矢量边界并生成新版本，是否继续？', '边界微调', {
-      type: 'warning', confirmButtonText: '提交微调', cancelButtonText: '取消'
-    })
-  } catch (e) {
-    return
-  }
-  const res = await importLands(1).catch((e) => { ElMessage.warning(e.message); return null })
-  if (!res) return
-  ElMessage.success(res.message)
-  detailVisible.value = false
-  await loadLands()
+  // 后端 LandPlotController 没有“单地块边界微调”接口：
+  // 导入接口只接受完整矢量文件（整文件预检/导入），不能用于就地微调，因此这里明确提示而不伪造成功。
+  ElMessage.warning('边界微调：后端暂未提供该接口（现有导入接口仅支持整份矢量文件导入）')
 }
 
 function pickFile() {
+  if (fileInput.value) fileInput.value.value = ''
   fileInput.value?.click()
 }
 function onFilePicked(e) {
-  const file = e.target.files?.[0]
-  fileName.value = file ? file.name : ''
+  const file = e.target.files?.[0] || null
+  pickedFile.value = file
+  fileName.value = file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} MB` : ''
+  importPreview.value = null
+}
+// 后端 GeoJsonImportResult.Item.status 取值：READY（待导入）/ INVALID（无效）/ IMPORTED（已导入）
+function importStatusText(status) {
+  if (status === 'INVALID') return '无效'
+  if (status === 'IMPORTED') return '已导入'
+  if (status === 'READY') return '待导入'
+  return status || '—'
 }
 async function confirmImport() {
+  // 防重复点击：按钮 loading 期间直接忽略再次触发
+  if (importing.value) return
+  if (!pickedFile.value) return ElMessage.warning('请选择要导入的文件')
   importing.value = true
   try {
-    const res = await importLands(3).catch((e) => { ElMessage.warning(e.message); return null })
-    if (!res) return
-    ElMessage.success(res.message)
+    // 第一步：dryRun=true 仅预检，不写库（扩展名与 10MB 限制在 importLands 内再次校验）
+    const pre = await importLands(pickedFile.value, { dryRun: true })
+    importPreview.value = pre.result
+    if (pre.result?.invalidCount > 0) {
+      ElMessage.warning(`预检发现 ${pre.result.invalidCount} 条无效地块，本次未写入任何地块`)
+      return
+    }
+    // 第二步：预检通过后才真实导入，使用同一文件对象并再次走 importLands 校验
+    const res = await importLands(pickedFile.value, { dryRun: false })
+    importPreview.value = res.result
+    ElMessage.success(`${res.message}：成功 ${res.result?.importedCount ?? 0} 块`)
     importVisible.value = false
+    pickedFile.value = null
     fileName.value = ''
     await loadLands()
+  } catch (err) {
+    importPreview.value = err.result || importPreview.value
+    const invalid = err.result?.invalidCount || 0
+    if (invalid > 0) {
+      ElMessage.warning(`预检发现 ${invalid} 条无效地块，本次未写入任何地块`)
+    } else {
+      ElMessage.error(err.message || '地块导入失败')
+    }
   } finally {
     importing.value = false
   }
@@ -533,5 +750,31 @@ async function confirmImport() {
   margin-top: 6px;
   font-size: 11px;
   color: var(--text-3);
+}
+/* 导入预检结果（仅展示后端返回的逐条校验状态） */
+.import-items {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  max-height: 150px;
+  overflow-y: auto;
+}
+.import-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.imp-ok {
+  color: var(--brand-600);
+  font-size: 10px;
+}
+.imp-err {
+  color: var(--danger-600, #c0392b);
+  font-size: 10px;
 }
 </style>

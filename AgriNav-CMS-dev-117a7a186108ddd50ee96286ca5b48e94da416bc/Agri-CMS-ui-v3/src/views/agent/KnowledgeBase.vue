@@ -1,74 +1,59 @@
 <template>
-  <div class="page">
+  <div class="page" v-loading="loading">
     <PageHeader
       title="Agent 知识库管理"
       code="AI-CENTER"
       group="AI 智能体"
-      desc="按公开制度、内部管理办法、结算与单价规则三类管理知识文档，检索时依据当前用户角色过滤知识范围。"
+      desc="知识切片来自后端 Elasticsearch 索引（/knowledge/*）。检索与问答均由后端返回，前端不做角色过滤、不计算相似度。"
     >
       <template #actions>
-        <el-button :icon="Refresh" @click="load">刷新</el-button>
-        <el-tooltip content="后端暂未提供知识库管理接口" placement="bottom">
+        <el-button :icon="Refresh" @click="refreshAll">刷新</el-button>
+        <el-tooltip content="后端未提供文档上传接口" placement="bottom">
           <span><el-button type="primary" :icon="Upload" disabled>上传文档</el-button></span>
         </el-tooltip>
       </template>
     </PageHeader>
 
-    <el-alert
-      v-if="unavailable"
-      type="warning"
-      :closable="false"
-      show-icon
-      class="mt-3"
-      title="后端暂未提供知识库文档、检索与向量化管理接口"
-      description="本页不展示示例文档、不伪造检索命中或向量化成功，相关能力待后端接口补充后开放。"
-    />
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon class="mt-3" :title="loadError.message">
+      <template #default><el-button size="small" @click="load">重试</el-button></template>
+    </el-alert>
 
     <div class="grid cols-4 mt-3">
-      <StatCard label="知识文档" :value="docs.length" unit="份" icon="Collection" foot="后端暂无知识库接口" />
-      <StatCard label="知识切片" :value="totalChunks" unit="段" icon="Files" tone="blue" foot="后端暂无知识库接口" />
-      <StatCard label="已向量化" :value="vectorized" unit="份" icon="CircleCheck" foot="后端暂无向量化接口" />
-      <StatCard label="处理中" :value="docs.length - vectorized" unit="份" icon="Loading" tone="amber" foot="后端暂无处理队列接口" />
+      <StatCard label="知识切片" :value="loadError ? '—' : sliceCount" unit="段" icon="Files"
+        :foot="statsTotal === null ? '来自 /knowledge/list 实际条数' : '与 /knowledge/stats 一致'" />
+      <StatCard label="来源文档" :value="loadError ? '—' : docCount" unit="份" icon="Collection"
+        foot="按 docId 去重" />
+      <StatCard label="知识分类" :value="loadError ? '—' : categories.length" unit="类" icon="Files" tone="blue"
+        foot="来自切片 category 字段" />
+      <StatCard label="检索命中" :value="hits.length" unit="段" icon="Search" tone="amber"
+        foot="最近一次检索返回的切片数" />
     </div>
 
     <div class="kb-grid mt-3">
-      <PanelCard title="文档列表" :sub="`共 ${filteredDocs.length} 份 · 版本与权限可追溯`" flush>
+      <PanelCard title="知识切片" :sub="`共 ${filteredDocs.length} 段 · 后端未提供文档级版本与权限维护接口`" flush>
         <div class="kb-filter">
           <div class="seg">
-            <button v-for="c in categories" :key="c" :class="{ active: category === c }" @click="category = c">{{ c }}</button>
+            <button v-for="c in categoryOptions" :key="c" :class="{ active: category === c }" @click="category = c">{{ c }}</button>
           </div>
-          <el-input v-model="keyword" size="small" placeholder="搜索文档名称" clearable style="width: 200px" :prefix-icon="Search" />
+          <el-input v-model="keyword" size="small" placeholder="搜索标题或正文" clearable style="width: 200px" :prefix-icon="Search" />
         </div>
-        <el-table :data="filteredDocs" size="small">
-          <el-table-column label="文档" min-width="230">
+        <el-table :data="filteredDocs" size="small" height="440">
+          <el-table-column label="文档" min-width="210">
             <template #default="{ row }">
               <div class="doc-name">
                 <div class="doc-icon"><el-icon :size="14"><Document /></el-icon></div>
                 <div style="min-width: 0">
-                  <div class="cell-main" style="font-size: 12px">{{ row.name }}</div>
-                  <div class="cell-sub">{{ row.category }} · {{ row.size }}</div>
+                  <div class="cell-main" style="font-size: 12px">{{ row.title }}</div>
+                  <div class="cell-sub">{{ row.docId }} · {{ row.source || '未标注来源' }}</div>
                 </div>
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="version" label="版本" width="80">
-            <template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.version }}</span></template>
-          </el-table-column>
-          <el-table-column prop="chunks" label="切片" width="60" align="right" />
-          <el-table-column prop="status" label="向量化" width="92">
-            <template #default="{ row }"><StatusTag :status="row.status" /></template>
-          </el-table-column>
-          <el-table-column label="可见角色" width="130">
-            <template #default="{ row }">
-              <span v-for="r in row.roles" :key="r" class="tag no-dot gray" style="height: 18px; font-size: 9.5px; margin-right: 3px">{{ roleName(r) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="updatedAt" label="更新" width="90" />
-          <el-table-column label="操作" width="140" fixed="right">
-            <template #default="{ row }">
-              <el-button size="small" text type="primary" @click="openVersions(row)">版本</el-button>
-              <el-button size="small" text @click="openPerm(row)">权限</el-button>
-            </template>
+          <el-table-column prop="category" label="分类" width="116" />
+          <el-table-column label="切片" width="66" align="right"><template #default="{ row }"><span class="mono" style="font-size: 11px">#{{ row.chunkNo }}</span></template></el-table-column>
+          <el-table-column label="字数" width="70" align="right"><template #default="{ row }"><span class="num">{{ row.contentSize }}</span></template></el-table-column>
+          <el-table-column label="操作" width="90" fixed="right">
+            <template #default="{ row }"><el-button link type="primary" size="small" @click="openChunk(row)">查看片段</el-button></template>
           </el-table-column>
         </el-table>
       </PanelCard>
@@ -76,56 +61,111 @@
       <div class="card kb-test">
         <div class="panel-head">
           <div>
-            <div class="panel-title"><span class="dot" />知识检索测试</div>
-            <div class="panel-sub">按当前角色过滤后召回，展示来源与条款</div>
+            <div class="panel-title"><span class="dot" />知识检索与问答</div>
+            <div class="panel-sub">检索：GET /knowledge/search · 回答：GET /knowledge/ask</div>
           </div>
         </div>
         <div class="kb-test-body">
-          <div class="role-note">
-            <span class="tag green">{{ store.roleMeta.name }}</span>
-            <span class="hint">当前可见知识域：{{ visibleCategories }}</span>
-          </div>
           <el-input v-model="query" type="textarea" :rows="3" placeholder="例如：质量不达标如何扣减？" />
-          <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" :loading="searching" @click="doSearch">检索知识库</el-button>
-          <div class="hint" style="font-size: 10.5px; margin-top: 6px">后端暂未提供知识库检索接口，检索将返回明确的不可用提示。</div>
+          <div class="kb-actions">
+            <el-button type="primary" size="small" :loading="searching" @click="doSearch">检索切片</el-button>
+            <el-button size="small" disabled title="权限、计费和限流契约尚未确认">生成回答（暂不可用）</el-button>
+          </div>
+          <div class="hint" style="font-size: 10.5px; margin-top: 6px">
+            命中切片由后端返回；后端不提供相似度分数，本页不展示评分。「生成回答」的权限、计费与限流契约尚未确认，当前不发起模型请求。
+          </div>
 
           <div v-if="hits.length" class="kb-hits">
-            <div class="hint" style="font-size: 10.5px; margin-bottom: 6px">命中 {{ hits.length }} 条切片（已按角色过滤）</div>
-            <div v-for="(h, i) in hits" :key="i" class="kb-hit">
+            <div class="hint" style="font-size: 10.5px; margin-bottom: 6px">命中 {{ hits.length }} 段切片</div>
+            <div v-for="(h, i) in hits" :key="h.id || i" class="kb-hit">
               <div class="kb-hit-head">
-                <span class="kb-score">{{ relevance(i) }}%</span>
-                <span>{{ h.doc }}</span>
-                <span class="mono hint" style="font-size: 9.5px">{{ h.version }}</span>
+                <span>{{ h.title }}</span>
+                <span class="mono hint" style="font-size: 9.5px">#{{ h.chunkNo }}</span>
               </div>
-              <div class="kb-hit-clause">{{ h.clause }} · {{ h.category }}</div>
-              <div class="kb-hit-text">{{ h.text }}</div>
+              <div class="kb-hit-clause">{{ h.docId }} · {{ h.category }}</div>
+              <div class="kb-hit-text">{{ h.content }}</div>
             </div>
           </div>
           <div v-else-if="searched" class="empty" style="padding: 24px 6px; font-size: 11.5px">
-            后端暂未提供知识库检索接口，未返回任何检索结果（不展示示例条款）。
-          </div>
-          <div v-else class="hint" style="font-size: 11px; line-height: 1.7; margin-top: 10px">
-            检索结果只用于问答引用；结算金额、面积等数值仍由业务接口返回，模型不得自行推算。
+            后端未返回命中切片（可能知识库尚未建索引，或该问题没有匹配条款）。
           </div>
         </div>
       </div>
     </div>
 
-    <el-drawer v-model="versionOpen" :title="`版本历史 · ${currentDoc?.name}`" size="440px">
-      <el-empty description="后端暂未提供文档版本历史接口" />
+    <PanelCard
+      title="常见问题标准话术"
+      :sub="faqError
+        ? 'GET /knowledge/faq/list 加载失败'
+        : `共 ${faqs.length} 条 · 来源 GET /knowledge/faq/list · 后端最多返回 500 条 · 只读`"
+      flush
+      class="mt-3"
+    >
+      <div class="kb-filter">
+        <div class="seg">
+          <button v-for="c in faqCategoryOptions" :key="c" :class="{ active: faqCategory === c }" @click="faqCategory = c">{{ c }}</button>
+        </div>
+        <el-input v-model="faqKeyword" size="small" placeholder="搜索问题、话术或关键词" clearable style="width: 220px" :prefix-icon="Search" />
+        <span class="hint" style="font-size: 10.5px; margin-left: auto">
+          后端为固定话术，无新增/编辑/发布接口；重建索引需管理员权限且会写库，本页不提供入口。
+        </span>
+      </div>
+      <div v-loading="faqLoading" element-loading-text="加载常见问题话术…" class="faq-wrap">
+        <el-alert v-if="faqError" type="error" :closable="false" show-icon :title="faqError.message">
+          <template #default><el-button size="small" @click="loadFaqs">重试</el-button></template>
+        </el-alert>
+        <el-table
+          v-else
+          :data="filteredFaqs"
+          size="small"
+          height="360"
+          :empty-text="faqs.length ? '当前筛选条件下没有匹配的话术' : '后端 /knowledge/faq/list 未返回话术（索引可能为空，需管理员重建）'"
+        >
+          <el-table-column label="编号" width="104">
+            <template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.faqId || '—' }}</span></template>
+          </el-table-column>
+          <el-table-column prop="category" label="分类" width="112" />
+          <el-table-column label="标准问题" min-width="240">
+            <template #default="{ row }">
+              <div class="cell-main" style="font-size: 12px">{{ row.question }}</div>
+              <div class="cell-sub">话术 {{ row.answerSize }} 字</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="检索关键词" min-width="180">
+            <template #default="{ row }">
+              <span v-if="!row.keywords.length" class="hint" style="font-size: 10.5px">后端未配置关键词</span>
+              <span v-for="k in row.keywords" :key="k" class="tag no-dot gray" style="font-size: 10px; margin: 0 4px 2px 0">{{ k }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="90" fixed="right">
+            <template #default="{ row }"><el-button link type="primary" size="small" @click="openFaq(row)">查看话术</el-button></template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </PanelCard>
+
+    <el-drawer v-model="faqOpen" :title="`常见问题话术 · ${currentFaq?.faqId || ''}`" size="520px">
+      <div v-if="currentFaq">
+        <div class="hint" style="font-size: 11px; margin-bottom: 8px">
+          {{ currentFaq.faqId }} · {{ currentFaq.category }} · 话术 {{ currentFaq.answerSize }} 字
+        </div>
+        <div class="strong" style="font-size: 13px; margin-bottom: 6px">{{ currentFaq.question }}</div>
+        <div style="margin-bottom: 10px">
+          <span v-if="!currentFaq.keywords.length" class="hint" style="font-size: 10.5px">后端未配置关键词</span>
+          <span v-for="k in currentFaq.keywords" :key="k" class="tag no-dot gray" style="font-size: 10px; margin: 0 4px 2px 0">{{ k }}</span>
+        </div>
+        <div class="kb-content">{{ currentFaq.answer || '后端未返回标准话术正文' }}</div>
+      </div>
     </el-drawer>
 
-    <el-dialog v-model="permOpen" :title="`知识权限 · ${currentDoc?.name}`" width="420px">
-      <el-alert type="warning" :closable="false" show-icon title="后端暂未提供知识权限维护接口，无法保存权限变更" />
-      <el-checkbox-group v-model="permRoles" style="margin-top: 10px">
-        <el-checkbox value="admin" style="display: block; margin: 6px 0">公司管理员</el-checkbox>
-        <el-checkbox value="leader" style="display: block; margin: 6px 0">片区生产队长</el-checkbox>
-        <el-checkbox value="finance" style="display: block; margin: 6px 0">财务人员</el-checkbox>
-      </el-checkbox-group>
-      <template #footer>
-        <el-button @click="permOpen = false">关闭</el-button>
-      </template>
-    </el-dialog>
+    <el-drawer v-model="chunkOpen" :title="`切片详情 · ${currentChunk?.title || ''}`" size="520px">
+      <div v-if="currentChunk">
+        <div class="hint" style="font-size: 11px; margin-bottom: 8px">
+          {{ currentChunk.docId }} · {{ currentChunk.category }} · {{ currentChunk.source || '未标注来源' }} · 切片 #{{ currentChunk.chunkNo }}
+        </div>
+        <div class="kb-content">{{ currentChunk.content || '后端未返回切片正文' }}</div>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -133,81 +173,124 @@
 import { computed, onMounted, ref } from 'vue'
 import { Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { useAppStore } from '@/stores/app'
-import { getKnowledge, searchKnowledge } from '@/services/api'
+import { getKnowledge, searchKnowledge, getKnowledgeFaqs } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
-import StatusTag from '@/components/StatusTag.vue'
 
-const store = useAppStore()
 const docs = ref([])
-const chunks = ref([])
+const statsTotal = ref(null)
+const loading = ref(false)
+const loadError = ref(null)
 const category = ref('全部')
 const keyword = ref('')
 const query = ref('')
 const hits = ref([])
 const searching = ref(false)
 const searched = ref(false)
-const unavailable = ref(false)
-const versionOpen = ref(false)
-const permOpen = ref(false)
-const currentDoc = ref(null)
-const permRoles = ref([])
-let vecTimer = null
+const chunkOpen = ref(false)
+const currentChunk = ref(null)
 
-const categories = ['全部', '公开制度', '内部管理办法', '结算与单价规则']
-const totalChunks = computed(() => docs.value.reduce((s, d) => s + d.chunks, 0))
-const vectorized = computed(() => docs.value.filter((d) => d.status === '已向量化').length)
-const filteredDocs = computed(() =>
-  docs.value.filter((d) => (category.value === '全部' || d.category === category.value) && (!keyword.value || d.name.includes(keyword.value)))
-)
-const visibleCategories = computed(() => {
-  const set = new Set(chunks.value.filter((c) => c.roles.includes(store.role)).map((c) => c.category))
-  return [...set].join('、') || '无'
+// 常见问题标准话术（GET /knowledge/faq/list，只读）
+const faqs = ref([])
+const faqLoading = ref(false)
+const faqError = ref(null)
+const faqCategory = ref('全部')
+const faqKeyword = ref('')
+const faqOpen = ref(false)
+const currentFaq = ref(null)
+
+const faqCategories = computed(() => [...new Set(faqs.value.map((f) => f.category).filter(Boolean))])
+const faqCategoryOptions = computed(() => ['全部', ...faqCategories.value])
+const filteredFaqs = computed(() => {
+  const k = faqKeyword.value.trim()
+  return faqs.value.filter(
+    (f) =>
+      (faqCategory.value === '全部' || f.category === faqCategory.value) &&
+      (!k || f.question.includes(k) || f.answer.includes(k) || f.keywords.some((w) => w.includes(k)))
+  )
 })
 
-const roleName = (r) => ({ admin: '管理员', leader: '队长', finance: '财务' }[r] || r)
-const relevance = (i) => 96 - i * 4
+const categories = computed(() => [...new Set(docs.value.map((d) => d.category).filter(Boolean))])
+const categoryOptions = computed(() => ['全部', ...categories.value])
+// 切片数优先使用后端 /knowledge/stats；统计接口不可用时退回列表实际条数（不伪造）
+const sliceCount = computed(() => (statsTotal.value === null ? docs.value.length : statsTotal.value))
+const docCount = computed(() => new Set(docs.value.map((d) => d.docId || d.id)).size)
+const filteredDocs = computed(() =>
+  docs.value.filter(
+    (d) =>
+      (category.value === '全部' || d.category === category.value) &&
+      (!keyword.value || d.title.includes(keyword.value) || d.content.includes(keyword.value))
+  )
+)
 
 async function load() {
+  loading.value = true
+  loadError.value = null
   try {
-    const d = await getKnowledge()
-    docs.value = d.docs
-    chunks.value = d.chunks
-    unavailable.value = false
-  } catch {
-    // 后端无知识库接口：保持空态并明确提示，不使用 mock 文档
+    const data = await getKnowledge()
+    docs.value = data.list
+    statsTotal.value = data.statsTotal
+  } catch (err) {
+    // 接口失败保持空态与错误提示，不使用示例文档
     docs.value = []
-    chunks.value = []
-    unavailable.value = true
+    statsTotal.value = null
+    loadError.value = err instanceof Error ? err : new Error('知识库列表加载失败')
+  } finally {
+    loading.value = false
   }
 }
-onMounted(load)
 
 async function doSearch() {
   if (!query.value.trim()) return ElMessage.warning('请输入要检索的问题')
   searching.value = true
+  searched.value = true
   try {
-    hits.value = await searchKnowledge(query.value, store.role)
-    searched.value = true
+    hits.value = await searchKnowledge(query.value, 4)
   } catch (err) {
     hits.value = []
-    searched.value = true
-    ElMessage.warning(err?.message || '知识库检索暂不可用：后端暂未提供检索接口')
+    ElMessage.error(err?.message || '知识库检索失败：请确认后端 /knowledge/search 可用')
   } finally {
     searching.value = false
   }
 }
-function openVersions(doc) {
-  currentDoc.value = doc
-  versionOpen.value = true
+
+function openChunk(row) {
+  currentChunk.value = row
+  chunkOpen.value = true
 }
-function openPerm(doc) {
-  currentDoc.value = doc
-  permRoles.value = [...doc.roles]
-  permOpen.value = true
+
+/**
+ * 常见问题话术加载：独立 loading/error，FAQ 接口失败不影响知识切片区。
+ * 失败时清空列表并保留错误原因，不使用示例话术兜底。
+ */
+async function loadFaqs() {
+  faqLoading.value = true
+  faqError.value = null
+  try {
+    faqs.value = await getKnowledgeFaqs()
+  } catch (err) {
+    faqs.value = []
+    faqError.value = err instanceof Error ? err : new Error('常见问题话术加载失败')
+  } finally {
+    faqLoading.value = false
+  }
 }
+
+function refreshAll() {
+  load()
+  loadFaqs()
+}
+
+function openFaq(row) {
+  currentFaq.value = row
+  faqOpen.value = true
+}
+
+onMounted(() => {
+  load()
+  loadFaqs()
+})
 </script>
 
 <style scoped>
@@ -231,21 +314,41 @@ function openPerm(doc) {
 .kb-test-body {
   padding: 12px 16px 16px;
 }
-.role-note {
+.kb-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.kb-answer {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--brand-200, var(--border));
+  border-radius: 9px;
+  background: var(--brand-50, #f6fbf8);
+}
+.kb-answer-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: var(--surface-2);
+  font-size: 11.5px;
 }
-.role-note .hint {
-  font-size: 10.5px;
+.kb-answer-text {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+.kb-answer-sources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
 }
 .kb-hits {
   margin-top: 12px;
-  max-height: 330px;
+  max-height: 300px;
   overflow-y: auto;
 }
 .kb-hit {
@@ -265,13 +368,6 @@ function openPerm(doc) {
   font-size: 11px;
   font-weight: 600;
 }
-.kb-score {
-  background: var(--brand-100);
-  color: var(--brand-700);
-  border-radius: 4px;
-  padding: 1px 5px;
-  font-size: 9.5px;
-}
 .kb-hit-clause {
   font-size: 10px;
   color: var(--text-3);
@@ -282,6 +378,21 @@ function openPerm(doc) {
   color: var(--text-2);
   line-height: 1.6;
   margin-top: 4px;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.faq-wrap {
+  min-height: 180px;
+  padding: 10px 14px 14px;
+}
+.kb-content {
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .doc-name {
   display: flex;

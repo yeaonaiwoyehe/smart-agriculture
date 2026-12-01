@@ -14,8 +14,12 @@
       </template>
     </PageHeader>
 
+    <el-alert type="warning" :closable="false" show-icon class="mt-3"
+      title="后端暂未提供工具配置接口"
+      description="本页不再展示预设工具配置；工具新增、启停、调用测试与日志均待后端接口补充后开放，当前无真实配置数据。" />
+
     <div class="grid cols-4">
-      <StatCard label="预设工具" :value="list.length" unit="个" icon="Tools" foot="前端预设配置，后端暂无工具配置接口" />
+      <StatCard label="工具配置" :value="list.length" unit="个" icon="Tools" foot="后端未提供配置接口，当前无真实数据" />
       <StatCard label="已启用" value="—" unit="" icon="CircleCheck" tone="blue" foot="后端无工具启停接口" />
       <StatCard label="今日调用" value="—" unit="" icon="DataLine" foot="后端无工具调用统计接口" />
       <StatCard label="平均错误率" value="—" unit="" icon="Warning" tone="amber" foot="后端无工具调用统计接口" />

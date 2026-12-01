@@ -10,6 +10,7 @@ const props = defineProps({
   option: { type: Object, required: true },
   height: { type: Number, default: 260 }
 })
+const emit = defineEmits(['chartClick'])
 
 const el = ref(null)
 let chart = null
@@ -46,12 +47,15 @@ function render() {
 onMounted(() => {
   chart = echarts.init(el.value)
   render()
+  // 图表点击事件：转发给父组件处理业务逻辑（如省份下钻）
+  chart.on('click', (params) => emit('chartClick', params))
   observer = new ResizeObserver(() => chart && chart.resize())
   observer.observe(el.value)
 })
 watch(() => props.option, render, { deep: true })
 onBeforeUnmount(() => {
   observer && observer.disconnect()
+  chart && chart.off('click')
   chart && chart.dispose()
   chart = null
 })

@@ -29,7 +29,7 @@ export const QUICK_ASKS = {
 const AGENT_GREETING = {
   'MA-01': '我是调度建议 Agent。后端暂未提供农机实时位置、机手档案与历史效率的关联接口，我目前只能列出可接单作业需求，无法生成匹配建议，也不会伪造方案。',
   'MA-02': '我是异常研判 Agent。我只会基于轨迹点位、边界与核算结果解释异常，不会估算面积或直接修改复核状态。',
-  'MA-03': '我是制度与口径问答 Agent。后端暂未提供知识库检索接口，我无法给出来自制度原文的条款引用，也不会用示例内容冒充检索结果。',
+  'MA-03': '我是制度与口径问答 Agent。制度切片检索已由后端 /knowledge/search 提供，请到「知识库管理」页检索；本对话不会自动调用模型生成回答。',
   'MA-04': '我是数据分析 Agent。只展示后端统计接口真实返回的指标；片区排行、7 日趋势等后端未提供的维度会明确标注暂不可用。',
   'MA-05': '我是综合运营 Agent。可汇总有效轨迹、复核申请与结算待确认项；异常/待复核判定后端未提供，不会估算。'
 }
@@ -202,8 +202,8 @@ async function runAnomaly(steps, mark, tool, message) {
     },
     approval: {
       id: `AP-${Date.now()}`,
-      title: '研判结果待复核确认',
-      desc: 'Agent 仅提供面积对比说明，复核状态变更需你确认后由后端接口执行。',
+      title: '研判结果需在业务页面确认',
+      desc: 'Agent 仅提供面积对比说明。复核申请与初核必须在「轨迹与面积核算」页面由你核对后提交，对话内不会写入任何业务数据。',
       payload: { workorderId: order.id }
     }
   }
@@ -211,15 +211,16 @@ async function runAnomaly(steps, mark, tool, message) {
 
 async function runKnowledge(steps, mark, tool, message) {
   await mark(2, 'done', 380)
-  // 后端未实现知识库检索接口（/knowledge/search 缺失），不能返回 mock 条款冒充检索结果。
-  await tool(3, 'T10', { query: message }, { available: false, reason: '后端无知识库检索接口' })
+  // 对话内不调用 /knowledge/search 与 /knowledge/ask（后者为模型生成接口），
+  // 统一引导到知识库页面由用户主动检索，避免静默触发模型调用。
+  await tool(3, 'T10', { query: message }, { available: false, reason: '对话内不调用知识库与模型接口，请前往知识库管理页检索' })
   await mark(3)
 
   return {
-    content: '制度与口径知识库检索<b>暂不可用</b>：后端当前未提供知识库文档与检索接口，我无法给出来自制度原文的条款引用，也不会用本地示例内容冒充检索结果。' +
-      '如需确认结算周期、单价规则、扣减口径等，请以「内部结算管理」页面的后端数据与线下制度文件为准。',
+    content: '制度与口径检索请前往「知识库管理」页，使用后端 <b>/knowledge/search</b> 获取真实制度切片。' +
+      '本对话不会自动调用模型接口（/knowledge/ask），也不会用本地示例内容冒充检索结果；具体口径仍以线下制度文件与业务数据为准。',
     steps,
-    artifacts: { links: [{ text: '打开内部结算', route: '/settlement' }] }
+    artifacts: { links: [{ text: '打开知识库管理', route: '/agent/knowledge' }] }
   }
 }
 

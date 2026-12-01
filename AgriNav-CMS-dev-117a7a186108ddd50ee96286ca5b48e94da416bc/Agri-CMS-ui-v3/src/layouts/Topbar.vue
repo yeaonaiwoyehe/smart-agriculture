@@ -39,9 +39,9 @@
             <b style="font-size: 12.5px">运行告警</b>
           </div>
           <div style="padding: 8px 0; border-top: 1px solid #f0f4f1; font-size: 11px; color: #8b9992">
-            后端暂未提供告警接口，暂无可展示的实时告警。
+            实时告警推送接口暂未提供；异常工单已在「Agent 运行监控」提供只读列表。
           </div>
-          <el-button text size="small" style="margin-top: 4px" @click="$router.push('/system')">查看权限与审计</el-button>
+          <el-button text size="small" style="margin-top: 4px" @click="$router.push('/agent/monitor')">查看异常工单</el-button>
         </div>
       </el-popover>
       <el-dropdown trigger="click" @command="onUserCommand">
@@ -55,7 +55,7 @@
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item disabled>当前数据范围：{{ roleMeta.scope }}</el-dropdown-item>
-            <el-dropdown-item command="system" :disabled="!store.canAccess('system')">权限与审计</el-dropdown-item>
+            <el-dropdown-item v-if="store.canAccess('system')" command="system">权限与审计</el-dropdown-item>
             <el-dropdown-item command="logout" divided>退出演示登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>

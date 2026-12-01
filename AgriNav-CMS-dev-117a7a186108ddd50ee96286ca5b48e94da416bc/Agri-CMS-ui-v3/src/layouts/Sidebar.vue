@@ -41,7 +41,8 @@
     </nav>
 
     <div class="sidebar-foot">
-      <el-dropdown trigger="click" placement="top-start" @command="changeRole">
+      <!-- 角色展示切换仅用于开发预览；生产环境只展示当前账号真实角色与数据范围 -->
+      <el-dropdown v-if="roleSwitcherEnabled" trigger="click" placement="top-start" @command="changeRole">
         <div class="role-card">
           <div class="role-avatar">{{ roleMeta.user.slice(0, 1) }}</div>
           <div class="role-info">
@@ -59,6 +60,13 @@
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+      <div v-else class="role-card">
+        <div class="role-avatar">{{ roleMeta.user.slice(0, 1) }}</div>
+        <div class="role-info">
+          <div class="role-name">{{ roleMeta.user }} · {{ roleMeta.short }}</div>
+          <div class="role-scope">数据范围 · {{ roleMeta.scope }}</div>
+        </div>
+      </div>
     </div>
   </aside>
 </template>
@@ -76,6 +84,8 @@ const store = useAppStore()
 const route = useRoute()
 const { sidebarCollapsed: collapsed, roleMeta } = storeToRefs(store)
 const roleOptions = computed(() => store.roleOptions)
+// 仅开发环境可见角色预览切换器
+const roleSwitcherEnabled = import.meta.env.DEV
 const icons = Icons
 
 /* ---------------------------------------------------------------

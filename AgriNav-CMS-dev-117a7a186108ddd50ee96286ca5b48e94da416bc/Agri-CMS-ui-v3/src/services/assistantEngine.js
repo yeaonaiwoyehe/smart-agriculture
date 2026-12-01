@@ -40,7 +40,8 @@ function classify(message, context) {
 }
 
 function pickLand(lands, message, context) {
-  const byName = lands.find((l) => message.includes(l.name) || message.includes(l.code))
+  // code 可能为空（后端未返回地块编码），空字符串 includes 恒为 true，必须排除
+  const byName = lands.find((l) => message.includes(l.name) || (l.code && message.includes(l.code)))
   if (byName) return byName
   if (context.queryId) {
     const byId = lands.find((l) => l.id === context.queryId)
@@ -115,13 +116,21 @@ async function runLand({ message, context, tool, mark, steps }) {
       ]
     }
   } else {
+    // 后端未提供地块作业状态字段时，不得把全部地块当成“待作业”
+    const hasStatus = lands.some((l) => l.status)
     const pending = lands.filter((l) => l.status === '待作业')
-    const rows = (pending.length ? pending : lands).slice(0, 6)
-    content = `当前数据范围内共有 <b>${pending.length || lands.length} 个</b>待作业地块，合计 <b>${num((pending.length ? pending : lands).reduce((a, b) => a + b.area, 0))} 亩</b>。` +
-      (pending.length ? '建议优先处理临近时限的地块，可前往调度管理查看作业需求（后端暂无自动派单建议接口）。' : '暂无待作业地块，任务均已派发。')
+    const rows = (hasStatus && pending.length ? pending : lands).slice(0, 6)
+    const sum = (arr) => num(arr.reduce((a, b) => a + (b.area || 0), 0))
+    if (hasStatus) {
+      content = `当前数据范围内共有 <b>${pending.length}</b> 个待作业地块，合计 <b>${sum(pending)} 亩</b>。` +
+        (pending.length ? '建议优先处理临近时限的地块，可前往调度管理查看作业需求（后端暂无自动派单建议接口）。' : '暂无待作业地块，任务均已派发。')
+    } else {
+      content = `当前数据范围内共有 <b>${lands.length}</b> 块地块，合计 <b>${sum(lands)} 亩</b>。` +
+        '后端未提供地块作业状态字段，暂无法统计待作业数量。'
+    }
     table = {
       columns: ['地块', '片区', '面积', '作物', '状态', '单价'],
-      rows: rows.map((l) => [l.name, l.district, `${l.area} 亩`, l.crop, l.status, `${l.price} 元/亩`])
+      rows: rows.map((l) => [l.name, l.district, l.area === null ? '—' : `${l.area} 亩`, l.crop, l.status || '—', l.price === null ? '—' : `${l.price} 元/亩`])
     }
   }
 

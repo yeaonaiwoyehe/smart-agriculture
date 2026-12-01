@@ -133,7 +133,8 @@ export function landFromBackend(row = {}, index = 0) {
   const id = str(row.id)
   return {
     id,
-    code: row.landCode || `YD-${id}`,
+    // 后端 LandPlot 实体无 landCode / plotCode 字段：不再拼接 YD-{id} 占位编码，留空由页面显示“—”
+    code: row.landCode || row.plotCode || '',
     name: row.landName || '未命名地块',
     district: row.district || inferDistrict(row.address),
     village: row.village || '',
@@ -141,11 +142,14 @@ export function landFromBackend(row = {}, index = 0) {
     landType: row.landType || '',
     // 后端 LandPlot 实体无作物字段，作物需由 crop_work / FarmWorkCrop 关联得出，此处不臆造
     crop: row.crop || '—',
-    area: num(row.landArea),
-    status: row.status || '待作业',
-    price: num(row.price),
-    width: num(row.width),
-    grade: row.grade || '一类',
+    area: optionalNum(row.landArea),
+    // 后端无作业状态字段：不再默认“待作业”，留空由页面显示“—”
+    status: row.status || '',
+    // 后端无地块单价字段：保持 null，页面显示“—”，不显示 0
+    price: row.price === null || row.price === undefined ? null : optionalNum(row.price),
+    width: optionalNum(row.width),
+    // 后端无地力等级字段：不再默认“一类”
+    grade: row.grade || '',
     owner: row.ownerName || '',
     soil: row.soil || '',
     slope: row.slope || '',
@@ -154,10 +158,11 @@ export function landFromBackend(row = {}, index = 0) {
     // 真实经纬度单独保留，供高德地图使用
     lnglat: points,
     centerLngLat: center,
-    version: row.version || 'V1.0',
+    // 后端无版本号字段：不再默认 V1.0
+    version: row.version || '',
     updatedAt: row.updateTime || row.createTime || '',
     lastWork: row.lastWork || '',
-    workCount: num(row.workCount),
+    workCount: optionalNum(row.workCount),
     quality: row.quality || '',
     history: row.history || [],
     boundaryWkt: row.boundary || '',
@@ -191,6 +196,7 @@ function parseOnlineFlag(raw) {
 
 export function machineFromBackend(row = {}, index = 0) {
   const id = str(row.id)
+  const backendImage = imageUrl(row.image || row.machineImage)
   const status = num(row.status, 0)
   const available = status === 0
   const pos = row.pos || [40 + ((index * 137) % 900), 40 + ((index * 89) % 520)]
@@ -232,7 +238,8 @@ export function machineFromBackend(row = {}, index = 0) {
     havingGrainCarrier: !!row.havingGrainCarrier,
     purchase: row.purchase || '',
     maintainAt: row.maintainAt || '',
-    image: machineImage(row, index),
+    image: backendImage || machineImage(row, index),
+    imageSource: backendImage ? 'backend' : 'local',
     raw: row
   }
 }
@@ -431,17 +438,62 @@ export function settlementItemFromBackend(row = {}) {
   }
 }
 
-/** 后端 PricingRule -> web 单价规则视图模型 */
+/**
+ * 后端 PricingRule -> web 单价规则视图模型（S12.5 契约修正）
+ * 后端真实字段（PricingRule.java / pricing_rule 表）：
+ *   id / ruleName / workType(Long) / unitPrice(BigDecimal) / minArea / maxArea / status(0 启用 1 停用)
+ * 后端不存在 price、grade（地块等级）、effectiveDate（生效日期）字段，
+ * 因此前端不再生成等级与生效日期，也不从其它字段推算单价。
+ * unit 仅为界面展示单位（元/亩），非后端字段。
+ */
 export function priceRuleFromBackend(row = {}) {
+  const maxArea = row.maxArea === null || row.maxArea === undefined ? null : optionalNum(row.maxArea)
   return {
     id: str(row.id),
-    name: row.name || row.ruleName || '',
-    type: row.workType || row.type || '',
-    grade: row.grade || '一类',
-    price: num(row.price),
-    unit: row.unit || '元/亩',
-    effective: row.effectiveDate || row.effective || '',
-    status: row.statusText || (num(row.status, 1) === 1 ? '启用' : '停用'),
+    name: row.ruleName || '',
+    workType: row.workType === null || row.workType === undefined ? '' : row.workType,
+    unitPrice: optionalNum(row.unitPrice),
+    minArea: optionalNum(row.minArea),
+    maxArea,
+    status: num(row.status, 0) === 1 ? '停用' : '启用',
+    unit: '元/亩',
+    raw: row
+  }
+}
+
+/** 后端 KnowledgeDocument(record) -> web 知识切片视图模型 */
+export function knowledgeDocFromBackend(row = {}) {
+  const content = row.content || ''
+  return {
+    id: str(row.id),
+    docId: str(row.docId),
+    title: row.title || row.docId || '未命名文档',
+    category: row.category || '未分类',
+    source: row.source || '',
+    chunkNo: optionalNum(row.chunkNo),
+    content,
+    contentSize: content.length,
+    raw: row
+  }
+}
+
+/**
+ * 后端 FaqDocument(record) -> web 常见问题话术视图模型
+ *
+ * 真实字段（FaqDocument.java，索引 agri_faq，来源 classpath:faq/faq-base.json）：
+ *   id / faqId / category / question / keywords(List<String>) / answer
+ * 后端不提供话术的版本、生效状态、适用角色与命中统计，这里不补造。
+ */
+export function knowledgeFaqFromBackend(row = {}) {
+  const answer = row.answer || ''
+  return {
+    id: str(row.id),
+    faqId: str(row.faqId || row.id),
+    category: row.category || '未分类',
+    question: row.question || '未填写标准问题',
+    keywords: Array.isArray(row.keywords) ? row.keywords.filter((k) => k !== null && k !== undefined).map((k) => String(k)) : [],
+    answer,
+    answerSize: answer.length,
     raw: row
   }
 }
@@ -713,6 +765,53 @@ export function agentAuditLogFromBackend(row = {}) {
   }
 }
 
+/* 异常工单状态（AgentAlert.STATUS_*）-> 中文 */
+const AGENT_ALERT_STATUS_LABEL = {
+  PENDING: '待处理',
+  PROCESSING: '处理中',
+  RESOLVED: '已处理',
+  CLOSED: '已关闭'
+}
+
+/**
+ * 后端 AgentAlert -> 异常工单视图模型（S13.8，只读）
+ *
+ * 真实字段：id / alertNo / alertType / description / workOrderId / plotId /
+ *          longitude / latitude / occurTime / reporterId / reporterName / reporterNick /
+ *          handlerName / deadline / status / handleResult / handleBy / handleTime /
+ *          createTime / updateTime / remark
+ * 后端不存在的字段一律不补造；空值保持 null/空串，由页面显示「—」。
+ */
+export function agentAlertFromBackend(row = {}) {
+  const source = asObject(row)
+  const status = str(source.status)
+  return {
+    id: toStringId(source.id),
+    alertNo: str(source.alertNo),
+    alertType: str(source.alertType),
+    description: str(source.description),
+    workOrderId: str(source.workOrderId),
+    plotId: toStringId(source.plotId),
+    longitude: optionalNum(source.longitude),
+    latitude: optionalNum(source.latitude),
+    occurTime: str(source.occurTime),
+    reporterId: str(source.reporterId),
+    reporterName: str(source.reporterName),
+    reporterNick: str(source.reporterNick),
+    reporter: str(source.reporterNick) || str(source.reporterName) || '',
+    handlerName: str(source.handlerName),
+    deadline: str(source.deadline),
+    status,
+    statusLabel: AGENT_ALERT_STATUS_LABEL[status] || status || '',
+    handleResult: str(source.handleResult),
+    handleBy: str(source.handleBy),
+    handleTime: str(source.handleTime),
+    createTime: str(source.createTime),
+    updateTime: str(source.updateTime),
+    remark: str(source.remark)
+  }
+}
+
 /**
  * 后端权限审计对象 -> 视图模型（对象，不是分页响应）
  *
@@ -771,4 +870,64 @@ export function permissionAuditFromBackend(data) {
     }),
     risks: asList(data.risks).map((item) => str(item)).filter(Boolean)
   }
+}
+
+/* ==========================================================================
+ * Agent 会话留存（GET /agent/conversation/*）
+ * --------------------------------------------------------------------------
+ * 后端 AgentConversation：id / userId / userName / nickName / side / title /
+ *   messageCount / lastMessageTime / createTime / expireTime
+ * 后端 AgentConversationMessage：id / conversationId / role(user|assistant) / content /
+ *   routeType / sourceLabel / status / toolName / receiptNo / bizRefNo / bizRefType /
+ *   confirmToken / costMs / createTime
+ * confirmToken 仅留作核对，前端不展示也不消费。
+ * ========================================================================== */
+
+export function conversationFromBackend(row = {}) {
+  const source = asObject(row)
+  return {
+    id: toStringId(source.id),
+    title: str(source.title) || '未命名会话',
+    userName: str(source.userName),
+    nickName: str(source.nickName),
+    side: str(source.side),
+    messageCount: optionalNum(source.messageCount),
+    lastMessageTime: str(source.lastMessageTime),
+    createTime: str(source.createTime),
+    expireTime: str(source.expireTime)
+  }
+}
+
+export function conversationMessageFromBackend(row = {}) {
+  const source = asObject(row)
+  return {
+    id: toStringId(source.id),
+    role: str(source.role) === 'user' ? 'user' : 'assistant',
+    text: str(source.content),
+    routeName: str(source.routeType),
+    sourceText: str(source.sourceLabel),
+    status: str(source.status),
+    toolName: str(source.toolName),
+    receiptNo: str(source.receiptNo),
+    bizRefNo: str(source.bizRefNo),
+    costMs: optionalNum(source.costMs),
+    createTime: str(source.createTime),
+    time: str(source.createTime).slice(11, 16)
+  }
+}
+
+/** 后端历史消息 -> AgentChat 消息结构；历史回答单独标注来源，避免与当前轮模型回答混淆 */
+export function conversationToChatMessages(messages = []) {
+  return asList(messages).map((row) => {
+    const m = conversationMessageFromBackend(row)
+    return {
+      role: m.role,
+      text: m.text,
+      time: m.time,
+      origin: m.role === 'assistant' ? 'history' : '',
+      routeName: m.routeName,
+      sourceText: m.sourceText,
+      costMs: m.costMs || null
+    }
+  })
 }

@@ -18,6 +18,10 @@
       </template>
     </PageHeader>
 
+    <el-alert type="warning" :closable="false" show-icon class="mt-3"
+      title="后端暂未提供工作流配置接口"
+      description="本页不再展示预设工作流；保存、发布与运行均待后端接口补充后开放，当前无可编辑的真实流程。" />
+
     <div class="flow-meta">
       <span class="tag green">{{ currentFlow?.agent }}</span>
       <span class="hint">{{ currentFlow?.desc }}</span>

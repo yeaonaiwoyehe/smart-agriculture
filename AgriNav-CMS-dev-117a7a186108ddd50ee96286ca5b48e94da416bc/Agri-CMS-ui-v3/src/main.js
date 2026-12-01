@@ -37,7 +37,6 @@ import { parseTime, resetForm, addDateRange, selectDictLabel, selectDictLabels, 
 // --- 全局组件引入 ---
 import Pagination from '@/components/Pagination/index.vue'
 import RightToolbar from '@/components/RightToolbar/index.vue'
-import Editor from '@/components/Editor/index.vue'
 import FileUpload from '@/components/FileUpload/index.vue'
 import ImageUpload from '@/components/ImageUpload/index.vue'
 import ImagePreview from '@/components/ImagePreview/index.vue'
@@ -65,7 +64,6 @@ app.component('SvgIcon', SvgIcon)
 app.component('svg-icon', SvgIcon)
 app.component('Pagination', Pagination)
 app.component('RightToolbar', RightToolbar)
-app.component('Editor', Editor)
 app.component('FileUpload', FileUpload)
 app.component('ImageUpload', ImageUpload)
 app.component('ImagePreview', ImagePreview)

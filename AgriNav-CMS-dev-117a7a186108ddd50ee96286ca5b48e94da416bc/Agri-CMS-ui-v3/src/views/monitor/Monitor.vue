@@ -7,7 +7,10 @@
       desc="基于农机档案与真实上报轨迹，展示有效轨迹、原始轨迹及作业时长，支持轨迹回放与作业单追溯。"
     >
       <template #actions>
-        <span class="live-badge"><span class="live-dot" />真实轨迹 · 5 秒刷新</span>
+        <span class="live-badge">
+          <span class="live-dot" />
+          真实轨迹 · {{ pollIntervalSec }} 秒刷新 · <span class="next-count" :title="nextRefreshTooltip">{{ nextRefreshText }}</span>
+        </span>
         <el-button :icon="Refresh" @click="refresh">刷新</el-button>
       </template>
     </PageHeader>
@@ -126,7 +129,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
@@ -138,6 +141,15 @@ import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
 
 const router = useRouter()
+
+/* --------------- 轮询常量（S13.13 治理） ---------------
+ * 每 30 秒并行拉取农机、地块、有效轨迹三份全量数据；
+ * 间隔 5 秒的原始实现会产生明显的后端压力与前端渲染开销。
+ * 注意：当前接口不支持增量查询，这里只做频率治理，不伪造增量能力。
+ */
+const POLL_INTERVAL_MS = 30_000
+const pollIntervalSec = POLL_INTERVAL_MS / 1000
+
 const loading = ref(false)
 const machines = ref([])
 const lands = ref([])
@@ -156,6 +168,41 @@ let tickTimer = null
 let playTimer = null
 let requestPending = false
 let loadedOnce = false
+// KeepAlive 下 onMounted 与 onActivated 会在首次进入时连续触发，用它防止重复 load
+let mountedLoaded = false
+
+// 下一次自动刷新的目标时间戳（ms）+ 倒计时驱动
+let nextRefreshTarget = 0
+let countTickTimer = null
+const nextRefreshSec = ref(0)
+const nextRefreshText = computed(() => {
+  if (isPaused.value) return '已暂停'
+  const s = Math.max(0, Math.ceil(nextRefreshSec.value))
+  return s ? `${s}s 后刷新` : '刷新中…'
+})
+const nextRefreshTooltip = computed(() => isPaused.value
+  ? '页面隐藏或组件未激活时自动暂停轮询，恢复可见后继续'
+  : `${pollIntervalSec} 秒刷新一次（当前还有 ${Math.max(0, Math.ceil(nextRefreshSec.value))} 秒）`)
+
+// 请求锁 + 并发保护 + 页面隐藏暂停
+const isPaused = ref(false)
+function onVisibilityChange() {
+  isPaused.value = document.visibilityState !== 'visible'
+  if (isPaused.value) clearRealtime()
+  else startRealtime()
+}
+function clearRealtime() {
+  if (tickTimer) { clearInterval(tickTimer); tickTimer = null }
+  if (countTickTimer) { clearInterval(countTickTimer); countTickTimer = null }
+  nextRefreshTarget = 0
+}
+function startCountdown() {
+  if (countTickTimer) return
+  countTickTimer = setInterval(() => {
+    if (!nextRefreshTarget) { nextRefreshSec.value = pollIntervalSec; return }
+    nextRefreshSec.value = (nextRefreshTarget - Date.now()) / 1000
+  }, 500)
+}
 
 const pad = (n) => String(n).padStart(2, '0')
 const fmtTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
@@ -304,10 +351,14 @@ async function load(showTip = false, silent = false) {
   } finally {
     requestPending = false
     if (!silent) loading.value = false
+    // 本次拉取结束（无论成败），从现在起算下一次自动刷新
+    if (tickTimer) nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
   }
 }
 
 function refresh() {
+  // 手动刷新后也重置下一次自动刷新的起点
+  if (tickTimer) nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
   load(true)
 }
 
@@ -413,7 +464,16 @@ function goWorkorders() {
 }
 
 function startRealtime() {
-  tickTimer = setInterval(() => load(false, true), 5000)
+  if (tickTimer) return // 已在运行，不重复注册
+  if (document.visibilityState !== 'visible') return // 页面隐藏时不启动
+  nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
+  startCountdown()
+  tickTimer = setInterval(() => {
+    if (document.visibilityState !== 'visible') return
+    if (requestPending) return // 上一轮还没结束，跳过本次
+    load(false, true)
+    nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
+  }, POLL_INTERVAL_MS)
 }
 
 watch(() => activeWorkorder.value?.id, () => {
@@ -424,12 +484,32 @@ watch(() => activeWorkorder.value?.id, () => {
 })
 
 onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibilityChange)
   load()
   startRealtime()
+  mountedLoaded = true
 })
-onBeforeUnmount(() => {
-  if (tickTimer) clearInterval(tickTimer)
+
+// KeepAlive 场景：离开路由时组件不会卸载，只会 deactivated → 必须在 deactivated 里清理
+onDeactivated(() => {
+  clearRealtime()
   stopPlay()
+})
+onActivated(() => {
+  // 从 KeepAlive 恢复 → 若页面可见则立刻拉一次并恢复轮询。
+  // 首次进入时 mounted 已经触发 load + startRealtime，activated 会紧接着被调用，
+  // 这里用 mountedLoaded 挡掉重复，只在真正的"失活后激活"场景补拉一次。
+  if (!mountedLoaded) return
+  if (document.visibilityState === 'visible') {
+    load(false, true)
+    startRealtime()
+  }
+})
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  clearRealtime()
+  stopPlay()
+  mountedLoaded = false
 })
 </script>
 

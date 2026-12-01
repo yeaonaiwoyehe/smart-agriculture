@@ -83,7 +83,7 @@ const route = useRoute()
 const { assistantOpen: open } = storeToRefs(store)
 const agentId = ref(store.assistantAgent)
 const chatRef = ref(null)
-// 预设 Agent 配置（后端暂无 Agent 配置接口），通过 Service 统一读取，不直接依赖 mock 模块
+// 后端未提供 Agent 配置接口：这里只做空列表兜底，不读取 mock 预设
 const agents = ref([])
 const agentsError = ref('')
 
@@ -128,8 +128,11 @@ function onKeydown(e) {
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   getAgents()
-    .then((list) => { agents.value = list; agentsError.value = '' })
-    .catch((e) => { agents.value = []; agentsError.value = e?.message || '预设 Agent 配置加载失败' })
+    .then((list) => {
+      agents.value = list
+      agentsError.value = list.length ? '' : '后端暂未提供 Agent 配置接口，助手以默认身份对话'
+    })
+    .catch(() => { agents.value = []; agentsError.value = 'Agent 配置加载失败，助手以默认身份对话' })
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>

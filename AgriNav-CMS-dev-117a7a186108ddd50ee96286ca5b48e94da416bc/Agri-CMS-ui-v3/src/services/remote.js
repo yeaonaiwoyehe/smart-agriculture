@@ -8,12 +8,85 @@
 import { get, post, put, del } from '@/utils/request'
 import * as api from '@/api'
 
-/* ---------- 地块 ---------- */
-export const remoteLandList = (params = {}) => get('/landPlot', { current: 1, size: 1000, ...params })
-export const remoteLandQuery = (params = {}) => api.getLandPlotQuery(params)
+/* ---------- 地块 ----------
+ * 后端分页口径（S12.5 修正）：
+ *   GET /landPlot        LandPlotController 只接受 current/size，且均 @NotNull；
+ *   GET /landPlot/query  分页字段在 LandPlotQueryDTO 内同样为 current/size。
+ * 前端全站使用 pageNum/pageSize，必须在这里映射，否则每次翻页都会请求第 1 页（重复数据 / 搜索结果被截断）。
+ */
+export const remoteLandList = ({ pageNum = 1, pageSize = 1000, ...rest } = {}) =>
+  get('/landPlot', { current: pageNum, size: pageSize, ...rest })
+export const remoteLandQuery = ({ pageNum = 1, pageSize = 1000, ...rest } = {}) =>
+  api.getLandPlotQuery({ current: pageNum, size: pageSize, ...rest })
 export const remoteLandGet = (id) => api.getLandPlotById(id)
 export const remoteLandHeatmap = () => api.getLandPlotHeatmap()
 export const remoteLandArea = (address) => api.getLandPlotArea({ address })
+/* 地块维护（写，页面暂无入口）：
+ * POST /landPlot、PUT /landPlot 均为 multipart/form-data，
+ * 必填字段为 landPlot（LandPlotVO 的 JSON 字符串）与 file（MultipartFile，源码未声明 required=false）。
+ */
+export const remoteLandCreate = (form) => api.postLandPlot(form)
+export const remoteLandUpdate = (form) => api.putLandPlot(form)
+export const remoteLandDelete = (id) => api.removeLandPlotById(id)
+export const remoteLandRestore = (id) => api.putLandPlotById(id)
+/* 地块导入（写）：multipart 字段名固定为 file；dryRun=true 仅预检不写库，默认 true */
+export const remoteLandImportGeoJson = (form, params) => api.postLandPlotImportGeojson(form, params)
+export const remoteLandImportShapefile = (form, params) => api.postLandPlotImportShapefile(form, params)
+
+/* ---------- AI 问答路由 ----------
+ * GET /llm/route?message&side&conversationId
+ * 注意：后端每次调用都会新建/续写会话记录（QuestionRoutingService.route），属写副作用；
+ * 未确认鉴权与会话归属前不要在共享/生产环境启用。
+ */
+export const remoteLlmRoute = (params, config) => api.getLlmRoute(params, config)
+
+/* ---------- Agent 会话留存（只读） ----------
+ * GET /agent/conversation/list  分页列表（userName/nickName/side/beginTime/endTime）
+ * GET /agent/conversation/{id}  会话详情（conversation + messages[]）
+ * 后端未限制菜单权限，但会话归属鉴权尚未确认：默认不启用，见 Workbench 开关。
+ */
+export const remoteAgentConversationList = (params) => api.getAgentConversationList(params)
+export const remoteAgentConversationGet = (id) => api.getAgentConversationById(id)
+
+/* ---------- 异常工单（只读，S13.8） ----------
+ * GET /agent/alert/list?status&pageNum&pageSize  TableDataInfo
+ *   - 无 @PreAuthorize，仅登录即可访问；
+ *   - SecurityUtils.isAdmin 以 userId==1 判定，管理员看全部，其他账号只看本人上报。
+ * GET /agent/alert/{id}  详情，含归属校验（非本人/不存在返回业务错误）
+ * 未接入（有副作用/写操作）：PUT /{id}/handle 处理、POST 上报、GET /insight 研判。
+ */
+export const remoteAgentAlertList = (params) => api.getAgentAlertList(params)
+export const remoteAgentAlertGet = (id) => api.getAgentAlertById(id)
+
+/* ---------- 农机返回 / 农机类型（S13.5） ----------
+ * GET  /agriculturalMachineryType/list?pageNum&pageSize  登录即可，无权限注解
+ * POST /agriculturalMachinery/add   multipart：agriculturalMachinery(JSON) + image(可选，多文件)
+ * PUT  /agriculturalMachinery       multipart：同上，DTO 需带 id
+ * DELETE /agriculturalMachinery/{id} 单台下架（不是 /signOut/{username} 按用户清退）
+ *
+ * S13.31 新增农机类型字典维护：
+ * POST /agriculturalMachineryType/add   @RequestBody AgriculturalMachineryType { name, status }
+ * PUT  /agriculturalMachineryType       @RequestBody AgriculturalMachineryType { id, name, status }（无路径变量）
+ * DELETE /agriculturalMachineryType/{id} 后端逻辑删除 status→DELETED
+ */
+export const remoteMachineryTypeList = (params) => get('/agriculturalMachineryType/list', params)
+export const remoteMachineryTypeAdd = (data) => post('/agriculturalMachineryType/add', data)
+export const remoteMachineryTypeUpdate = (data) => put('/agriculturalMachineryType', data)
+export const remoteMachineryTypeDelete = (id) => del(`/agriculturalMachineryType/${encodeURIComponent(id)}`)
+export const remoteMachineryCreate = (form) => post('/agriculturalMachinery/add', form)
+export const remoteMachineryUpdate = (form) => put('/agriculturalMachinery', form)
+export const remoteMachineryTakeDown = (id) => del(`/agriculturalMachinery/${encodeURIComponent(id)}`)
+
+/* ---------- 轨迹核算与回放（S13.6，均为只读接口） ----------
+ * POST /trajectory/accounting/preview  Body PreviewRequest{plotId,widthCm,segments}
+ * GET  /trajectory/accounting?trajectoryId  归档重算，不回填历史面积
+ * GET  /trajectory/playback?type&trajectoryId&phone&startTime&endTime
+ * GET  /trajectory/playback/anomalies?trajectoryId&type&startTime&endTime
+ */
+export const remoteAccountingPreview = (body) => post('/trajectory/accounting/preview', body)
+export const remoteAccountingArchived = (trajectoryId) => get('/trajectory/accounting', { trajectoryId })
+export const remoteTrajectoryPlayback = (params) => get('/trajectory/playback', params)
+export const remoteTrajectoryAnomalies = (params) => get('/trajectory/playback/anomalies', params)
 
 /* ---------- 农机 / 机手 ---------- */
 export const remoteMachineList = (data = {}, pageNum = 1, pageSize = 1000) =>
@@ -40,6 +113,28 @@ export const remoteFarmWorkList = (query = {}) => {
 export const remoteFarmWorkAdd = (data) => post('/farmWork/add', data)
 export const remoteFarmWorkUpdate = (data) => put('/farmWork', data)
 export const remoteFarmWorkDelete = (id) => del(`/farmWork/${encodeURIComponent(id)}`)
+
+/* ---------- 作物字典（S13.31 补齐 CRUD） ----------
+ * GET  /crop/getCrop              AjaxResult.data = Crop[]（返回可用作物）
+ * POST /crop/addCrop              @RequestBody Crop { name/cropName, ... }
+ * POST /crop/updateCrop           @RequestBody Crop（后端用 POST 不是 PUT）
+ * DELETE /crop/deleteCrop?cropId=  query param cropId；后端同步停用 crop_work 关联
+ */
+export const remoteCropList = () => get('/crop/getCrop')
+export const remoteCropAdd = (data) => post('/crop/addCrop', data)
+export const remoteCropUpdate = (data) => post('/crop/updateCrop', data)
+export const remoteCropDelete = (cropId) => del('/crop/deleteCrop', { cropId })
+
+/* ---------- 作业项字典（S13.31 补齐 CRUD） ----------
+ * GET  /fieldWork/list              AjaxResult.data = FieldWork[]（全量可用作业项字典，非唯一类型）
+ * POST /fieldWork/updateWork        @RequestBody FieldWork（FieldWorkController.updateWork）
+ * DELETE /fieldWork/deleteWork?workId=  query param workId；逻辑删除 is_deleted=1，同步 crop_work.is_available
+ * GET  /fieldWork/listUnique        WorkType 唯一类型字典（remoteWorkTypeList）
+ * POST /fieldWork/addWork           后端同时声明两个 @RequestBody，契约阻塞不调用
+ */
+export const remoteFieldWorkDictList = () => get('/fieldWork/list')
+export const remoteFieldWorkDictUpdate = (data) => post('/fieldWork/updateWork', data)
+export const remoteFieldWorkDictDelete = (workId) => del('/fieldWork/deleteWork', { workId })
 
 /* ---------- 作业类型（唯一类型字典） ---------- */
 /** GET /fieldWork/listUnique -> WorkType 列表（id / workName / createTime / updateTime / delete） */
@@ -78,26 +173,69 @@ export const remoteReviewInitial = (id, pass, comment) => put('/reviewRequest/in
 export const remoteReviewFinal = (id, pass, comment) => put('/reviewRequest/final', undefined, { id: String(id), pass, comment })
 export const remotePriceRuleList = (params = {}) => api.getPricingRuleList(params)
 export const remotePriceRuleUpdate = (data) => put('/pricingRule', data)
+/* 新增/删除单价规则：DELETE 为真实物理删除（后端 deleteByIds），不是停用 */
+export const remotePriceRuleCreate = (data) => post('/pricingRule', data)
+export const remotePriceRuleDelete = (ids) => del(`/pricingRule/${encodeURIComponent(ids)}`)
+/* 结算单导出：后端以 Excel 流写入响应，需要 blob + Content-Disposition 文件名 */
+export const remoteSettlementExport = (id) =>
+  post(`/settlement/export/${encodeURIComponent(id)}`, undefined, undefined, { responseType: 'blob', withHeaders: true })
+
+/* ---------- 知识库（A-08 RAG，KnowledgeBaseController） ----------
+ * 响应结构（源码核对）：
+ *   /stats       AjaxResult.data = 切片总数（数字）
+ *   /list        AjaxResult.data = KnowledgeDocument[]{id,docId,title,category,source,chunkNo,content}
+ *   /search      AjaxResult.data = KnowledgeDocument[]（后端不返回相似度分数）
+ *   /ask         AjaxResult.data = KnowledgeAnswer{content,sources[],retrieved}
+ *   /faq/list    AjaxResult.data = FaqDocument[]{id,faqId,category,question,keywords[],answer}
+ * 权限：查询类接口无 @PreAuthorize；rebuild 两个接口为 @ss.hasRole('admin') 且有写副作用。
+ */
+export const remoteKnowledgeStats = () => get('/knowledge/stats')
+export const remoteKnowledgeList = () => get('/knowledge/list')
+export const remoteKnowledgeSearch = (question, topK = 4) => get('/knowledge/search', { question, topK })
+export const remoteKnowledgeAsk = (question) => get('/knowledge/ask', { question })
+export const remoteKnowledgeFaqList = () => get('/knowledge/faq/list')
+/** 管理员专用，会重建 ES 索引（写副作用）。本轮仅封装，页面不提供触发入口。 */
+export const remoteKnowledgeRebuild = () => post('/knowledge/rebuild')
+/** 管理员专用，会重建 FAQ 索引（写副作用）。本轮仅封装，页面不提供触发入口。 */
+export const remoteKnowledgeFaqRebuild = () => post('/knowledge/faq/rebuild')
 
 /* ---------- 大屏统计 ---------- */
+// 仅当前 Dashboard/Report 已接入的只读接口声明裸 JSON；区域统计在 S13.30 补齐。
+const rawScreen = (endpoint) => endpoint(undefined, { responseContract: 'raw-json' })
+/** 带 query 参数的裸 JSON /screen GET 快捷；仅用于需要 provinceCode 的下钻接口。 */
+const rawScreenWith = (endpoint, params) => endpoint(params, { responseContract: 'raw-json' })
 export const remoteScreen = {
-  activeUser: () => api.getScreenGetActiveUserPercentage(),
-  totalArea: () => api.getScreenGetLandPlotsTotalArea(),
-  farmWork: () => api.getScreenGetFinishedFarmWorkPercentage(),
-  trajectory: () => api.getScreenGetTrajectoryNumByMonth(),
-  landPlotNum: () => api.getScreenGetLandPlotNumByMonth(),
-  statistics: () => api.getScreenGetScreenStatistics(),
-  provinceCount: () => api.getScreenGetLandPlotCountByProvice(),
-  mostFarmWorkProvince: () => api.getScreenGetMostFarmWorkProvince(),
-  biggestFieldWorkType: () => api.getScreenGetBiggestFieldWorkType(),
-  mostFieldWorkType: () => api.getScreenGetMostFieldWorkType(),
-  mostCrop: () => api.getScreenGetMostCrop(),
-  cropSituation: () => api.getScreenGetCropSituation()
+  activeUser: () => rawScreen(api.getScreenGetActiveUserPercentage),
+  totalArea: () => rawScreen(api.getScreenGetLandPlotsTotalArea),
+  farmWork: () => rawScreen(api.getScreenGetFinishedFarmWorkPercentage),
+  trajectory: () => rawScreen(api.getScreenGetTrajectoryNumByMonth),
+  landPlotNum: () => rawScreen(api.getScreenGetLandPlotNumByMonth),
+  statistics: () => rawScreen(api.getScreenGetScreenStatistics),
+  /**
+   * 全国各省地块数量 —— S13.30 启用。
+   * 与 getLandPlotCountByProvice 完全等价（后端同 Service 方法），前端只调一次。
+   * 返回裸 JSON 数组 ProvinceVO[]：{ name: '省份名', value: 地块数 }。
+   */
+  provinceWithin: () => rawScreen(api.getScreenGetLandPlotsWithinProvince),
+  /** 农活最多省份 —— 返回裸 JSON 对象 ProvinceVO：{ name, value }；异常时返回空对象。 */
+  mostFarmWorkProvince: () => rawScreen(api.getScreenGetMostFarmWorkProvince),
+  /** 省内下钻：返回裸 JSON 数组；后端无结果时返回 null。 */
+  provinceDetailed: (provinceCode) => rawScreenWith(api.getScreenGetLandPlotCountInDetailedProvince, { provinceCode }),
+  biggestFieldWorkType: () => rawScreen(api.getScreenGetBiggestFieldWorkType),
+  mostFieldWorkType: () => rawScreen(api.getScreenGetMostFieldWorkType),
+  mostCrop: () => rawScreen(api.getScreenGetMostCrop),
+  cropSituation: () => rawScreen(api.getScreenGetCropSituation),
+  // 后端 SQL 异常仍按失败处理；只有成功返回的裸数组才由请求层接受。
+  farmWorkInfo: () => rawScreen(api.getScreenGetFarmWorkInfo)
 }
+
+/* ---------- 地址辅助 ---------- */
+/**
+ * 获取省份列表，用于建立 name → code 映射以支持省内下钻。
+ * 普通 AjaxResult 包装：AjaxResult.data = LandAddress[]（含 code、name）。
+ */
+export const remoteProvinces = () => get('/landAddress/getProvince')
 
 /* ---------- 登录 ---------- */
 export const remoteLogin = (username, password, code, uuid) =>
   post('/login', { username, password, code, uuid })
-
-/** 暴露全量接口，供需要直接调用文档接口的页面使用 */
-export const allApi = api

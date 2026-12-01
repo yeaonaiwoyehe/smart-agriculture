@@ -4,8 +4,8 @@ import MainLayout from '@/layouts/MainLayout.vue'
 // 侧边栏展示结构保持不变；实际可访问性由后端 /getRouters 派生的权限决定。
 export const menuGroups = [
   {
-    label: '运营总览',
-    items: [{ key: 'dashboard', title: '智能运营驾驶舱', path: '/dashboard', icon: 'Odometer' }]
+    label: '运营中心',
+    items: [{ key: 'dashboard', title: '运营总览', path: '/dashboard', icon: 'Odometer' }]
   },
   {
     label: '业务管理',
