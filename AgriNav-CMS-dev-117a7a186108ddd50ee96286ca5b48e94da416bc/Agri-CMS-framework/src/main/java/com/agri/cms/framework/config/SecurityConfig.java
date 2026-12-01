@@ -113,6 +113,8 @@ public class SecurityConfig {
                             // 静态资源，可匿名访问
                             .requestMatchers(HttpMethod.GET, "/", "/*.html", "/**.html", "/**.css", "/**.js", "/profile/**").permitAll()
                             .requestMatchers("/websocket/**").permitAll()
+                            // 实时语音识别 WS 端点，握手阶段由 AsrHandshakeInterceptor 自行校验 JWT
+                            .requestMatchers("/llm/asr/ws").permitAll()
                             .requestMatchers("/swagger-ui.html", "/v3/api-docs/**", "/swagger-ui/**", "/druid/**").permitAll()
                             // 除上面外的所有请求全部需要鉴权认证
                             .anyRequest().authenticated();
