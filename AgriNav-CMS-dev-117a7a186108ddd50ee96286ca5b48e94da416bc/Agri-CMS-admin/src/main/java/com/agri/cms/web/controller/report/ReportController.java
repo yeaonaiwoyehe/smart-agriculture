@@ -1,0 +1,45 @@
+package com.agri.cms.web.controller.report;
+
+import com.agri.cms.common.core.controller.BaseController;
+import com.agri.cms.common.core.domain.AjaxResult;
+import com.agri.cms.common.utils.SecurityUtils;
+import com.agri.cms.system.service.ReportService;
+import com.agri.cms.system.service.playback.PlaybackModels.Actor;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDate;
+
+/**
+ * B-13 统计报表 Controller，对接前端 MP-05 报表页（C-06）。
+ */
+@RestController
+@RequestMapping("/report")
+@Tag(name = "B-13 统计报表")
+public class ReportController extends BaseController {
+
+    private final ReportService reportService;
+
+    public ReportController(ReportService reportService) {
+        this.reportService = reportService;
+    }
+
+    @Operation(summary = "统计报表：作业进度、农机效率、异常率、复核率")
+    @PreAuthorize("@ss.hasRole('admin') or @ss.hasPermi('agri:report:list')")
+    @GetMapping("/statistics")
+    public AjaxResult statistics(@RequestParam(defaultValue = "week") String dimension,
+                                 @RequestParam(required = false)
+                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
+                                 @RequestParam(required = false)
+                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end) {
+        long userId = getUserId();
+        boolean admin = SecurityUtils.isAdmin(userId) || SecurityUtils.hasRole("admin");
+        return success(reportService.buildReport(dimension, start, end, new Actor(userId, getUsername(), admin)));
+    }
+}

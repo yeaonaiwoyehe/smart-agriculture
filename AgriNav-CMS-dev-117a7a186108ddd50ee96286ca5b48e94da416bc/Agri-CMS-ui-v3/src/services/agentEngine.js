@@ -260,35 +260,61 @@ async function runKnowledge(steps, mark, tool, role, message) {
 }
 
 async function runAnalysis(steps, mark, tool, role, message) {
-  const report = await api.getReport('week')
-  await tool(2, 'T09', { metric: '作业面积/效率/异常率', dimension: '片区/农机/日期', range: '2026-11-17 ~ 2026-11-23' }, { districts: report.district.length, days: 7 })
+  const dimension = message.includes('本月') ? 'month' : message.includes('本季度') ? 'quarter' : 'week'
+  const report = await api.getReport(dimension)
+  const range = report.scope
+  await tool(2, 'T09', { metric: '作业面积/效率/异常作业', range }, { districts: report.district.length })
   await mark(2)
   await mark(3, 'done', 760)
 
-  const isTrend = message.includes('趋势') || message.includes('变化') || message.includes('七天') || message.includes('7天')
+  const isTrend = /趋势|变化|七天|7\s*天/.test(message)
   if (isTrend) {
+    const trend = report.trend7
+    const isAnomaly = message.includes('异常')
+    const days = trend.days || []
+    const data = (isAnomaly ? trend.abnormal : trend.area) || []
+    const label = isAnomaly ? '已识别异常作业数' : '有效作业面积（亩）'
+    const values = days.map((day, i) => `${day}：${data[i] ?? '未判定'}`).join('，')
+    const details = isAnomaly ? '数值来自已判定作业。若某日只有部分作业完成判定，实际异常数可能更高。' : ''
     return {
-      content: `近 7 天作业面积从 <b>${report.trend7.area[0]}</b> 亩增长至 <b>${report.trend7.area[6]}</b> 亩，11-22 达到峰值 1,428 亩；11-23 环比下降 9.9%，主要受北塬片区降雨影响。统计区间：2026-11-17 至 2026-11-23，数据来源：统计报表接口 T09。`,
+      plainText: true,
+      content: values && trend.tasks?.some((count) => count > 0)
+        ? `${range}。截至区间结束日的近 7 天${label}为 ${values}。${details}`
+        : `${range}。截至区间结束日的近 7 天暂无作业记录。`,
       steps,
-      artifacts: {
-        chart: { type: 'line', categories: report.trend7.days, series: [{ name: '作业面积(亩)', data: report.trend7.area }] },
-        links: [{ text: '查看统计报表', route: '/reports' }]
-      }
+      artifacts: { chart: { type: 'line', categories: days, series: [{ name: label, data }] },
+        links: [{ text: '查看统计报表', route: '/reports' }] }
     }
   }
-  const top = [...report.district].sort((a, b) => b.eff - a.eff)[0]
+
+  if (message.includes('机手')) {
+    const totals = new Map()
+    for (const row of report.operator) {
+      if (row.name === '未关联机手') continue
+      totals.set(row.name, (totals.get(row.name) || 0) + Number(row.area))
+    }
+    const leaders = [...totals].sort((a, b) => b[1] - a[1]).slice(0, 3)
+    const names = leaders.map(([name, area]) => `${name} ${area.toFixed(2)} 亩`).join('，')
+    return { plainText: true, content: names ? `${range}。机手作业面积排行：${names}。`
+      : `${range}。暂无可归属的机手作业数据。`, steps }
+  }
+
+  const top = report.district.filter((d) => d.eff != null).sort((a, b) => b.eff - a.eff)[0]
   return {
-    content: `按片区维度统计，<b>${top.name}</b> 平均作业效率最高，为 <b>${top.eff} 亩/小时</b>，完成率 ${top.rate}%。统计区间：2026-11-17 至 2026-11-23，口径：有效作业面积 ÷ 作业时长，数据来自统计报表接口 T09。`,
+    plainText: true,
+    content: top ? `${range}。${top.name}的平均作业效率最高，为 ${top.eff} 亩/小时。`
+      : `${range}。暂无可计算效率的片区作业。`,
     steps,
     artifacts: {
       table: {
-        columns: ['片区', '作业面积(亩)', '完成率', '平均效率(亩/小时)', '异常数'],
-        rows: report.district.map((d) => [d.name, d.area, `${d.rate}%`, d.eff, d.abnormal])
+        columns: ['片区', '作业面积（亩）', '派单完成率', '平均效率（亩/小时）', '已识别异常数'],
+        rows: report.district.map((d) => [d.name, d.area, d.rate == null ? '—' : `${d.rate}%`, d.eff ?? '—', d.abnormal ?? '—'])
       },
       links: [{ text: '查看统计报表', route: '/reports' }]
     }
   }
 }
+
 
 async function runOrchestrator(steps, mark, tool, role, message) {
   const abnormal = workorders.filter((w) => w.status === '异常' || w.status === '待复核')

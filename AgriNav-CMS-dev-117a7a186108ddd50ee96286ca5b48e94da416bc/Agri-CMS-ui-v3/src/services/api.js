@@ -771,29 +771,27 @@ export async function updatePriceRule(rule) {
 }
 
 /* ================= 报表 ================= */
-export async function getReport(dimension = 'week') {
-  const mockFn = async () => {
+export async function getReport(dimension = 'week', range) {
+  if (!USE_REAL) {
     await wait(350)
     const role = scope()
-    let district = clone(db.reportData.district)
-    if (role.district) district = district.filter((d) => d.name === role.district)
-    return { ...clone(db.reportData), district, dimension }
-  }
-  const realFn = async () => {
-    const [plots, traj, work, crop] = await Promise.all([
-      remote.remoteScreen.landPlotNum().catch(() => null),
-      remote.remoteScreen.trajectory().catch(() => null),
-      remote.remoteScreen.farmWork().catch(() => null),
-      remote.remoteScreen.statistics().catch(() => null)
-    ])
-    return {
-      ...clone(db.reportData),
-      district: clone(db.reportData.district),
-      cardStats: { plots: plots?.data ?? null, trajectory: traj?.data ?? null, work: work?.data ?? null, crop: crop?.data ?? null },
-      dimension
+    const report = clone(db.reportData)
+    if (role.district) {
+      report.district = report.district.filter((d) => d.name === role.district)
+      report.operator = report.operator.filter((o) => o.district === role.district)
     }
+    return { ...report, dimension, scope: '演示数据', source: 'demo', hasData: true, warnings: [] }
   }
-  return via(realFn, mockFn)
+  const params = { dimension }
+  if (range?.length === 2) {
+    params.start = range[0]
+    params.end = range[1]
+  }
+  const { data } = await remote.remoteReportStatistics(params)
+  if (!data?.startDate || !data?.endDate || !data.kpi || typeof data.hasData !== 'boolean') {
+    throw new Error('报表接口未返回完整数据')
+  }
+  return { ...data, dimension, source: 'real' }
 }
 
 /* ================= 系统 / 权限 / 审计（后端无对应前端视图模型，保留 mock） ================= */

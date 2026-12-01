@@ -95,6 +95,10 @@ export const remoteScreen = {
   cropSituation: () => api.getScreenGetCropSituation()
 }
 
+/* ---------- 报表（B-13） ---------- */
+/** GET /report/statistics?dimension=week|month|quarter[&start=&end=] -> ReportVO */
+export const remoteReportStatistics = (params = {}) => get('/report/statistics', params)
+
 /* ---------- 登录 ---------- */
 export const remoteLogin = (username, password, code, uuid) =>
   post('/login', { username, password, code, uuid })
