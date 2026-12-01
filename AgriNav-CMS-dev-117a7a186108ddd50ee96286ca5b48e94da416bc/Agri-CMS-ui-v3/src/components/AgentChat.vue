@@ -67,7 +67,8 @@
               <span v-if="m.costMs" class="mono hint" style="font-size: 10px; margin-left: auto">{{ m.costMs }}ms</span>
             </div>
 
-            <div v-if="m.text" class="bubble" style="margin-top: 8px" v-html="m.text" />
+            <div v-if="m.text && m.plainText" class="bubble" style="margin-top: 8px">{{ m.text }}</div>
+            <div v-else-if="m.text" class="bubble" style="margin-top: 8px" v-html="m.text" />
             <div v-else-if="m.streaming" class="bubble typing" style="margin-top: 8px">
               <span /><span /><span /> 正在调用业务工具…
             </div>
@@ -320,6 +321,7 @@ async function send(text, skipUser = false) {
     }
     if (e.type === 'reply') {
       msg.text = e.reply.content
+      msg.plainText = e.reply.plainText === true
       msg.artifacts = e.reply.artifacts || null
       msg.artifactLinks = e.reply.artifacts?.links || []
       msg.approval = e.reply.approval || null
@@ -341,6 +343,7 @@ async function send(text, skipUser = false) {
     msg.text = `${prefix}：${info.message}${info.kind === 'error' ? '' : ' 可稍后点击重试。'}`
     msg.streaming = false
     msg.failed = true
+    msg.plainText = true
     msg.steps.forEach((s) => (s.status = s.status === 'pending' ? 'error' : s.status))
     msg.tools.forEach((t) => { if (t.status === 'running') t.status = 'error' })
   } finally {

@@ -114,7 +114,7 @@
 | GET | /fieldWork/listUnique | 查询所有唯一的工作类型 |
 | POST | /fieldWork/updateWork | 修改工作类型 |
 
-### 06-轨迹管理（22 个接口）
+### 06-轨迹管理（25 个接口）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -138,6 +138,9 @@
 | GET | /trajectoryInfo/picture | getTrajectoryPictures |
 | GET | /trajectory/playback | B-08：分别查询原始或已归档有效轨迹，按作业单或终端时间段回放；详见 database/B08轨迹回放接口说明.md |
 | GET | /trajectory/playback/anomalies | B-11：按作业单标记疑似漏采、归档断点、停留、定位跳点、推断超速和疑似转场；详见 database/B11轨迹异常识别接口说明.md |
+| GET | /trajectory/playback/corrections | B-12：查询归档点的修正状态和可回放片段 |
+| POST | /trajectory/playback/corrections | B-12：按作业单标记、剔除或恢复归档点，记录操作原因 |
+| GET | /trajectory/playback/corrections/history | B-12：分页查询人工修正日志；详见 database/B12轨迹人工修正接口说明.md |
 | POST | /trajectory/accounting/preview | B-10：按地块、厘米幅宽及分段轨迹只读试算，返回覆盖去重及边界扣减明细；详见 database/B10幅宽核算接口说明.md |
 | GET | /trajectory/accounting | B-10：按作业单归档与记录幅宽重算，返回历史面积差值，不回填结算 |
 
@@ -405,7 +408,7 @@
 | 03-农活招工 | 7 |
 | 04-地块管理 | 30 |
 | 05-作业类型与作物 | 10 |
-| 06-轨迹管理 | 22 |
+| 06-轨迹管理 | 25 |
 | 07-作业调度 | 9 |
 | 08-内部结算 | 16 |
 | 09-智能体 | 10 |
@@ -413,5 +416,5 @@
 | 11-监控运维 | 32 |
 | 12-统计分析 | 29 |
 | 13-通用与测试 | 11 |
-| **合计** | **312** |
+| **合计** | **315** |
 

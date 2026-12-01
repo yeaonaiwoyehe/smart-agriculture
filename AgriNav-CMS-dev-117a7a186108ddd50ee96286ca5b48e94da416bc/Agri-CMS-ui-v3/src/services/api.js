@@ -852,6 +852,33 @@ export async function createPriceRule(rule = {}) {
   return { message: payload?.msg || '单价规则已创建' }
 }
 
+/* ================= 报表（B-13/B-14 主报表） ================= */
+export async function getReport(dimension = 'week', range, filters = {}) {
+  if (!USE_REAL) {
+    await wait(350)
+    const role = scope()
+    const report = clone(db.reportData)
+    if (role.district) {
+      report.district = report.district.filter((d) => d.name === role.district)
+      report.operator = report.operator.filter((o) => o.district === role.district)
+    }
+    return { ...report, dimension, scope: '演示数据', source: 'demo', hasData: true, warnings: [] }
+  }
+  const params = { dimension }
+  if (range?.length === 2) {
+    params.start = range[0]
+    params.end = range[1]
+  }
+  for (const name of ['district', 'workType', 'operator']) {
+    if (filters[name]) params[name] = filters[name]
+  }
+  const { data } = await remote.remoteReportStatistics(params)
+  if (!data?.startDate || !data?.endDate || !data.kpi || typeof data.hasData !== 'boolean') {
+    throw new Error('报表接口未返回完整数据')
+  }
+  return { ...data, dimension, source: 'real' }
+}
+
 /**
  * 删除单价规则（S13.3）
  * DELETE /pricingRule/{ids}，后端为物理删除（deleteByIds），不是停用
@@ -935,23 +962,16 @@ function nameAreaSeries(payload, nameKey, valueKey) {
     .filter((r) => r.name)
 }
 
-export async function getReport() {
+/**
+ * S13.30 区域统计（独立于 B-13/B-14 主报表 /report/statistics）。
+ * 仅拉取省份地块分布、农活最多省份与省份编码映射，不重复请求主报表数据。
+ */
+export async function getRegionStats() {
   const call = async (fn) => {
     try { return { value: await fn(), error: null } }
-    catch (e) { return { value: null, error: classifyApiError(e, '统计数据加载失败，请稍后重试。') } }
+    catch (e) { return { value: null, error: classifyApiError(e, '区域统计加载失败，请稍后重试。') } }
   }
-  const [workStat, completion, activeUser, landArea, trajMonth, plotMonth, crop, biggestType, mostType, mostCropStat, farmInfo, provinceListRes, mostWorkRes, provincesRes] = await Promise.all([
-    call(() => remote.remoteScreen.statistics()),
-    call(() => remote.remoteScreen.farmWork()),
-    call(() => remote.remoteScreen.activeUser()),
-    call(() => remote.remoteScreen.totalArea()),
-    call(() => remote.remoteScreen.trajectory()),
-    call(() => remote.remoteScreen.landPlotNum()),
-    call(() => remote.remoteScreen.cropSituation()),
-    call(() => remote.remoteScreen.biggestFieldWorkType()),
-    call(() => remote.remoteScreen.mostFieldWorkType()),
-    call(() => remote.remoteScreen.mostCrop()),
-    call(() => remote.remoteScreen.farmWorkInfo()),
+  const [provinceListRes, mostWorkRes, provincesRes] = await Promise.all([
     // S13.30 区域统计：raw-json 裸 JSON
     call(() => remote.remoteScreen.provinceWithin()),
     call(() => remote.remoteScreen.mostFarmWorkProvince()),
@@ -959,35 +979,6 @@ export async function getReport() {
     call(() => remote.remoteProvinces())
   ])
 
-  const workTypes = nameAreaSeries(workStat.value, 'workName', 'totalArea')
-  const topWorkArea = workTypes.length
-    ? +workTypes.reduce((s, r) => s + (Number(r.area) || 0), 0).toFixed(2)
-    : null
-  const percentOf = (res) => {
-    const obj = res.value ? screenObject(res.value) : null
-    return obj ? optionalNum(obj.percent) : null
-  }
-  const areaOf = (res) => {
-    const obj = res.value ? screenObject(res.value) : null
-    return obj ? optionalNum(obj.landArea) : null
-  }
-  const singleStat = (res) => {
-    if (res.error) return null
-    const obj = res.value ? screenObject(res.value) : null
-    if (!obj || !obj.workName) return null
-    return { name: obj.workName, area: optionalNum(obj.totalArea) }
-  }
-  const farmTasks = screenList(farmInfo.value)
-    .map((t, i) => ({
-      key: `${t.taskName || 'task'}-${i}`,
-      taskName: t.taskName || '',
-      phoneNumber: t.phoneNumber || '',
-      createTime: t.createTime || '',
-      taskAddress: t.taskAddress || '',
-      status: t.status || ''
-    }))
-
-  // S13.30：区域统计数据装配
   // 省份地块分布：raw-json 裸数组 ProvinceVO[] → { name, value }
   const provincePlots = screenList(provinceListRes.value)
     .map((r) => ({ name: r.name || '', value: optionalNum(r.value) }))
@@ -1009,57 +1000,16 @@ export async function getReport() {
   }
 
   return {
-    dimension: 'all',
-    kpi: {
-      landTotalArea: { value: areaOf(landArea), error: landArea.error },
-      taskCompletion: { value: percentOf(completion), error: completion.error },
-      activeUser: { value: percentOf(activeUser), error: activeUser.error },
-      topWorkArea: { value: topWorkArea, error: workStat.error }
-    },
-    series: {
-      workTypes,
-      crops: nameAreaSeries(crop.value, 'name', 'value'),
-      trajectoryByMonth: monthSeries(trajMonth.value),
-      landPlotByMonth: monthSeries(plotMonth.value),
-      provincePlots
-    },
+    series: { provincePlots },
     regionMeta: {
       topWorkProvince,
       provinceMap,
       provincesError: provincesRes.error
     },
-    singleStats: {
-      biggestWorkType: singleStat(biggestType),
-      mostWorkType: singleStat(mostType),
-      mostCrop: singleStat(mostCropStat)
-    },
-    farmTasks,
     errors: {
-      workStat: workStat.error,
-      completion: completion.error,
-      activeUser: activeUser.error,
-      landArea: landArea.error,
-      trajectory: trajMonth.error,
-      landPlot: plotMonth.error,
-      crop: crop.error,
-      biggestWorkType: biggestType.error,
-      mostWorkType: mostType.error,
-      mostCrop: mostCropStat.error,
-      farmWorkInfo: farmInfo.error,
       provincePlots: provinceListRes.error,
       provinceTopWork: mostWorkRes.error
-    },
-    unavailable: [
-      { key: 'avgEfficiency', label: '平均效率', reason: '后端无农机效率统计接口' },
-      { key: 'abnormal', label: '异常率 / 异常类型分布', reason: '后端未返回异常判定结果' },
-      { key: 'reviewRate', label: '复核率', reason: '后端无复核率统计接口' },
-      { key: 'settleAmount', label: '结算金额汇总', reason: '后端无全量金额汇总接口（结算列表仅分页）' },
-      { key: 'district', label: '片区完成率 / 平均效率', reason: '后端无片区维度统计接口' },
-      { key: 'machineEff', label: '农机效率排行', reason: '后端无农机效率排行接口' },
-      { key: 'operator', label: '机手工作量排行', reason: '后端无农机手档案与工作量统计接口' },
-      { key: 'trend6m', label: '近 6 月面积 / 金额趋势', reason: '后端无按月面积/金额接口' },
-      { key: 'trend7', label: '近 7 天趋势', reason: '后端无 7 日趋势接口' }
-    ]
+    }
   }
 }
 
@@ -1070,7 +1020,7 @@ export async function getReport() {
  *   返回裸 JSON ProvinceVO[]{ name, value }；后端无结果时返回 null。
  *   普通异常（权限/网络/SQL）走 classifyApiError。
  *
- * @param {string} provinceCode 省份编码（来自 getReport().regionMeta.provinceMap[name]）
+ * @param {string} provinceCode 省份编码（来自 getRegionStats().regionMeta.provinceMap[name]）
  * @returns {Promise<Array<{name: string, value: number|null}>>} 安全数组，已过滤空 name
  */
 export async function getProvinceDetailed(provinceCode) {

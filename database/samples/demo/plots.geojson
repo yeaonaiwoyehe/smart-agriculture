@@ -1,0 +1,75 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "plotCode": "DEMO-B-P01",
+        "landName": "示范田-01 规则矩形",
+        "address": "演示片区/示范村",
+        "landType": "普通地",
+        "district": "示范村",
+        "swathWidthCm": 300,
+        "defaultPriceYuanPerMu": 120.0,
+        "registeredAreaMu": 7.9614
+      },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.0000000,38.0000000],[114.0013695,38.0000000],[114.0013695,38.0004047],[114.0000000,38.0004047],[114.0000000,38.0000000]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plotCode": "DEMO-B-P02",
+        "landName": "示范田-02 插花地",
+        "address": "演示片区/示范村",
+        "landType": "普通地",
+        "district": "示范村",
+        "swathWidthCm": 300,
+        "defaultPriceYuanPerMu": 120.0,
+        "registeredAreaMu": 7.3026
+      },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.0022825,38.0000000],[114.0036520,38.0000000],[114.0036520,38.0004047],[114.0022825,38.0004047],[114.0022825,38.0000000]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plotCode": "DEMO-B-P03",
+        "landName": "示范田-03 梯形地(含异常)",
+        "address": "演示片区/红旗村",
+        "landType": "普通地",
+        "district": "红旗村",
+        "swathWidthCm": 300,
+        "defaultPriceYuanPerMu": 120.0,
+        "registeredAreaMu": 6.9478
+      },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.0045650,38.0000000],[114.0059345,38.0000000],[114.0058204,38.0004047],[114.0046791,38.0004047],[114.0045650,38.0000000]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plotCode": "DEMO-B-P04",
+        "landName": "示范田-04 部分越界",
+        "address": "演示片区/红旗村",
+        "landType": "普通地",
+        "district": "红旗村",
+        "swathWidthCm": 320,
+        "defaultPriceYuanPerMu": 120.0,
+        "registeredAreaMu": 7.9629
+      },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.0068475,38.0000000],[114.0082170,38.0000000],[114.0082170,38.0004047],[114.0068475,38.0004047],[114.0068475,38.0000000]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plotCode": "DEMO-B-P05",
+        "landName": "示范田-05 矩形往复",
+        "address": "演示片区/长征村",
+        "landType": "普通地",
+        "district": "长征村",
+        "swathWidthCm": 300,
+        "defaultPriceYuanPerMu": 120.0,
+        "registeredAreaMu": 7.9559
+      },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.0091300,38.0000000],[114.0104996,38.0000000],[114.0104996,38.0004047],[114.0091300,38.0004047],[114.0091300,38.0000000]]] }
+    }
+  ]
+}

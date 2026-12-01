@@ -38,6 +38,46 @@ export function agentGreeting(agentId) {
   return AGENT_GREETING[agentId] || AGENT_GREETING['MA-05']
 }
 
+// 寒暄 / 非业务意图识别：命中后不调用任何业务工具，仅做礼貌回应与提问引导
+const GREETING_WORDS = ['你好', '您好', '嗨', '哈喽', '哈啰', '在吗', '在不在', '有人吗', '早上好', '上午好', '中午好', '下午好', '晚上好', '早', 'hi', 'hello', 'halo', 'hey']
+const THANKS_WORDS = ['谢谢', '感谢', '多谢', '辛苦了', 'thx', 'thanks', 'thankyou']
+const BYE_WORDS = ['再见', '拜拜', '拜', 'bye', 'goodbye', 'byebye']
+const CAPABILITY_WORDS = ['你是谁', '你能做什么', '你会什么', '你有什么功能', '帮助', '怎么用', '能干嘛', '能干什么', '有什么用', 'help']
+
+// 归一化：去标点/空格/语气词，英文统一小写，便于匹配“你好啊”“thank you”这类变体
+function normalizeTalk(message) {
+  return String(message)
+    .trim()
+    .toLowerCase()
+    .replace(/[\s，。！？、~!?,.…\-—]/g, '')
+    .replace(/[啊呀呢吧哦嘛哇啦喽诶]/g, '')
+}
+
+function detectSmallTalk(message) {
+  const n = normalizeTalk(message)
+  if (!n) return null
+  if (GREETING_WORDS.includes(n)) return 'greeting'
+  if (THANKS_WORDS.includes(n)) return 'thanks'
+  if (BYE_WORDS.includes(n)) return 'bye'
+  if (CAPABILITY_WORDS.includes(n)) return 'capability'
+  return null
+}
+
+function smallTalkReply(kind, agentId) {
+  const greeting = AGENT_GREETING[agentId] || AGENT_GREETING['MA-05']
+  const quick = (QUICK_ASKS[agentId] || []).map((q) => `· ${q}`).join('<br>')
+  if (kind === 'thanks') {
+    return '不客气，能帮上忙就好！如果还有其他业务问题，随时告诉我。'
+  }
+  if (kind === 'bye') {
+    return '再见！后续有调度、异常研判、结算或数据分析的需要，随时回来找我。'
+  }
+  if (kind === 'capability') {
+    return `${greeting}<br><br>我可以帮你处理这些事，例如：<br>${quick}`
+  }
+  return `你好呀，很高兴见到你！<br><br>${greeting}<br><br>直接用自然语言告诉我你想处理什么就行，也可以点击下方的快捷问题试试。`
+}
+
 function plan(agentId, message, role) {
   const base = [
     { text: `识别意图并校验权限（角色：${roleLabel(role)}）`, status: 'pending' },
@@ -81,6 +121,22 @@ function roleLabel(role) {
  * emit(event): step / tool / reply
  */
 export async function runAgent({ agentId, message, role = 'admin', emit = () => {} }) {
+  const smallTalkKind = detectSmallTalk(message)
+  if (smallTalkKind) {
+    const steps = [
+      { text: '识别为寒暄/非业务诉求，无需调用业务工具', status: 'done' },
+      { text: '生成礼貌回应并引导业务提问', status: 'done' }
+    ]
+    emit({ type: 'plan', steps })
+    emit({ type: 'step', index: 0, steps })
+    await sleep(320)
+    emit({ type: 'step', index: 1, steps })
+    await sleep(320)
+    const reply = { content: smallTalkReply(smallTalkKind, agentId), steps }
+    emit({ type: 'reply', reply })
+    return reply
+  }
+
   const steps = plan(agentId, message, role)
   emit({ type: 'plan', steps })
 
@@ -225,66 +281,58 @@ async function runKnowledge(steps, mark, tool, message) {
 }
 
 async function runAnalysis(steps, mark, tool, message) {
-  // 只调用已有真实统计接口；片区效率排行、7 日趋势后端未提供，明确标注暂不可用，
-  // 不再用 mock 报表数据（db.reportData）冒充统计结果。
-  const [dash, tasks] = await Promise.all([
-    api.getDashboard(),
-    api.listTaskRows().catch(() => null)
-  ])
-  const valueOf = (mod) => (mod && !mod.error ? mod.value : null)
-  const totalArea = valueOf(dash.totalArea)
-  const completion = valueOf(dash.completionRate)
-  const activeRate = valueOf(dash.activeRate)
-  const landCount = dash.lands.error ? null : dash.lands.list.length
-  const failedModules = [
-    ['地块', dash.lands.error],
-    ['地块总面积', dash.totalArea.error],
-    ['作业完成率', dash.completionRate.error],
-    ['用户活跃率', dash.activeRate.error]
-  ].filter(([, e]) => e).map(([name, e]) => `${name}（${e.message}）`)
-  if (!tasks) failedModules.push('作业需求（加载失败，超期数量暂不可用）')
-
-  const now = Date.now()
-  const overdue = tasks
-    ? tasks.filter((t) => {
-        const end = Array.isArray(t.endTime)
-          ? new Date(t.endTime[0], (t.endTime[1] || 1) - 1, t.endTime[2] || 1, t.endTime[3] || 0, t.endTime[4] || 0, t.endTime[5] || 0).getTime()
-          : new Date(t.endTime).getTime()
-        return Number(t.status) === 0 && Number.isFinite(end) && end <= now
-      })
-    : []
-
-  await tool(2, 'T09', { source: '/screen/* 与列表接口' }, { totalArea, completion, activeRate, landCount, overdue: tasks ? overdue.length : null })
+  const dimension = message.includes('本月') ? 'month' : message.includes('本季度') ? 'quarter' : 'week'
+  const report = await api.getReport(dimension)
+  const range = report.scope
+  await tool(2, 'T09', { metric: '作业面积/效率/异常作业', range }, { districts: report.district.length })
   await mark(2)
   await mark(3, 'done', 760)
 
-  const show = (v, unit = '') => (v === null || v === undefined ? '暂无数据' : `${v}${unit}`)
-  const rows = [
-    ['地块数量（当前账号可见）', landCount === null ? '暂无数据' : landCount],
-    ['地块总面积', show(totalArea, ' 亩')],
-    ['作业完成率', show(completion, '%')],
-    ['用户活跃率', show(activeRate, '%')],
-    ['超期未接单作业需求', tasks ? overdue.length : '暂无数据']
-  ]
-  const scopeNote = '统计口径：来自后端 /screen 统计接口与 /landPlot、/farmWork 列表，前端不做任何估算。' +
-    (failedModules.length ? `<br/>以下模块本次请求失败：${failedModules.join('、')}。` : '')
-
-  const isTrend = /趋势|变化|七天|7天|近7|周/.test(message)
-  const isRank = /排行|排名|最高|哪个片区|效率/.test(message)
-
-  if (isTrend || isRank) {
-    const dim = isTrend ? '7 日作业面积趋势' : '片区作业效率排行'
+  const isTrend = /趋势|变化|七天|7\s*天/.test(message)
+  if (isTrend) {
+    const trend = report.trend7
+    const isAnomaly = message.includes('异常')
+    const days = trend.days || []
+    const data = (isAnomaly ? trend.abnormal : trend.area) || []
+    const label = isAnomaly ? '已识别异常作业数' : '有效作业面积（亩）'
+    const values = days.map((day, i) => `${day}：${data[i] ?? '未判定'}`).join('，')
+    const details = isAnomaly ? '数值来自已判定作业。若某日只有部分作业完成判定，实际异常数可能更高。' : ''
     return {
-      content: `后端暂未提供「${dim}」统计接口，因此无法给出该维度的真实数据，也不会用示例数据代替。<br/>当前可通过真实接口获取的指标如下：`,
+      plainText: true,
+      content: values && trend.tasks?.some((count) => count > 0)
+        ? `${range}。截至区间结束日的近 7 天${label}为 ${values}。${details}`
+        : `${range}。截至区间结束日的近 7 天暂无作业记录。`,
       steps,
-      artifacts: { table: { columns: ['指标', '数值'], rows }, links: [{ text: '查看统计报表', route: '/reports' }] }
+      artifacts: { chart: { type: 'line', categories: days, series: [{ name: label, data }] },
+        links: [{ text: '查看统计报表', route: '/reports' }] }
     }
   }
 
+  if (message.includes('机手')) {
+    const totals = new Map()
+    for (const row of report.operator) {
+      if (row.name === '未关联机手') continue
+      totals.set(row.name, (totals.get(row.name) || 0) + Number(row.area))
+    }
+    const leaders = [...totals].sort((a, b) => b[1] - a[1]).slice(0, 3)
+    const names = leaders.map(([name, area]) => `${name} ${area.toFixed(2)} 亩`).join('，')
+    return { plainText: true, content: names ? `${range}。机手作业面积排行：${names}。`
+      : `${range}。暂无可归属的机手作业数据。`, steps }
+  }
+
+  const top = report.district.filter((d) => d.eff != null).sort((a, b) => b.eff - a.eff)[0]
   return {
-    content: `当前真实统计指标如下（片区排行与 7 日趋势后端暂未提供，未纳入）：<br/>${scopeNote}`,
+    plainText: true,
+    content: top ? `${range}。${top.name}的平均作业效率最高，为 ${top.eff} 亩/小时。`
+      : `${range}。暂无可计算效率的片区作业。`,
     steps,
-    artifacts: { table: { columns: ['指标', '数值'], rows }, links: [{ text: '查看统计报表', route: '/reports' }] }
+    artifacts: {
+      table: {
+        columns: ['片区', '作业面积（亩）', '派单完成率', '平均效率（亩/小时）', '已识别异常数'],
+        rows: report.district.map((d) => [d.name, d.area, d.rate == null ? '—' : `${d.rate}%`, d.eff ?? '—', d.abnormal ?? '—'])
+      },
+      links: [{ text: '查看统计报表', route: '/reports' }]
+    }
   }
 }
 

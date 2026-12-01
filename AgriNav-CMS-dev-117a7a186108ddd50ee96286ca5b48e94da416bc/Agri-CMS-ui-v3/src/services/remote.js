@@ -236,6 +236,10 @@ export const remoteScreen = {
  */
 export const remoteProvinces = () => get('/landAddress/getProvince')
 
+/* ---------- 报表（B-13/B-14） ---------- */
+/** GET /report/statistics 支持起止日期、片区、作业类型和机手 */
+export const remoteReportStatistics = (params = {}) => get('/report/statistics', params)
+
 /* ---------- 登录 ---------- */
 export const remoteLogin = (username, password, code, uuid) =>
   post('/login', { username, password, code, uuid })
