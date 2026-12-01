@@ -16,6 +16,18 @@ export interface RequestOptions {
   timeout?: number
   /** 是否需要登录态，默认 true */
   auth?: boolean
+  /**
+   * 以原始文本接收响应后再解析。
+   * 用于含 19 位雪花 ID 的接口：JSON 默认解析会丢失精度（如会话 ID），
+   * 开启后会把超长数字转成字符串，保证 ID 原样回传。
+   */
+  raw?: boolean
+}
+
+/** 把超过 JS 安全整数范围的长数字文本化为字符串，避免雪花 ID 精度丢失 */
+function parseKeepingLongIds(text: string): any {
+  const safe = text.replace(/([:[,]\s*)(\d{15,})(?=\s*[,\]}])/g, '$1"$2"')
+  return JSON.parse(safe)
 }
 
 let redirecting = false
@@ -70,9 +82,20 @@ export default function request<T = any>(opt: RequestOptions): Promise<T> {
       method: opt.method || 'GET',
       data: opt.form ?? opt.data,
       header,
+      dataType: opt.raw ? 'text' : 'json',
       timeout: opt.timeout || 15000,
       success: (res: any) => {
-        const body = res.data || {}
+        let body: any = res.data
+        if (opt.raw && typeof body === 'string') {
+          try {
+            body = parseKeepingLongIds(body)
+          } catch (e) {
+            reject(new Error('服务端返回数据解析失败'))
+            return
+          }
+        } else if (!body) {
+          body = {}
+        }
         const status = res.statusCode
 
         if (status === 401 || body.code === 401) {

@@ -5,12 +5,15 @@ import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import type { Task } from '@/types'
 import { fetchTaskDetail } from '@/api/task'
+import { isMockEnabled } from '@/config'
 import { useTaskStore } from '@/stores/task'
 import { useWorkStore } from '@/stores/work'
 import { TASK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatMoney, formatTime, relativeTime } from '@/utils/format'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import { go, goAgent, goBack } from '@/utils/nav'
+
+const realMode = !isMockEnabled()
 
 const task = ref<Task | null>(null)
 const loading = ref(true)
@@ -165,13 +168,17 @@ function askAgent() {
               <view class="task-meta">
                 <text>{{ task.workTypeName }}</text>
                 <text>{{ formatArea(task.area) }} 亩</text>
-                <text>距 {{ task.distanceKm }} km</text>
+                <text v-if="task.distanceKm > 0">距 {{ task.distanceKm }} km</text>
               </view>
             </view>
             <text class="status" :class="statusClass">{{ TASK_STATUS_TEXT[task.status] }}</text>
           </view>
 
-          <view class="task-hero-map" style="height: 380rpx; margin-top: 24rpx">
+          <view
+            v-if="task.plot.boundary.length"
+            class="task-hero-map"
+            style="height: 380rpx; margin-top: 24rpx"
+          >
             <PlotMap
               :plot="task.plot"
               :width-rpx="622"
@@ -185,12 +192,26 @@ function askAgent() {
               <SfIcon name="navigation" :size="34" color="#10231b" />
               <text>导航</text>
             </view>
-            <view v-if="task.status === 'pending'" class="btn btn--lime grow" @tap="handleClaim">
+            <view
+              v-if="task.status === 'pending' && task.claimable !== false"
+              class="btn btn--lime grow"
+              @tap="handleClaim"
+            >
               接收任务
             </view>
-            <view v-else-if="task.status === 'claimed'" class="btn btn--primary grow" @tap="handleStart">
+            <view v-else-if="task.status === 'pending'" class="btn btn--soft grow" @tap="askAgent">
+              在助手中认领该农活
+            </view>
+            <view
+              v-else-if="task.status === 'claimed' && !realMode"
+              class="btn btn--primary grow"
+              @tap="handleStart"
+            >
               <SfIcon name="play" :size="34" color="#ffffff" />
               <text>开始作业</text>
+            </view>
+            <view v-else-if="task.status === 'claimed'" class="btn btn--soft grow" @tap="askAgent">
+              在助手中开始作业
             </view>
             <view v-else-if="task.status === 'working'" class="btn btn--primary grow" @tap="go('/pages/work/index')">
               进入作业控制台
@@ -226,11 +247,11 @@ function askAgent() {
             <text>作业类型</text>
             <text>{{ task.workTypeName }}</text>
           </view>
-          <view class="info-row">
+          <view v-if="task.unitPrice > 0" class="info-row">
             <text>作业单价</text>
             <text>{{ task.unitPrice.toFixed(2) }} 元/亩</text>
           </view>
-          <view class="info-row">
+          <view v-if="task.unitPrice > 0" class="info-row">
             <text>预计金额</text>
             <text>¥{{ formatMoney(amount) }}</text>
           </view>
@@ -241,6 +262,10 @@ function askAgent() {
           <view class="info-row">
             <text>任务编号</text>
             <text>{{ task.taskNo }}</text>
+          </view>
+          <view v-if="task.receiptNo" class="info-row">
+            <text>认领回执</text>
+            <text>{{ task.receiptNo }}</text>
           </view>
           <view class="info-row">
             <text>派单时间</text>
@@ -259,7 +284,7 @@ function askAgent() {
             <text style="color: var(--green-600)" @tap="callPublisher">{{ task.contactPhone }}</text>
           </view>
         </view>
-        <view class="card" style="padding: 26rpx 30rpx; margin-top: 20rpx">
+        <view v-if="task.requirement" class="card" style="padding: 26rpx 30rpx; margin-top: 20rpx">
           <text class="tiny muted" style="font-weight: 700; letter-spacing: 0.04em">作业要求</text>
           <view style="font-size: 29rpx; margin-top: 10rpx; line-height: 1.6">{{ task.requirement }}</view>
         </view>

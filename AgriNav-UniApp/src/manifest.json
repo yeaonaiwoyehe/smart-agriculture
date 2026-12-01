@@ -1,13 +1,11 @@
 {
   "name": "农机作业助手",
-  "appid": "",
+  "appid": "__UNI__15CC24D",
   "description": "农机作业管控智能体移动端",
   "versionName": "1.0.0",
   "versionCode": "100",
   "transformPx": false,
   "app-plus": {
-    "usingComponents": true,
-    "nvueStyleCompiler": "uni-app",
     "compilerVersion": 3,
     "splashscreen": {
       "alwaysShowBeforeRender": true,
@@ -16,10 +14,16 @@
       "delay": 0
     },
     "modules": {
-      "Geolocation": {}
+      "Geolocation": {
+        "__useModule__": true
+      },
+      "Maps": {
+        "__useModule__": true
+      }
     },
     "distribute": {
       "android": {
+        "packagename": "com.agri.farm",
         "permissions": [
           "<uses-permission android:name=\"android.permission.INTERNET\"/>",
           "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>",
@@ -28,9 +32,14 @@
           "<uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>",
           "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\"/>",
           "<uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\"/>"
-        ]
-      },
-      "ios": {}
+        ],
+        "abisFilters": ["v7a"],
+        "metaData": {
+          "amap": {
+            "com.amap.api.v2.apikey": "246a38de8896a812cf96f347a1760cdc"
+          }
+        }
+      }
     }
   },
   "quickapp": {},
@@ -47,6 +56,12 @@
     "router": {
       "mode": "hash",
       "base": "/"
+    },
+    "map": {
+      "provider": "amap",
+      "key": "7fca069831f58cc7bdc1951d08418a00",
+      "securityJsCode": "a53275a1ec076de40de2cb9e5ef33888",
+      "version": "2.0"
     }
   }
 }

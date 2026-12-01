@@ -60,6 +60,10 @@ export interface Task {
   contactPhone: string
   claimedAt?: string
   finishedAt?: string
+  /** 是否可直接接单（派单任务为 true；农活需通过智能助手认领） */
+  claimable?: boolean
+  /** 认领回执号（已认领的农活） */
+  receiptNo?: string
 }
 
 /** 作业单状态：0 待开工 / 1 作业中 / 2 待核算 / 3 已完成 */
@@ -178,6 +182,8 @@ export interface AgentMessage {
     action: string
     label: string
     summary: string
+    /** 后端写操作确认令牌（真实后端模式） */
+    token?: string
   }
 }
 
@@ -186,4 +192,8 @@ export interface AgentSession {
   title: string
   createTime: number
   messages: AgentMessage[]
+  /** 后端会话 ID（19 位雪花 ID，字符串保存避免精度丢失） */
+  remoteId?: string
+  /** 后端记录的消息条数（历史列表未加载消息时使用） */
+  messageCount?: number
 }

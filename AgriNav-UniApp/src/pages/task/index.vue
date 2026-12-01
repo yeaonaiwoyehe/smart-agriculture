@@ -55,7 +55,6 @@ const tasks = computed<Task[]>(() => {
   )
 })
 
-const scopeLabel = computed(() => tabs.find((t) => t.scope === scope.value)?.label || '')
 const totalArea = computed(() => plots.value.reduce((n, p) => n + Number(p.area || 0), 0))
 
 const visiblePlots = computed<Plot[]>(() => {
@@ -196,10 +195,6 @@ async function claim(t: Task) {
       </view>
     </view>
 
-    <view v-if="realMode && moduleKey === 'tasks'" class="real-notice">
-      任务中心尚未接入真实后端接口，当前展示演示数据；切换演示模式后可体验接单、开工与核算全流程。
-    </view>
-
     <view class="module-switch">
       <view
         v-for="m in modules"
@@ -226,11 +221,6 @@ async function claim(t: Task) {
           </view>
         </view>
       </scroll-view>
-
-      <view class="pad row-between" style="margin-top: 12rpx">
-        <text class="small muted">{{ tasks.length }} 个任务 · 仅显示本人数据</text>
-        <text class="tiny muted">{{ scopeLabel }}</text>
-      </view>
 
       <view class="task-list" style="margin-top: 16rpx">
         <template v-if="store.loading && !tasks.length">

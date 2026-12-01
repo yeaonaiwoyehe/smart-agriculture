@@ -7,6 +7,8 @@ import { AGENT_SUGGESTIONS, speechToText } from '@/api/agent'
 import { useAgentStore } from '@/stores/agent'
 import { useAppStore } from '@/stores/app'
 import { go, goBack } from '@/utils/nav'
+import { parseAnswerBlocks } from '@/utils/markdown'
+import type { AnswerBlock } from '@/utils/markdown'
 import { confirmAction, toast } from '@/utils/ui'
 
 const store = useAgentStore()
@@ -14,6 +16,24 @@ const app = useAppStore()
 const input = ref('')
 const scrollInto = ref('')
 const recording = ref(false)
+
+const blockCache = new Map<string, AnswerBlock[]>()
+function answerBlocks(text: string): AnswerBlock[] {
+  let hit = blockCache.get(text)
+  if (!hit) {
+    hit = parseAnswerBlocks(text)
+    if (blockCache.size > 80) blockCache.clear()
+    blockCache.set(text, hit)
+  }
+  return hit
+}
+
+/** 点击助手回复里的任务卡片 → 任务详情 */
+function openTaskDetail(taskId?: string) {
+  if (!taskId) return
+  store.persist()
+  go(`/pages/task/detail?id=${encodeURIComponent(taskId)}`)
+}
 
 const messages = computed(() => store.messages)
 const empty = computed(() => messages.value.length === 0 && !store.thinking)
@@ -59,7 +79,11 @@ async function handleConfirm(msg: AgentMessage) {
   })
   if (!ok) return
   const result = await store.confirm(msg.id)
-  if (result?.link) {
+  if (!result) {
+    toast(store.error || '执行失败，请稍后再试')
+    return
+  }
+  if (result.link) {
     setTimeout(() => openLink(result.link!), 500)
   }
   if (detail.action === 'startWork' || detail.action === 'finishWork') {
@@ -117,12 +141,25 @@ function goSettlement() {
 }
 
 function toolIcon(tool: string) {
-  if (tool.includes('task') || tool.includes('faq')) return 'list'
-  if (tool.includes('plot') || tool.includes('navigation')) return 'map'
-  if (tool.includes('settlement') || tool.includes('work_order')) return 'wallet'
-  if (tool.includes('exception')) return 'alert'
-  if (tool.includes('start') || tool.includes('end') || tool.includes('status')) return 'satellite'
-  if (tool.includes('contact')) return 'phone'
+  const t = tool.toLowerCase()
+  if (t.includes('task') || t.includes('faq')) return 'list'
+  if (t.includes('plot') || t.includes('navigation') || t.includes('bound')) return 'map'
+  if (
+    t.includes('settlement') ||
+    t.includes('work_order') ||
+    t.includes('billing') ||
+    t.includes('pricing')
+  )
+    return 'wallet'
+  if (t.includes('alert') || t.includes('exception') || t.includes('anomaly')) return 'alert'
+  if (
+    t.includes('start') ||
+    t.includes('end') ||
+    t.includes('work') ||
+    t.includes('status')
+  )
+    return 'satellite'
+  if (t.includes('contact') || t.includes('dispatch')) return 'phone'
   return 'spark'
 }
 
@@ -149,7 +186,15 @@ function toolStatusColor(status: string) {
         <text class="agent-title-name">作业助手</text>
         <view class="agent-sub">
           <view class="agent-sub-dot" :class="{ 'agent-sub-dot--off': !app.online }" />
-          <text>{{ app.online ? '在线 · 本地规则引擎' : '离线 · 仅本地指令' }}</text>
+          <text>
+            {{
+              app.online
+                ? app.mockEnabled
+                  ? '在线 · 演示数据'
+                  : '在线 · 已接入业务系统'
+                : '离线 · 仅本地记录'
+            }}
+          </text>
         </view>
       </view>
       <view class="icon-btn" @tap="newSession">
@@ -157,17 +202,6 @@ function toolStatusColor(status: string) {
       </view>
       <view class="icon-btn" @tap="openHistory">
         <SfIcon name="history" :size="34" color="#10231b" />
-      </view>
-    </view>
-
-    <view class="pad" style="margin-top: 18rpx">
-      <view class="alert-banner">
-        <view class="icon-wrap">
-          <SfIcon name="info" :size="34" color="#c47a0a" />
-        </view>
-        <text class="grow banner-text">
-          助手后端尚未接入：当前由本地规则引擎演示，工具调用与回执均为演示数据。
-        </text>
       </view>
     </view>
 
@@ -274,7 +308,22 @@ function toolStatusColor(status: string) {
             </view>
 
             <view v-if="msg.text" class="bubble">
-              <text>{{ msg.text }}</text>
+              <text v-if="msg.role === 'user'">{{ msg.text }}</text>
+              <template v-else>
+                <template v-for="(b, bi) in answerBlocks(msg.text)" :key="bi">
+                  <rich-text v-if="b.kind === 'html'" class="bubble-md" :nodes="b.html" />
+                  <view v-else class="task-link" @tap="openTaskDetail(b.taskId)">
+                    <view class="task-link-main">
+                      <text class="task-link-title">• {{ b.title }}</text>
+                      <text class="task-link-meta">{{ (b.meta || []).join(' · ') }}</text>
+                    </view>
+                    <view class="task-link-go">
+                      <text>详情</text>
+                      <SfIcon name="chevron" :size="24" color="#1c6a4f" />
+                    </view>
+                  </view>
+                </template>
+              </template>
             </view>
 
             <view v-if="msg.card" class="acard">
@@ -457,6 +506,60 @@ function toolStatusColor(status: string) {
 
 .bubble-line + .bubble-line {
   margin-top: 6rpx;
+}
+
+.bubble-md {
+  display: block;
+  font-size: 31rpx;
+  line-height: 1.75;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.task-link {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin: 14rpx 0;
+  padding: 20rpx 22rpx;
+  border-radius: 20rpx;
+  background: rgba(20, 81, 61, 0.05);
+  border: 2rpx solid rgba(20, 81, 61, 0.08);
+}
+
+.task-link:active {
+  background: rgba(20, 81, 61, 0.1);
+}
+
+.task-link-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.task-link-title {
+  font-size: 29rpx;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.task-link-meta {
+  font-size: 24rpx;
+  color: #5f7168;
+  line-height: 1.6;
+}
+
+.task-link-go {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2rpx;
+  font-size: 23rpx;
+  font-weight: 700;
+  color: var(--green-700);
 }
 
 .msg--welcome .msg-col {

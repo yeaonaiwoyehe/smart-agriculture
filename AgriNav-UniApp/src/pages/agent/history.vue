@@ -3,33 +3,58 @@ import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import type { AgentSession } from '@/types'
-import { deleteSession, listSessions } from '@/api/agent'
+import { deleteSession, fetchRemoteSessions, listSessions } from '@/api/agent'
+import { isMockEnabled } from '@/config'
 import { useAgentStore } from '@/stores/agent'
 import { formatDate } from '@/utils/format'
+import { markdownToPlain } from '@/utils/markdown'
 import { goBack } from '@/utils/nav'
-import { confirmAction, toast } from '@/utils/ui'
+import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 
 const sessions = ref<AgentSession[]>([])
 const store = useAgentStore()
 
 onShow(() => {
-  refresh()
+  void refresh()
 })
 
-function refresh() {
-  sessions.value = listSessions()
-}
-
-function open(item: AgentSession) {
-  const ok = store.loadSession(item.id)
-  if (!ok) {
-    toast('会话已失效')
+async function refresh() {
+  if (isMockEnabled()) {
+    sessions.value = listSessions()
     return
   }
-  goBack('/pages/agent/index')
+  showLoading('加载中')
+  try {
+    sessions.value = await fetchRemoteSessions(1, 50)
+  } catch (e) {
+    sessions.value = []
+    toast(errorMessage(e, '加载历史会话失败'))
+  } finally {
+    hideLoading()
+  }
+}
+
+async function open(item: AgentSession) {
+  showLoading('加载中')
+  try {
+    const ok = await store.loadSession(item.id)
+    hideLoading()
+    if (!ok) {
+      toast(store.error || '会话已失效')
+      return
+    }
+    goBack('/pages/agent/index')
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '加载会话失败'))
+  }
 }
 
 async function remove(item: AgentSession) {
+  if (item.remoteId) {
+    toast('后端暂未提供删除会话接口，暂不能删除')
+    return
+  }
   const yes = await confirmAction({
     title: '删除会话',
     content: '删除后无法恢复，是否继续？',
@@ -41,13 +66,13 @@ async function remove(item: AgentSession) {
   if (store.session?.id === item.id) {
     store.newSession()
   }
-  refresh()
+  void refresh()
   toast('已删除')
 }
 
 function lastText(item: AgentSession): string {
   const last = item.messages[item.messages.length - 1]
-  return last?.text || '暂无消息'
+  return last?.text ? markdownToPlain(last.text) : item.title || '暂无消息'
 }
 </script>
 
@@ -92,7 +117,7 @@ function lastText(item: AgentSession): string {
         <view class="session-foot">
           <view class="row gap-8">
             <text class="tiny muted">{{ formatDate(item.createTime) }}</text>
-            <text class="tiny muted">· {{ item.messages.length }} 条消息</text>
+            <text class="tiny muted">· {{ item.messageCount ?? item.messages.length }} 条消息</text>
           </view>
           <view class="btn btn--danger btn--sm" @tap.stop="remove(item)">
             <SfIcon name="trash" :size="26" color="#a92f24" />
