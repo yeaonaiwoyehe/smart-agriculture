@@ -40,7 +40,7 @@ const deadlineLabel = computed(() => `截止 ${formatTime(props.task.deadline)}`
           <text class="plot-code">{{ task.plot.plotNo }}</text>
         </view>
         <view class="task-meta">
-          <text class="row gap-4">
+          <text v-if="task.distanceKm > 0" class="row gap-4">
             <SfIcon name="pin" :size="26" color="#6a7b70" />
             {{ task.distanceKm }} km
           </text>
@@ -51,11 +51,12 @@ const deadlineLabel = computed(() => `截止 ${formatTime(props.task.deadline)}`
       <text class="status" :class="`status--${statusClass}`">{{ statusText }}</text>
     </view>
 
-    <view class="task-req">要求：{{ task.requirement }}</view>
+    <view v-if="task.requirement" class="task-req">要求：{{ task.requirement }}</view>
 
     <view class="task-foot">
       <view class="small muted">
-        <text class="task-price">{{ task.unitPrice.toFixed(2) }}</text> 元/亩 ·
+        <text v-if="task.unitPrice > 0" class="task-price">{{ task.unitPrice.toFixed(2) }}</text>
+        <text v-if="task.unitPrice > 0"> 元/亩 · </text>
         {{ deadlineLabel }}
       </view>
       <view class="row gap-6" @tap.stop>
@@ -64,7 +65,7 @@ const deadlineLabel = computed(() => `截止 ${formatTime(props.task.deadline)}`
           <text>导航</text>
         </view>
         <view
-          v-if="task.status === 'pending'"
+          v-if="task.status === 'pending' && task.claimable !== false"
           class="btn btn--lime btn--sm"
           @tap.stop="emit('claim', task)"
         >

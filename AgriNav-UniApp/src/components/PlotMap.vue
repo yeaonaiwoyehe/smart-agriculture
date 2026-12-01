@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import { getCurrentInstance, nextTick, onMounted, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Plot } from '@/types'
+
+declare global {
+  interface Window {
+    AMap: any
+    _AMapSecurityConfig: any
+  }
+}
 
 interface MapPoint {
   latitude: number
@@ -17,8 +24,12 @@ const props = withDefaults(
     heightRpx?: number
     widthRpx?: number
     legend?: boolean
+    /** schematic（示意图，默认） / normal（普通地图） / satellite（卫星影像） */
+    mode?: 'schematic' | 'normal' | 'satellite'
+    /** 是否允许用户在 UI 上切换模式 */
+    switchable?: boolean
   }>(),
-  { heightRpx: 420, widthRpx: 686, trajectory: () => [], executed: () => [], current: null, legend: true }
+  { heightRpx: 420, widthRpx: 686, trajectory: () => [], executed: () => [], current: null, legend: true, mode: 'schematic', switchable: true }
 )
 
 const instance = getCurrentInstance()
@@ -27,6 +38,276 @@ const sys = uni.getSystemInfoSync()
 const widthPx = Math.floor((sys.windowWidth * props.widthRpx) / 750)
 const heightPx = Math.floor((sys.windowWidth * props.heightRpx) / 750)
 
+// ------------------- 模式控制 -------------------
+type MapMode = 'schematic' | 'normal' | 'satellite'
+
+const currentMode = ref<MapMode>(props.mode)
+const realMapAvailable = ref(false)
+watch(() => props.mode, (v) => { currentMode.value = v })
+
+// 点击顺序：示意图 → 普通地图 → 卫星影像 → 示意图
+const MODE_LABEL: Record<MapMode, string> = {
+  schematic: '普通地图',
+  normal: '卫星影像',
+  satellite: '示意图'
+}
+const modeLabel = computed(() => MODE_LABEL[currentMode.value])
+
+function cycleMode() {
+  currentMode.value =
+    currentMode.value === 'schematic' ? 'normal' : currentMode.value === 'normal' ? 'satellite' : 'schematic'
+}
+
+// ------------------- 地图放大 -------------------
+const zoomTick = ref(0)
+
+function zoomIn() {
+  // #ifdef H5
+  if (aMap) aMap.setZoom(Math.min(aMap.getZoom() + 1, 20), false, 200)
+  // #endif
+  // #ifndef H5
+  zoomTick.value += 1
+  // #endif
+}
+
+// ------------------- 放大查看（半屏浮层） -------------------
+const expanded = ref(false)
+const expandTick = ref(0)
+
+function toggleExpand() {
+  if (currentMode.value === 'schematic') return
+  expanded.value = !expanded.value
+  expandTick.value += 1
+  // #ifdef H5
+  nextTick(() => setTimeout(() => { if (aMap) aMap.resize() }, 260))
+  // #endif
+}
+
+/** 地图容器尺寸：正常内嵌 / 放大为半屏浮层 */
+const mapBoxStyle = computed<any>(() => {
+  if (expanded.value) {
+    return {
+      position: 'fixed',
+      left: '5vw',
+      top: '25vh',
+      width: '90vw',
+      height: '50vh',
+      zIndex: 1000
+    }
+  }
+  return { width: widthPx + 'px', height: heightPx + 'px' }
+})
+
+/** App 端额外需要 display 控制显隐 */
+const appMapBoxStyle = computed<any>(() => {
+  const visible = currentMode.value !== 'schematic'
+  if (expanded.value) {
+    return { ...mapBoxStyle.value, display: visible ? 'block' : 'none' }
+  }
+  return {
+    width: widthPx + 'px',
+    height: heightPx + 'px',
+    display: visible ? 'block' : 'none',
+    position: visible ? 'relative' : 'absolute',
+    zIndex: visible ? 1 : -1
+  }
+})
+
+// ------------------- 坐标（后端已为 GCJ-02 / 高德坐标，直接使用，不再二次转换） -------------------
+// 实测：后端 land_plot.boundary / centerPoint 存的就是高德坐标（与后台运维地图页一致，
+// 该页也是原样绘制不转换）。若再做一次 WGS84→GCJ-02，会向东偏移约 517m、向北约 66m，
+// 导致地块框盖到旁边的住宅区而非真实农田。故这里全部取原始坐标透传。
+
+// ⚠️⚠️ TEMP 演示 hack —— 后端数据修正后务必删除本段（含 DEMO_OFFSET_* 与 shift* 调用）⚠️⚠️
+// 「合作农田A」在后端存的 boundary / centerPoint 坐标填错了（与其地址“石家庄市藁城区”差约 10 公里），
+// 导致地块框画在了住宅/马路上而非真实农田。这里临时给该地块整体加一个经纬度偏移（西移 ~245m、北移 ~153m），
+// 把框挪到旁边的绿色农田上做演示。仅按 plotName 匹配该地块，其他地块不受影响。
+// 根本修复：后端把 land_plot 中该地块的 boundary / centerPoint 改成真实 GPS 测绘值，然后删掉此 hack。
+const DEMO_OFFSET_PLOT = '农田A'
+const DEMO_OFFSET_LNG = -0.043 // 西移约 3.8km（让 polygon 落到参考图橙色圈里的绿色农田上）
+const DEMO_OFFSET_LAT = 0.017 // 北移约 1.9km
+const isDemoOffsetPlot = computed(() =>
+  !!props.plot && (props.plot.plotName ?? '').includes(DEMO_OFFSET_PLOT)
+)
+const shiftPoint = (p: MapPoint | null): MapPoint | null => {
+  if (!p || !isDemoOffsetPlot.value) return p
+  return { longitude: p.longitude + DEMO_OFFSET_LNG, latitude: p.latitude + DEMO_OFFSET_LAT }
+}
+const shiftPoints = (arr: MapPoint[]): MapPoint[] =>
+  isDemoOffsetPlot.value
+    ? arr.map((p) => ({ longitude: p.longitude + DEMO_OFFSET_LNG, latitude: p.latitude + DEMO_OFFSET_LAT }))
+    : arr
+
+const gcjBoundary = computed<MapPoint[]>(() => shiftPoints(props.plot?.boundary ?? []))
+
+const gcjCenter = computed<MapPoint | null>(() => {
+  const c = props.plot?.center
+  if (!c) return null
+  return shiftPoint({ latitude: c.latitude, longitude: c.longitude })
+})
+
+const gcjTrajectory = computed<MapPoint[]>(() => shiftPoints(props.trajectory ?? []))
+const gcjExecuted = computed<MapPoint[]>(() => shiftPoints(props.executed ?? []))
+const gcjCurrent = computed<MapPoint | null>(() => {
+  if (!props.current) return null
+  return shiftPoint({ latitude: props.current.latitude, longitude: props.current.longitude })
+})
+
+const mapContainerId = `${canvasId}_amap`
+
+// ------------------- H5：原生 AMap JS API -------------------
+// #ifdef H5
+let aMap: any = null
+let aPolygon: any = null
+let aPolyExecuted: any = null
+let aPolyTrack: any = null
+let aMarkers: any[] = []
+
+function destroyRealMap() {
+  if (aMap) {
+    try { aMap.destroy() } catch {}
+    aMap = null
+  }
+  aPolygon = null
+  aPolyExecuted = null
+  aPolyTrack = null
+  aMarkers = []
+}
+
+function initRealMap() {
+  if (currentMode.value === 'schematic') return
+  if (!props.plot?.boundary?.length) return
+  if (!window.AMap) {
+    console.warn('[PlotMap] AMap 未加载')
+    realMapAvailable.value = false
+    currentMode.value = 'schematic'
+    uni.showToast({ title: '地图 SDK 未加载', icon: 'none' })
+    return
+  }
+
+  const container = document.getElementById(mapContainerId)
+  if (!container) return
+  realMapAvailable.value = true
+  destroyRealMap()
+
+  const center = gcjCenter.value
+  const opts: any = {
+    zoom: 17,
+    center: center ? [center.longitude, center.latitude] : [114.807, 38.007],
+    viewMode: '3D',
+    pitch: 35
+  }
+  if (currentMode.value === 'satellite') {
+    // 卫星影像：卫星图层作为唯一底图，并关掉矢量要素
+    opts.features = []
+    opts.layers = [new window.AMap.TileLayer.Satellite()]
+  }
+  // 普通地图：不传 layers/features，使用高德默认矢量底图
+  aMap = new window.AMap.Map(container, opts)
+
+  const path = gcjBoundary.value.map((p) => [p.longitude, p.latitude])
+  aPolygon = new window.AMap.Polygon({
+    path,
+    strokeColor: '#1C6A4F',
+    strokeWeight: 3.5,
+    strokeStyle: 'solid',
+    fillColor: '#C8F45A',
+    fillOpacity: 0.35,
+    zIndex: 50
+  })
+  aPolygon.setMap(aMap)
+
+  if (gcjExecuted.value.length > 1) {
+    aPolyExecuted = new window.AMap.Polyline({
+      path: gcjExecuted.value.map((p) => [p.longitude, p.latitude]),
+      strokeColor: '#14513d',
+      strokeWeight: 5,
+      strokeLinecap: 'round',
+      zIndex: 60
+    })
+    aPolyExecuted.setMap(aMap)
+  }
+
+  if (gcjTrajectory.value.length > 1) {
+    aPolyTrack = new window.AMap.Polyline({
+      path: gcjTrajectory.value.map((p) => [p.longitude, p.latitude]),
+      strokeColor: '#F0A63A',
+      strokeWeight: 3,
+      strokeStyle: 'dashed',
+      zIndex: 55
+    })
+    aPolyTrack.setMap(aMap)
+  }
+
+  if (gcjBoundary.value.length) {
+    const first = gcjBoundary.value[0]
+    const nameMarker = new window.AMap.Marker({
+      position: [first.longitude, first.latitude],
+      content: `<div style="padding:4px 10px;background:rgba(28,106,79,0.92);color:#fff;border-radius:12px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,0.18);">${props.plot?.plotName || '地块'}</div>`,
+      offset: new window.AMap.Pixel(-40, -12),
+      anchor: 'bottom-center',
+      zIndex: 80
+    })
+    nameMarker.setMap(aMap)
+    aMarkers.push(nameMarker)
+  }
+
+  if (gcjCurrent.value) {
+    const curMarker = new window.AMap.Marker({
+      position: [gcjCurrent.value.longitude, gcjCurrent.value.latitude],
+      icon: 'https://webapi.amap.com/theme/v1.3/markers/n/mark_r.png',
+      anchor: 'bottom-center',
+      zIndex: 90
+    })
+    curMarker.setMap(aMap)
+    aMarkers.push(curMarker)
+  }
+
+  if (aPolygon) aMap.setFitView([aPolygon], false, [140, 140, 140, 140])
+}
+// #endif
+
+// ------------------- App：renderjs + 高德 JS API -------------------
+// #ifndef H5
+const amapRenderData = computed(() => ({
+  containerId: mapContainerId,
+  center: gcjCenter.value,
+  boundary: gcjBoundary.value,
+  executed: gcjExecuted.value,
+  trajectory: gcjTrajectory.value,
+  current: gcjCurrent.value,
+  plotName: props.plot?.plotName || '地块',
+  active: currentMode.value !== 'schematic',
+  mapType: currentMode.value === 'satellite' ? 'satellite' : 'normal',
+  zoomTick: zoomTick.value,
+  expandTick: expandTick.value,
+  amapKey: import.meta.env.VITE_AMAP_KEY || '',
+  amapCode: import.meta.env.VITE_AMAP_SECURITY_CODE || ''
+}))
+// #endif
+
+// ------------------- 生命周期 & watch -------------------
+// #ifdef H5
+watch(
+  () => [props.plot, currentMode.value],
+  () => {
+    if (currentMode.value === 'schematic') {
+      destroyRealMap()
+    } else {
+      nextTick(() => setTimeout(initRealMap, 80))
+    }
+  },
+  { deep: true }
+)
+
+onBeforeUnmount(() => destroyRealMap())
+// #endif
+
+// #ifndef H5
+// App 端由 renderjs 模块自动响应 amapRenderData 变化
+// #endif
+
+// ------------------- 示意图（Canvas，两端通用） -------------------
 function drawPlaceholder(ctx: any) {
   ctx.setFillStyle('#E9EFEB')
   ctx.fillRect(0, 0, widthPx, heightPx)
@@ -59,7 +340,8 @@ function draw() {
 
   const spanX = Math.max((lngMax - lngMin) * kx, 1e-6)
   const spanY = Math.max(latMax - latMin, 1e-6)
-  const padding = 20
+  // 加大 padding，让视野包含更多周围土地，地块框只是中心一部分
+  const padding = Math.round(Math.min(widthPx, heightPx) * 0.24)
   const scale = Math.min((widthPx - padding * 2) / spanX, (heightPx - padding * 2) / spanY)
 
   const project = (p: MapPoint) => ({
@@ -67,11 +349,9 @@ function draw() {
     y: heightPx / 2 - (p.latitude - latMid) * scale
   })
 
-  // 背景
   ctx.setFillStyle('#F7FAF8')
   ctx.fillRect(0, 0, widthPx, heightPx)
 
-  // 网格
   ctx.setStrokeStyle('#E7EEEA')
   ctx.setLineWidth(1)
   for (let i = 1; i < 4; i += 1) {
@@ -82,7 +362,6 @@ function draw() {
     ctx.stroke()
   }
 
-  // 地块边界
   ctx.beginPath()
   boundary.forEach((p, idx) => {
     const pt = project(p)
@@ -90,13 +369,14 @@ function draw() {
     else ctx.lineTo(pt.x, pt.y)
   })
   ctx.closePath()
-  ctx.setFillStyle('#E4F1E9')
+  ctx.setFillStyle('#C8F45A')
+  ctx.setGlobalAlpha(0.35)
   ctx.fill()
+  ctx.setGlobalAlpha(1)
   ctx.setStrokeStyle('#1F7A4D')
-  ctx.setLineWidth(2)
+  ctx.setLineWidth(3.5)
   ctx.stroke()
 
-  // 规划/演示轨迹
   if (props.trajectory && props.trajectory.length > 1) {
     ctx.beginPath()
     props.trajectory.forEach((p, idx) => {
@@ -109,7 +389,6 @@ function draw() {
     ctx.stroke()
   }
 
-  // 已执行轨迹
   if (props.executed && props.executed.length > 1) {
     ctx.beginPath()
     props.executed.forEach((p, idx) => {
@@ -122,7 +401,6 @@ function draw() {
     ctx.stroke()
   }
 
-  // 当前农机位置
   const last = props.current || (props.executed && props.executed[props.executed.length - 1])
   if (last) {
     const pt = project(last)
@@ -136,7 +414,6 @@ function draw() {
     ctx.fill()
   }
 
-  // 地块名
   ctx.setFillStyle('#5F6B63')
   ctx.setFontSize(12)
   ctx.setTextAlign('left')
@@ -148,31 +425,272 @@ function draw() {
 watch(
   () => [props.plot, props.trajectory, props.executed, props.current],
   () => {
+    if (currentMode.value !== 'schematic') return
     nextTick(() => setTimeout(draw, 30))
   },
   { deep: true }
 )
 
+watch(currentMode, (v) => {
+  if (v === 'schematic') nextTick(() => setTimeout(draw, 30))
+  // #ifdef H5
+  else nextTick(() => setTimeout(initRealMap, 80))
+  // #endif
+})
+
 onMounted(() => {
-  setTimeout(draw, 80)
+  if (currentMode.value === 'schematic') {
+    nextTick(() => setTimeout(draw, 200))
+  } else {
+    // #ifdef H5
+    nextTick(() => setTimeout(initRealMap, 200))
+    // #endif
+  }
 })
 
 defineExpose({ redraw: draw })
 </script>
 
+<!-- #ifndef H5 -->
+<script module="amapRender" lang="renderjs">
+let aMap = null
+let aMapType = null
+let aOverlays = []
+let loading = false
+let lastTick = null
+let lastExpandTick = null
+
+function loadScript(key, code) {
+  return new Promise((resolve, reject) => {
+    if (window.AMap) { resolve(); return }
+    window._AMapSecurityConfig = { securityJsCode: code }
+    const s = document.createElement('script')
+    s.src = `https://webapi.amap.com/maps?v=2.0&key=${key}`
+    s.onload = () => resolve()
+    s.onerror = () => reject(new Error('AMap load fail'))
+    document.head.appendChild(s)
+  })
+}
+
+function clearOverlays() {
+  aOverlays.forEach(o => { try { o.setMap(null) } catch {} })
+  aOverlays = []
+}
+
+function render(data, retry) {
+  if (!window.AMap || !data || !data.active) return
+  const container = document.getElementById(data.containerId)
+  if (!container) {
+    if ((retry || 0) < 10) {
+      setTimeout(() => render(data, (retry || 0) + 1), 150)
+    } else {
+      console.error('[amapRender] container still not ready after retries')
+    }
+    return
+  }
+
+  // 高德 JS API 需要真正的 <div>，uni-app 的 <view> 编译成 <uni-view> 不被识别
+  let el = container.querySelector('.amap-inner')
+  if (!el) {
+    el = document.createElement('div')
+    el.className = 'amap-inner'
+    el.style.width = '100%'
+    el.style.height = '100%'
+    container.appendChild(el)
+  }
+  if (el.offsetWidth === 0) {
+    if ((retry || 0) < 10) {
+      setTimeout(() => render(data, (retry || 0) + 1), 150)
+    }
+    return
+  }
+
+  // 底图类型变化（普通 ↔ 卫星）时重建地图
+  if (aMap && aMapType !== data.mapType) {
+    try { aMap.destroy() } catch {}
+    aMap = null
+    aOverlays = []
+  }
+  if (!aMap) {
+    const c = data.center
+    const opts = {
+      zoom: 17,
+      center: c ? [c.longitude, c.latitude] : [114.807, 38.007],
+      viewMode: '3D',
+      pitch: 35
+    }
+    if (data.mapType === 'satellite') {
+      // 卫星影像：卫星图层作为唯一底图，并关掉矢量要素
+      opts.features = []
+      opts.layers = [new window.AMap.TileLayer.Satellite()]
+    }
+    // 普通地图：不传 layers/features，使用高德默认矢量底图
+    aMap = new window.AMap.Map(el, opts)
+    aMapType = data.mapType
+    lastTick = data.zoomTick
+  }
+
+  clearOverlays()
+  const AMap = window.AMap
+
+  if (data.boundary && data.boundary.length >= 3) {
+    const polygon = new AMap.Polygon({
+      path: data.boundary.map(p => [p.longitude, p.latitude]),
+      strokeColor: '#1C6A4F', strokeWeight: 3.5, strokeStyle: 'solid',
+      fillColor: '#C8F45A', fillOpacity: 0.35, zIndex: 50
+    })
+    polygon.setMap(aMap)
+    aOverlays.push(polygon)
+
+    const first = data.boundary[0]
+    const marker = new AMap.Marker({
+      position: [first.longitude, first.latitude],
+      content: `<div style="padding:4px 10px;background:rgba(28,106,79,0.92);color:#fff;border-radius:12px;font-size:12px;">${data.plotName}</div>`,
+      offset: new AMap.Pixel(-40, -12), anchor: 'bottom-center', zIndex: 80
+    })
+    marker.setMap(aMap)
+    aOverlays.push(marker)
+
+    aMap.setFitView([polygon], false, [140, 140, 140, 140])
+  }
+
+  if (data.executed && data.executed.length > 1) {
+    const pl = new AMap.Polyline({
+      path: data.executed.map(p => [p.longitude, p.latitude]),
+      strokeColor: '#14513d', strokeWeight: 5, zIndex: 60
+    })
+    pl.setMap(aMap); aOverlays.push(pl)
+  }
+
+  if (data.trajectory && data.trajectory.length > 1) {
+    const pl = new AMap.Polyline({
+      path: data.trajectory.map(p => [p.longitude, p.latitude]),
+      strokeColor: '#F0A63A', strokeWeight: 3, strokeStyle: 'dashed', zIndex: 55
+    })
+    pl.setMap(aMap); aOverlays.push(pl)
+  }
+
+  if (data.current) {
+    const m = new AMap.Marker({
+      position: [data.current.longitude, data.current.latitude],
+      icon: 'https://webapi.amap.com/theme/v1.3/markers/n/mark_r.png',
+      anchor: 'bottom-center', zIndex: 90
+    })
+    m.setMap(aMap); aOverlays.push(m)
+  }
+}
+
+export default {
+  mounted() {},
+  methods: {
+    update(newVal) {
+      if (!newVal || !newVal.active) {
+        // 切回示意图时销毁地图实例
+        if (aMap) {
+          try { aMap.destroy() } catch {}
+          aMap = null
+          aOverlays = []
+          aMapType = null
+        }
+        lastTick = null
+        lastExpandTick = null
+        return
+      }
+      // 放大查看：容器尺寸变化后重算地图尺寸
+      if (newVal.expandTick && newVal.expandTick !== lastExpandTick) {
+        lastExpandTick = newVal.expandTick
+        if (aMap) setTimeout(() => { try { aMap.resize() } catch {} }, 260)
+      }
+      // 放大按钮：只调缩放，不重建地图、不重置视野
+      if (newVal.zoomTick && newVal.zoomTick !== lastTick) {
+        lastTick = newVal.zoomTick
+        if (aMap) {
+          aMap.setZoom(Math.min(aMap.getZoom() + 1, 20), false, 200)
+          return
+        }
+      }
+      if (loading) return
+      if (window.AMap) { render(newVal); return }
+      loading = true
+      loadScript(newVal.amapKey, newVal.amapCode)
+        .then(() => { loading = false; render(newVal) })
+        .catch(() => { loading = false })
+    }
+  }
+}
+</script>
+<!-- #endif -->
+
 <template>
   <view class="plot-map">
+    <!-- 模式切换按钮（右上角浮层） -->
+    <view
+      v-if="switchable"
+      class="plot-map__switch"
+      @tap="cycleMode"
+    >
+      {{ modeLabel }}
+    </view>
+
+    <!-- 放大按钮（仅地图模式） -->
+    <view
+      v-if="switchable && currentMode !== 'schematic'"
+      class="plot-map__zoom"
+      @tap="zoomIn"
+    >
+      ＋
+    </view>
+
+    <!-- 放大查看（半屏浮层） -->
+    <view
+      v-if="switchable && currentMode !== 'schematic' && !expanded"
+      class="plot-map__expand"
+      @tap="toggleExpand"
+    >
+      放大查看
+    </view>
+
+    <!-- 放大时的遮罩 -->
+    <view v-if="expanded" class="plot-map__mask" @tap="toggleExpand" />
+
+    <!-- 放大时的关闭按钮 -->
+    <view v-if="expanded" class="plot-map__close" @tap="toggleExpand">✕</view>
+
+    <!-- 示意图（Canvas） -->
     <canvas
+      v-if="currentMode === 'schematic'"
       :canvas-id="canvasId"
       :id="canvasId"
       class="plot-map__canvas"
       :style="{ width: widthPx + 'px', height: heightPx + 'px' }"
     />
+
+    <!-- H5：原生高德 JS API -->
+    <!-- #ifdef H5 -->
+    <div
+      v-else
+      :id="mapContainerId"
+      class="plot-map__amap"
+      :style="mapBoxStyle"
+    />
+    <!-- #endif -->
+
+    <!-- App：renderjs 高德 JS API（容器始终在 DOM 中，用 display 控制显隐） -->
+    <!-- #ifndef H5 -->
+    <view
+      :id="mapContainerId"
+      class="plot-map__amap"
+      :style="appMapBoxStyle"
+      :prop="amapRenderData"
+      :change:prop="amapRender.update"
+    />
+    <!-- #endif -->
+
     <view v-if="legend" class="plot-map__legend">
       <view class="legend-item"><view class="legend-dot legend-dot--plot" />地块边界</view>
       <view class="legend-item"><view class="legend-dot legend-dot--track" />演示轨迹</view>
       <view class="legend-item"><view class="legend-dot legend-dot--done" />已作业</view>
-      <text class="legend-note">本地绘制，非真实地图</text>
+      <text class="legend-note">{{ currentMode === 'satellite' ? '卫星影像（高德）' : currentMode === 'normal' ? '普通地图（高德）' : '本地示意图' }}</text>
     </view>
   </view>
 </template>
@@ -180,9 +698,87 @@ defineExpose({ redraw: draw })
 <style scoped lang="scss">
 .plot-map {
   width: 100%;
+  position: relative;
 }
 
-.plot-map__canvas {
+.plot-map__switch {
+  position: absolute;
+  z-index: 100;
+  top: 16rpx;
+  right: 16rpx;
+  padding: 10rpx 22rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #14513d;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 30rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.15);
+}
+
+.plot-map__zoom {
+  position: absolute;
+  z-index: 100;
+  top: 84rpx;
+  right: 16rpx;
+  width: 56rpx;
+  height: 56rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32rpx;
+  font-weight: 600;
+  line-height: 1;
+  color: #14513d;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 50%;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.15);
+}
+
+.plot-map__expand {
+  position: absolute;
+  z-index: 100;
+  top: 152rpx;
+  right: 16rpx;
+  padding: 10rpx 22rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #14513d;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 30rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.15);
+}
+
+.plot-map__mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 999;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.plot-map__close {
+  position: fixed;
+  z-index: 1001;
+  top: calc(25vh + 12rpx);
+  right: 6vw;
+  width: 56rpx;
+  height: 56rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  line-height: 1;
+  color: #14513d;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 50%;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.2);
+}
+
+.plot-map__canvas,
+.plot-map__amap,
+.plot-map__native {
   display: block;
   width: 100%;
   border-radius: 12rpx;
@@ -201,7 +797,7 @@ defineExpose({ redraw: draw })
   display: flex;
   align-items: center;
   font-size: 22rpx;
-  color: var(--muted, #6a7b70);
+  color: #6a7b70;
 }
 
 .legend-dot {
@@ -211,22 +807,13 @@ defineExpose({ redraw: draw })
   margin-right: 8rpx;
 }
 
-.legend-dot--plot {
-  background: #e4f1e9;
-  border: 1rpx solid #1c6a4f;
-}
-
-.legend-dot--track {
-  background: #f0a63a;
-}
-
-.legend-dot--done {
-  background: #14513d;
-}
+.legend-dot--plot { background: #e4f1e9; border: 1rpx solid #1c6a4f; }
+.legend-dot--track { background: #f0a63a; }
+.legend-dot--done  { background: #14513d; }
 
 .legend-note {
   margin-left: auto;
   font-size: 20rpx;
-  color: var(--muted-2, #8d9c91);
+  color: #8d9c91;
 }
 </style>

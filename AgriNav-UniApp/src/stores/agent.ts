@@ -40,7 +40,19 @@ export const useAgentStore = defineStore('agent', {
       this.executing = false
       this.error = ''
     },
-    loadSession(id: string) {
+    /** 加载会话：remote: 前缀走后端详情，其余读本地缓存 */
+    async loadSession(id: string): Promise<boolean> {
+      if (id.startsWith('remote:')) {
+        try {
+          const detail = await agentApi.fetchRemoteSessionDetail(id.slice('remote:'.length))
+          this.session = detail
+          this.error = ''
+          return true
+        } catch (e) {
+          this.error = errorMessage(e, '加载历史会话失败')
+          return false
+        }
+      }
       const found = agentApi.getSession(id)
       if (found) {
         this.session = JSON.parse(JSON.stringify(found)) as AgentSession
@@ -63,7 +75,14 @@ export const useAgentStore = defineStore('agent', {
       this.thinking = true
       this.error = ''
       try {
-        const reply = await agentApi.askAgent(content)
+        const reply = await agentApi.askAgent(content, {
+          side: 'ag',
+          conversationId: this.session?.remoteId
+        })
+        // 记住后端会话 ID，后续提问续接同一会话（多轮上下文由后端留存）
+        if (reply.conversationId) {
+          this.session!.remoteId = reply.conversationId
+        }
         if (reply.tool) {
           this.push({
             role: 'agent',
@@ -84,7 +103,8 @@ export const useAgentStore = defineStore('agent', {
             ? {
                 action: reply.confirm.action,
                 label: reply.confirm.label,
-                summary: reply.confirm.summary
+                summary: reply.confirm.summary,
+                token: reply.confirm.token
               }
             : undefined
         })
@@ -97,20 +117,19 @@ export const useAgentStore = defineStore('agent', {
         this.persist()
       }
     },
-    /** 执行待确认操作，返回后端/演示层结果 */
+    /** 执行待确认操作，返回后端结果 */
     async confirm(messageId: string, extraParams: Record<string, any> = {}) {
       const target = this.messages.find((m) => m.id === messageId)
       if (!target || !target.pendingConfirm || this.busy) return null
-      const action = target.pendingConfirm.action
+      const pending = { ...target.pendingConfirm }
       target.pendingConfirm = undefined
       this.push({ role: 'user', text: '确认执行' })
       this.executing = true
       this.error = ''
       try {
-        const result = await agentApi.executeAgentAction(
-          action as Parameters<typeof agentApi.executeAgentAction>[0],
-          extraParams
-        )
+        const result = pending.token
+          ? await agentApi.confirmAgentAction(pending.token)
+          : await agentApi.executeAgentAction(pending.action, extraParams)
         this.push({ role: 'agent', text: result.text, card: result.card })
         this.persist()
         return result
