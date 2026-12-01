@@ -142,6 +142,12 @@
         </PanelCard>
       </el-tab-pane>
 
+      <!-- ==================== 业务字典（作物 / 作业项） ==================== -->
+      <el-tab-pane label="业务字典" name="dict">
+        <!-- 首次进入该页签才挂载，避免在其它页签时也发起字典请求 -->
+        <BusinessDictPanel v-if="loaded.dict" ref="dictPanelRef" />
+      </el-tab-pane>
+
       <!-- ==================== 登录日志 ==================== -->
       <el-tab-pane label="登录日志" name="login">
         <div class="filter-bar">
@@ -452,6 +458,7 @@ import { roleMenuTreeselect, treeselect } from '@/api/system/menu'
 import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import BusinessDictPanel from '@/views/system/BusinessDictPanel.vue'
 
 const BUSINESS_TYPES = [
   { value: 0, label: '其他' },
@@ -630,15 +637,18 @@ async function selectRole(role) {
 }
 
 /* ---------------- 按需加载 ---------------- */
+const dictPanelRef = ref(null)
 const loaders = {
   users: loadUsers,
   roles: loadRoles,
   login: loadLogin,
   oper: loadOper,
   audit: loadAudit,
-  agent: loadAgent
+  agent: loadAgent,
+  // 业务字典由子面板自身在挂载时加载，这里保持占位，避免 ensure 调用空函数报错。
+  dict: () => {}
 }
-const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false })
+const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false, dict: false })
 
 function ensure(key) {
   // 非管理员不调用任何加载器，包括角色菜单树和审计辅助请求。
@@ -687,6 +697,10 @@ const currentLoading = computed(() => {
 })
 function reloadCurrent() {
   if (!isAdminUser()) return
+  if (tab.value === 'dict') {
+    dictPanelRef.value?.reloadAll?.()
+    return
+  }
   loaders[tab.value]()
 }
 

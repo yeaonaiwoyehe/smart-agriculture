@@ -200,7 +200,7 @@
 
       <!-- S13.31 农机类型字典维护 -->
       <el-tab-pane label="农机类型字典" name="types">
-        <PanelCard title="农机类型字典" sub="后端 POST /add · PUT（id 在 Body）· DELETE（逻辑停用 status→1）· 重新启用走 PUT status=0">
+        <PanelCard title="农机类型字典" sub="后端 POST /add（仅传 name，强制 status=0）· PUT（id 在 Body，含 status）· DELETE（逻辑停用 status→1）">
           <template #extra>
             <el-button size="small" type="primary" :icon="Plus" @click="openCreateType">新增类型</el-button>
             <el-button size="small" :icon="Refresh" :loading="typeLoading" @click="loadTypeTable">刷新</el-button>
@@ -217,17 +217,16 @@
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="170" fixed="right">
+            <el-table-column label="操作" width="120" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" link @click="openEditType(row)">编辑</el-button>
                 <el-button v-if="isTypeActive(row.status)" size="small" link type="warning" @click="handleDeleteType(row)">停用</el-button>
-                <el-button v-else-if="isTypeDeleted(row.status)" size="small" link type="success" @click="handleReactivateType(row)">启用</el-button>
               </template>
             </el-table-column>
           </el-table>
           <p class="filter-hint mt-2">
-            后端 /list 仅返回启用（status=0）记录：停用后该类型将从本列表移除。
-            「启用」按钮仅在后端返回已停用记录时出现；当前契约下重新启用需后端提供含停用记录的列表接口。
+            后端 /list 仅返回启用（status=0）记录：停用后该类型将从当前列表移除。
+            重新启用能力暂不可用，待后端提供含停用记录的查询接口后再支持。
           </p>
         </PanelCard>
       </el-tab-pane>
@@ -239,13 +238,16 @@
         <el-form-item label="类型名称" required>
           <el-input v-model="typeForm.name" maxlength="50" placeholder="如：联合收割机" />
         </el-form-item>
-        <el-form-item label="状态">
+        <el-form-item v-if="typeForm.id" label="状态">
           <el-switch
             v-model="typeForm.isActive"
             active-text="启用"
             inactive-text="停用"
             inline-prompt
           />
+        </el-form-item>
+        <el-form-item v-else>
+          <span class="filter-hint">新增后默认为启用状态（后端强制 status=0），无需选择。</span>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -521,22 +523,6 @@ async function handleDeleteType(row) {
   }
 }
 
-async function handleReactivateType(row) {
-  try {
-    await ElMessageBox.confirm(
-      `确定重新启用农机类型「${row.name}」吗？此操作调用真实 PUT 接口，将 status 置为 0（启用）。`,
-      '启用确认',
-      { type: 'warning', confirmButtonText: '确认启用', cancelButtonText: '取消' }
-    )
-  } catch { return }
-  try {
-    const msg = await updateMachineType(row.id, row.name, MACHINE_TYPE_STATUS.NOT_DELETED)
-    ElMessage.success(msg || '已重新启用')
-    await loadTypeTable()
-  } catch (e) {
-    ElMessage.error(`启用失败：${e.message || '未知错误'}`)
-  }
-}
 async function loadCrops() {
   try {
     const res = await listCrops()

@@ -185,6 +185,68 @@ export async function getLand(id) {
   return landFromBackend(await remote.remoteLandGet(id), 0)
 }
 
+/* ================= 地块边界与分组（S14.3A） =================
+ * 仅接入后端已有的只读接口，失败直接抛错，不返回任何兜底假数据。
+ * 分组写入接口（POST /landPlot/groups、PUT /landPlot/groups/assignment）依赖
+ * field:square:update，该权限串未在 sys_menu 中落地，非管理员无法被授权，本轮不接入。
+ */
+const BOUNDARY_POSITION_LABELS = {
+  INSIDE: '地块内',
+  BOUNDARY: '边界上',
+  OUTSIDE: '地块外',
+  EXCLUDED: '插花地排除区',
+  UNAVAILABLE: '边界数据不可用'
+}
+
+/** GET /landPlot/boundary/check?plotId&longitude&latitude —— 只读定位判断，后端按归属鉴权 */
+export async function checkLandBoundary(plotId, longitude, latitude) {
+  if (!plotId) throw new Error('请选择要检查的地块')
+  const lng = Number(longitude)
+  const lat = Number(latitude)
+  if (!Number.isFinite(lng) || !Number.isFinite(lat)) throw new Error('请填写有效的经纬度')
+  const data = await remote.remoteLandBoundaryCheck({ plotId: String(plotId), longitude: lng, latitude: lat })
+  const position = data?.position || 'UNAVAILABLE'
+  return {
+    plotId: String(data?.plotId ?? plotId),
+    position,
+    label: BOUNDARY_POSITION_LABELS[position] || position,
+    inBounds: data?.inBounds ?? null
+  }
+}
+
+/** GET /landPlot/groups?type=VILLAGE|REGION —— 只统计当前账号名下未删除地块 */
+export async function listLandGroups(type = 'VILLAGE') {
+  const data = await remote.remoteLandGroups({ type })
+  const groups = Array.isArray(data?.groups) ? data.groups : []
+  return {
+    available: data?.available === true,
+    groups: groups.map((g) => ({
+      groupType: g.groupType || type,
+      // 未分组行的 group_code 为 null
+      groupCode: g.groupCode || '',
+      groupName: g.groupName || '未分组',
+      plotCount: g.plotCount === null || g.plotCount === undefined ? null : Number(g.plotCount),
+      totalArea: g.totalArea === null || g.totalArea === undefined ? null : Number(g.totalArea)
+    }))
+  }
+}
+
+/** GET /landPlot/groups/assignments?plotIds=1,2 —— 后端为 @RequestParam List<String> */
+export async function listLandGroupAssignments(plotIds = []) {
+  const ids = (plotIds || []).map((id) => String(id)).filter(Boolean)
+  if (!ids.length) return []
+  // axios 默认把数组序列化成 plotIds[]=1，Spring 的 @RequestParam List<String> 无法绑定；
+  // 后端支持逗号分隔单值转换为 List，故显式拼接，且地块编号均为数字，不存在逗号歧义。
+  const data = await remote.remoteLandGroupAssignments({ plotIds: ids.join(',') })
+  if (!Array.isArray(data)) return []
+  return data.map((a) => ({
+    plotId: String(a.plotId ?? ''),
+    groupType: a.groupType || '',
+    groupCode: a.groupCode || '',
+    groupName: a.groupName || ''
+  }))
+}
+
 /**
  * 地块矢量导入（真实接口，S12.7）
  * 后端：
@@ -1165,7 +1227,10 @@ export async function deleteMachineType(id) {
   return payload?.msg || '农机类型已停用'
 }
 
-/* ---------- S13.31 作物字典 CRUD ---------- */
+/* ---------- S13.31 作物字典 CRUD ----------
+ * 注意：crop.is_deleted 语义与后端冲突（DDL 默认 FALSE，但 getCrop 以 TRUE 作为可用条件），
+ * 页面接入已暂停 addCrop/updateCrop，仅使用 listCropsFull 与 deleteCropDict；待后端确认后恢复。
+ */
 /** 作物列表（普通字典，无分页）—— GET /crop/getCrop */
 export async function listCropsFull() {
   const payload = await remote.remoteCropList()
@@ -1213,12 +1278,14 @@ export async function listFieldWorkDict() {
     isDeleted: w.isDeleted
   }))
 }
-/** 修改作业项 —— POST /fieldWork/updateWork @RequestBody FieldWork */
-export async function updateFieldWorkDict(id, workName, extra = {}) {
-  if (!id) throw new Error('缺少作业项 ID')
-  if (!workName?.trim()) throw new Error('请填写作业项名称')
-  const payload = await remote.remoteFieldWorkDictUpdate({ id, workName: workName.trim(), ...extra })
-  return payload?.msg || '作业项已更新'
+/** 修改作业项 —— POST /fieldWork/updateWork（暂不可安全调用，保持 fail-closed）
+ * 后端 updateWork 在 isDeleted=false 时会把该作业项在 crop_work 的关联全部置为不可用（破坏性副作用），
+ * 且 isDeleted 为 null 时会在 `!work.getIsDeleted()` 处空指针。语义未修复前不发送请求。
+ */
+export async function updateFieldWorkDict() {
+  const err = new Error('POST /fieldWork/updateWork 暂不可调用：后端会停用该作业项的全部作物关联，等待后端修复')
+  err.code = 'BACKEND_SIDE_EFFECT_PENDING'
+  throw err
 }
 /** 删除作业项 —— DELETE /fieldWork/deleteWork?workId=；逻辑删除，同步 crop_work */
 export async function deleteFieldWorkDict(workId) {

@@ -96,9 +96,10 @@
               <span v-else class="hint">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="118">
+          <el-table-column label="操作" width="150">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
+              <el-button link type="primary" size="small" @click.stop="openBoundary(row)">边界</el-button>
               <el-button link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
               <el-button link type="danger" size="small" @click.stop="removeLandRow(row)">删除</el-button>
             </template>
@@ -114,6 +115,65 @@
         />
       </PanelCard>
     </div>
+
+    <PanelCard class="mt-3" title="地块分组统计" sub="GET /landPlot/groups · 仅统计当前账号名下未删除地块">
+      <template #extra>
+        <el-select v-model="groupType" size="small" style="width: 118px" @change="loadGroups">
+          <el-option label="行政村" value="VILLAGE" />
+          <el-option label="片区" value="REGION" />
+        </el-select>
+        <el-button size="small" :loading="groupsLoading" @click="loadGroups">刷新</el-button>
+      </template>
+
+      <div v-if="groupsError" class="state-block">
+        <el-alert type="error" :closable="false" show-icon :title="`分组数据加载失败：${groupsError}`" />
+        <el-button size="small" @click="loadGroups">重新加载</el-button>
+      </div>
+      <el-alert v-else-if="!groupsAvailable" type="warning" :closable="false" show-icon
+        title="分组功能尚未初始化"
+        description="后端 land_plot_group / land_plot_group_assignment 表不存在，需先应用 database/land_plot_grouping_ddl.sql。" />
+      <div v-else v-loading="groupsLoading">
+        <el-table v-if="groups.length" :data="groups" size="small" style="width: 100%">
+          <el-table-column prop="groupName" label="分组名称" min-width="150" />
+          <el-table-column label="分组编号" min-width="140">
+            <template #default="{ row }"><span class="mono">{{ row.groupCode || '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="地块数" width="100" align="right">
+            <template #default="{ row }"><span class="num">{{ row.plotCount === null ? '—' : row.plotCount }}</span></template>
+          </el-table-column>
+          <el-table-column label="总面积" width="120" align="right">
+            <template #default="{ row }"><span class="num">{{ row.totalArea === null ? '—' : row.totalArea }}</span></template>
+          </el-table-column>
+        </el-table>
+        <el-empty v-else-if="!groupsLoading" description="后端未返回分组数据" />
+      </div>
+      <p class="hint" style="font-size: 11.5px; margin: 8px 0 0">
+        分组的创建与批量归组接口（POST /landPlot/groups、PUT /landPlot/groups/assignment）依赖 field:square:update，
+        该权限未在系统菜单中落地，非管理员无法授权，本轮暂不接入写操作。
+      </p>
+    </PanelCard>
+
+    <el-dialog v-model="boundaryVisible" title="地块边界检查" width="440px" :close-on-click-modal="false" destroy-on-close>
+      <el-alert v-if="boundaryError" class="mb-2" type="error" :closable="false" show-icon :title="boundaryError" />
+      <el-form label-width="92px">
+        <el-form-item label="地块"><el-input :model-value="boundaryForm.landName" disabled /></el-form-item>
+        <el-form-item label="经度"><el-input v-model="boundaryForm.longitude" placeholder="如 113.264385" /></el-form-item>
+        <el-form-item label="纬度"><el-input v-model="boundaryForm.latitude" placeholder="如 23.129112" /></el-form-item>
+      </el-form>
+      <el-alert v-if="boundaryResult" class="mt-2" :closable="false" show-icon
+        :type="boundaryResult.inBounds === true ? 'success' : boundaryResult.position === 'UNAVAILABLE' ? 'warning' : 'info'"
+        :title="`定位结果：${boundaryResult.label}`"
+        :description="boundaryResult.inBounds === null
+          ? '后端未返回是否可作业判定'
+          : boundaryResult.inBounds ? '该点可用于作业核算' : '该点不在可作业范围内'" />
+      <p class="hint" style="font-size: 11.5px; margin: 8px 0 0">
+        只读接口 GET /landPlot/boundary/check，后端按当前账号校验地块归属，不写入任何核算结果。
+      </p>
+      <template #footer>
+        <el-button @click="boundaryVisible = false">关闭</el-button>
+        <el-button type="primary" :loading="boundaryLoading" @click="submitBoundary">开始检查</el-button>
+      </template>
+    </el-dialog>
 
     <el-drawer v-model="detailVisible" title="地块详情" :size="640" destroy-on-close>
       <div v-if="detail" v-loading="detailLoading">
@@ -135,6 +195,7 @@
           <div class="detail-field"><div class="detail-label">更新时间</div><div class="detail-value">{{ detail.updatedAt }}</div></div>
           <div class="detail-field"><div class="detail-label">核算面积</div><div class="detail-value">{{ detail.area === null ? '—' : detail.area + ' 亩' }}</div></div>
           <div class="detail-field"><div class="detail-label">作业单价</div><div class="detail-value">¥ {{ detail.price }} / 亩</div></div>
+          <div class="detail-field"><div class="detail-label">分组归属</div><div class="detail-value">{{ detailGroupText }}</div></div>
         </div>
 
         <div v-if="detail.image" class="detail-photo mt-3">
@@ -287,7 +348,10 @@ import {
   updateLand,
   removeLand,
   splitLand,
-  mergeLands
+  mergeLands,
+  checkLandBoundary,
+  listLandGroups,
+  listLandGroupAssignments
 } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -323,6 +387,68 @@ const fileInput = ref(null)
 const pickedFile = ref(null)
 const importPreview = ref(null)
 const agentVisible = ref(false)
+
+/* ---------- 地块分组与边界检查（S14.3A，只读） ----------
+ * GET /landPlot/groups            分组统计（按 create_by 统计本人地块）
+ * GET /landPlot/groups/assignments 地块的行政村/片区归属
+ * GET /landPlot/boundary/check     点位定位判断（INSIDE/BOUNDARY/OUTSIDE/EXCLUDED/UNAVAILABLE）
+ * 以上均失败即抛错展示真实原因，不做兜底假数据。
+ */
+const groupType = ref('VILLAGE')
+const groups = ref([])
+const groupsLoading = ref(false)
+const groupsError = ref('')
+const groupsAvailable = ref(true)
+const detailGroupText = ref('—')
+
+const boundaryVisible = ref(false)
+const boundaryLoading = ref(false)
+const boundaryError = ref('')
+const boundaryResult = ref(null)
+const boundaryForm = reactive({ plotId: '', landName: '', longitude: '', latitude: '' })
+
+async function loadGroups() {
+  groupsLoading.value = true
+  groupsError.value = ''
+  try {
+    const res = await listLandGroups(groupType.value)
+    groupsAvailable.value = res.available
+    groups.value = res.groups
+  } catch (e) {
+    groups.value = []
+    groupsAvailable.value = false
+    groupsError.value = e?.message || '未知错误'
+  } finally {
+    groupsLoading.value = false
+  }
+}
+
+function openBoundary(row) {
+  if (!row) return
+  boundaryError.value = ''
+  boundaryResult.value = null
+  boundaryForm.plotId = row.id
+  boundaryForm.landName = row.name
+  // 预填地块中心点（仅使用后端返回的真实坐标，0/NaN 不预填）
+  const center = Array.isArray(row.centerLngLat) ? row.centerLngLat : []
+  boundaryForm.longitude = Number.isFinite(center[0]) && center[0] !== 0 ? String(center[0]) : ''
+  boundaryForm.latitude = Number.isFinite(center[1]) && center[1] !== 0 ? String(center[1]) : ''
+  boundaryVisible.value = true
+}
+
+async function submitBoundary() {
+  if (boundaryLoading.value) return
+  boundaryLoading.value = true
+  boundaryError.value = ''
+  boundaryResult.value = null
+  try {
+    boundaryResult.value = await checkLandBoundary(boundaryForm.plotId, boundaryForm.longitude, boundaryForm.latitude)
+  } catch (e) {
+    boundaryError.value = e?.message || '未知错误'
+  } finally {
+    boundaryLoading.value = false
+  }
+}
 
 /* ---------- 新增 / 编辑 / 删除（S13.4）----------
  * 契约：POST/PUT /landPlot 均为 multipart：landPlot(JSON 字符串) + file(必填)
@@ -497,7 +623,10 @@ async function loadLands() {
     loading.value = false
   }
 }
-onMounted(loadLands)
+onMounted(() => {
+  loadLands()
+  loadGroups()
+})
 
 watch([keyword, district, crop, status], () => { page.value = 1 })
 
@@ -526,6 +655,15 @@ async function openDetail(row) {
     detailLoading.value = false
     ElMessage.error(`地块详情加载失败：${e.message}`)
     return
+  }
+  // 分组归属来自真实接口；失败时明确显示“—”，不用地址文本推算
+  detailGroupText.value = '加载中…'
+  try {
+    const [assignment] = await listLandGroupAssignments([row.id])
+    detailGroupText.value = assignment ? `${assignment.groupName}（${assignment.groupCode}）` : '未归组'
+  } catch (e) {
+    detailGroupText.value = '—'
+    ElMessage.warning(`地块分组归属加载失败：${e.message}`)
   }
   // 关联作业单是辅助数据：失败时明确提示，不能显示成“没有关联作业单”
   try {
@@ -691,6 +829,13 @@ async function confirmImport() {
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
+}
+.state-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 8px 0;
 }
 .code-cell {
   font-family: var(--font-mono);
