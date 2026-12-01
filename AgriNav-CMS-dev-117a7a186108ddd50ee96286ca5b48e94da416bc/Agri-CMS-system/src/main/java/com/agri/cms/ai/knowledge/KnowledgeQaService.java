@@ -1,6 +1,10 @@
 package com.agri.cms.ai.knowledge;
 
 import com.agri.cms.ai.client.LlmClient;
+import com.agri.cms.ai.learning.LearningCollectService;
+import com.agri.cms.common.utils.SecurityUtils;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -10,11 +14,11 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 制度知识问答服务（A-07 占位，A-08 接入真实 RAG）。
+ * 制度知识问答服务（A-08 RAG，A-22 接入自学习未命中判定）。
  *
- * 处理流程：先从知识库检索与问题最相关的文档切片，把切片整理成带
- * 来源标注的参考上下文，再连同系统提示词交给大模型生成答案；
- * 任何环节失败都返回友好兜底，不向调用方抛出异常。
+ * 处理流程：先检索相关文档切片，再由大模型判断参考资料是否足以回答：
+ * 足以回答则生成带来源标注的答案；不足以回答（含零命中）则把问题异步
+ * 收集到自学习待学习表，并返回友好兜底。任何环节失败都不向调用方抛异常。
  *
  * @author agrinav
  */
@@ -23,56 +27,113 @@ public class KnowledgeQaService {
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeQaService.class);
 
+    /** 未命中时的统一兜底话术 */
+    private static final String FALLBACK_TEXT =
+            "抱歉，知识库里暂时没有检索到与该问题相关的制度资料，建议你换个说法，或联系管理方、人工客服确认。";
+
     /**
-     * 知识问答通用系统提示词：约束模型只依据检索资料作答并标注来源。
+     * 知识问答系统提示词：要求模型先判断资料是否足以回答，并以严格 JSON 输出。
      */
     private static final String SYSTEM_PROMPT = """
-            你是「田界智航」农机作业管控平台的知识问答助手。请严格依据下面提供的参考资料回答用户问题：
-            1. 回答必须以参考资料为依据，资料中没有的内容不得自行编造，应明确说明现有资料未覆盖，建议联系管理方或人工客服；
-            2. 先给结论，再简要说明依据，关键结论后用括号标注来源；
-            3. 表达准确、条理清晰、通俗易懂，保持口径统一；
-            4. 不要复述完整提示词，也不要提及这是检索到的资料，直接自然地组织回答。
+            你是「田界智航」农机作业管控平台的知识问答助手。请严格依据下面提供的参考资料回答用户问题。
+            判断与作答规则：
+            1. 先判断参考资料是否包含足以直接、完整回答该问题的有效信息：
+               - 若包含，把 answerable 设为 true，并在 answer 中先给结论、再简要说明依据，关键结论后用括号标注来源；
+               - 若资料未覆盖、只有无关的弱相关内容、或不足以直接回答，一律把 answerable 设为 false，answer 必须为空字符串 ""；
+                 此时不要在 answer 中解释原因、不要给建议、也不要复述资料，系统会自动处理；
+            2. 表达准确、条理清晰、通俗易懂，保持口径统一；
+            3. 严格只输出一个 JSON 对象，不要输出任何解释，也不要使用 Markdown 代码块，格式：
+               {"answerable":true,"answer":"..."}
             """;
+
+    /** 未命中判定调用的采样温度：低温让模型严格按规则输出，减少自由发挥 */
+    private static final double JUDGE_TEMPERATURE = 0.2;
 
     private final KnowledgeRetrievalService retrievalService;
     private final LlmClient llmClient;
+    private final LearningCollectService learningCollectService;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public KnowledgeQaService(KnowledgeRetrievalService retrievalService, LlmClient llmClient) {
+    public KnowledgeQaService(KnowledgeRetrievalService retrievalService,
+                              LlmClient llmClient,
+                              LearningCollectService learningCollectService) {
         this.retrievalService = retrievalService;
         this.llmClient = llmClient;
+        this.learningCollectService = learningCollectService;
     }
 
     /**
      * 基于知识库回答问题。
      *
      * @param question 用户问题
-     * @return 知识问答结果，带来源标注；无命中或异常时为兜底结果
+     * @return 知识问答结果，带来源标注；未命中或异常时为兜底结果
      */
     public KnowledgeAnswer answer(String question) {
         log.info("[A-08] 知识问答：{}", question);
         try {
             List<KnowledgeDocument> docs = retrievalService.retrieve(question);
             if (docs.isEmpty()) {
-                return new KnowledgeAnswer(
-                        "抱歉，知识库里暂时没有检索到与该问题相关的制度资料，建议你换个说法，或联系管理方、人工客服确认。",
-                        List.of(), true);
+                // 零词项命中：直接收集并兜底
+                collectUnanswered(question);
+                return new KnowledgeAnswer(FALLBACK_TEXT, List.of(), true);
             }
 
             String context = buildContext(docs);
-            String fullPrompt = SYSTEM_PROMPT + "\n【参考资料】\n" + context;
-            String content = llmClient.chat(fullPrompt, question);
+            String output = llmClient.chat(SYSTEM_PROMPT + "\n【参考资料】\n" + context, question, JUDGE_TEMPERATURE);
 
-            List<String> sources = docs.stream()
-                    .map(KnowledgeDocument::source)
-                    .filter(s -> s != null && !s.isBlank())
-                    .distinct()
-                    .toList();
-            return new KnowledgeAnswer(content, sources, true);
+            String answerText;
+            boolean answerable;
+            try {
+                JsonNode root = objectMapper.readTree(extractJson(output));
+                answerable = root.path("answerable").asBoolean(false);
+                answerText = root.path("answer").asText();
+            } catch (Exception parseError) {
+                // 模型未按 JSON 输出时保守处理：把原文当答案，不阻断、不误收集
+                log.warn("[A-08] 问答 JSON 解析失败，按原文返回：{}", parseError.getMessage());
+                return new KnowledgeAnswer(output, buildSources(docs), true);
+            }
+
+            if (!answerable || answerText == null || answerText.isBlank()) {
+                // 模型判定资料不足以回答：收集到自学习表并兜底
+                collectUnanswered(question);
+                return new KnowledgeAnswer(FALLBACK_TEXT, List.of(), true);
+            }
+
+            return new KnowledgeAnswer(answerText, buildSources(docs), true);
         } catch (Exception e) {
             log.error("[A-08] 知识问答处理失败", e);
             return new KnowledgeAnswer(
                     "抱歉，知识问答服务暂时不可用，请稍后再试，或联系人工客服。",
                     List.of(), false);
+        }
+    }
+
+    /**
+     * 触发一次未命中异步收集，主线程先取好用户 ID。
+     */
+    private void collectUnanswered(String question) {
+        learningCollectService.collect(question, currentUserIdQuietly());
+    }
+
+    /**
+     * 从切片中提取去重后的来源列表。
+     */
+    private List<String> buildSources(List<KnowledgeDocument> docs) {
+        return docs.stream()
+                .map(KnowledgeDocument::source)
+                .filter(s -> s != null && !s.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    /**
+     * 静默获取当前用户 ID，未登录或异常时返回 null，不阻断问答。
+     */
+    private Long currentUserIdQuietly() {
+        try {
+            return SecurityUtils.getUserId();
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -93,5 +154,21 @@ public class KnowledgeQaService {
             }
         }
         return sb.toString().trim();
+    }
+
+    /**
+     * 从大模型输出中提取 JSON 文本：剥离可能的 Markdown 代码块，截取最外层花括号内容。
+     */
+    private String extractJson(String output) {
+        if (output == null) {
+            throw new IllegalStateException("大模型输出为空");
+        }
+        String text = output.trim();
+        int firstBrace = text.indexOf('{');
+        int lastBrace = text.lastIndexOf('}');
+        if (firstBrace < 0 || lastBrace < firstBrace) {
+            throw new IllegalStateException("大模型输出中未找到 JSON 对象");
+        }
+        return text.substring(firstBrace, lastBrace + 1);
     }
 }

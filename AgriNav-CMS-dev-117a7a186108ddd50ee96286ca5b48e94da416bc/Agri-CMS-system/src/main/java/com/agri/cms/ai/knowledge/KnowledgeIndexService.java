@@ -119,6 +119,17 @@ public class KnowledgeIndexService {
     }
 
     /**
+     * 增量写入单个知识切片（用于自学习审核入库），不重建整个索引、不影响已有文档。
+     *
+     * @param doc 待写入的知识切片，其 id 作为 ES 文档主键
+     */
+    public void indexDocument(KnowledgeDocument doc) throws IOException {
+        client.index(i -> i.index(INDEX).id(doc.id()).document(doc));
+        client.indices().refresh(r -> r.index(INDEX));
+        log.info("[自学习] 单条知识已增量写入索引 id={} docId={}", doc.id(), doc.docId());
+    }
+
+    /**
      * 统计索引中的切片数量。
      */
     public long count() throws IOException {
