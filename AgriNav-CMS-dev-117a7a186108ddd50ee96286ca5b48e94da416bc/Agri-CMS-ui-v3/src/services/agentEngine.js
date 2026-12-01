@@ -25,6 +25,46 @@ export function agentGreeting(agentId) {
   return AGENT_GREETING[agentId] || AGENT_GREETING['MA-05']
 }
 
+// 寒暄 / 非业务意图识别：命中后不调用任何业务工具，仅做礼貌回应与提问引导
+const GREETING_WORDS = ['你好', '您好', '嗨', '哈喽', '哈啰', '在吗', '在不在', '有人吗', '早上好', '上午好', '中午好', '下午好', '晚上好', '早', 'hi', 'hello', 'halo', 'hey']
+const THANKS_WORDS = ['谢谢', '感谢', '多谢', '辛苦了', 'thx', 'thanks', 'thankyou']
+const BYE_WORDS = ['再见', '拜拜', '拜', 'bye', 'goodbye', 'byebye']
+const CAPABILITY_WORDS = ['你是谁', '你能做什么', '你会什么', '你有什么功能', '帮助', '怎么用', '能干嘛', '能干什么', '有什么用', 'help']
+
+// 归一化：去标点/空格/语气词，英文统一小写，便于匹配“你好啊”“thank you”这类变体
+function normalizeTalk(message) {
+  return String(message)
+    .trim()
+    .toLowerCase()
+    .replace(/[\s，。！？、~!?,.…\-—]/g, '')
+    .replace(/[啊呀呢吧哦嘛哇啦喽诶]/g, '')
+}
+
+function detectSmallTalk(message) {
+  const n = normalizeTalk(message)
+  if (!n) return null
+  if (GREETING_WORDS.includes(n)) return 'greeting'
+  if (THANKS_WORDS.includes(n)) return 'thanks'
+  if (BYE_WORDS.includes(n)) return 'bye'
+  if (CAPABILITY_WORDS.includes(n)) return 'capability'
+  return null
+}
+
+function smallTalkReply(kind, agentId) {
+  const greeting = AGENT_GREETING[agentId] || AGENT_GREETING['MA-05']
+  const quick = (QUICK_ASKS[agentId] || []).map((q) => `· ${q}`).join('<br>')
+  if (kind === 'thanks') {
+    return '不客气，能帮上忙就好！如果还有其他业务问题，随时告诉我。'
+  }
+  if (kind === 'bye') {
+    return '再见！后续有调度、异常研判、结算或数据分析的需要，随时回来找我。'
+  }
+  if (kind === 'capability') {
+    return `${greeting}<br><br>我可以帮你处理这些事，例如：<br>${quick}`
+  }
+  return `你好呀，很高兴见到你！<br><br>${greeting}<br><br>直接用自然语言告诉我你想处理什么就行，也可以点击下方的快捷问题试试。`
+}
+
 function plan(agentId, message, role) {
   const base = [
     { text: `识别意图并校验权限（角色：${roleLabel(role)}）`, status: 'pending' },
@@ -72,6 +112,22 @@ function roleLabel(role) {
  * emit(event): step / tool / reply
  */
 export async function runAgent({ agentId, message, role = 'admin', emit = () => {} }) {
+  const smallTalkKind = detectSmallTalk(message)
+  if (smallTalkKind) {
+    const steps = [
+      { text: '识别为寒暄/非业务诉求，无需调用业务工具', status: 'done' },
+      { text: '生成礼貌回应并引导业务提问', status: 'done' }
+    ]
+    emit({ type: 'plan', steps })
+    emit({ type: 'step', index: 0, steps })
+    await sleep(320)
+    emit({ type: 'step', index: 1, steps })
+    await sleep(320)
+    const reply = { content: smallTalkReply(smallTalkKind, agentId), steps }
+    emit({ type: 'reply', reply })
+    return reply
+  }
+
   const steps = plan(agentId, message, role)
   emit({ type: 'plan', steps })
 
@@ -238,20 +294,20 @@ async function runOrchestrator(steps, mark, tool, role, message) {
   const abnormal = workorders.filter((w) => w.status === '异常' || w.status === '待复核')
   await tool(3, 'T07', { status: '异常/待复核', district: role === 'leader' ? '河东片区' : '全公司' }, { count: abnormal.length })
   await mark(3)
-  const statements = await api.listStatements({})
-  await tool(4, 'T08', { period: '2026-11 上半月', status: '待核对' }, { count: statements.filter((s) => s.status === '待核对').length })
+  const { list: statements } = await api.listStatements({})
+  await tool(4, 'T08', { period: '2026-11 上半月', status: '待核对' }, { count: statements.filter((s) => s.status === '已生成').length })
   await mark(4)
   await mark(5, 'done', 900)
 
   return {
-    content: `已完成跨域编排：当前有 <b>${abnormal.length} 份</b>异常/待复核作业单，其中 <b>${abnormal.filter((w) => w.status === '异常').length} 份</b>涉及面积扣减；结算侧有 <b>${statements.filter((s) => s.status === '待核对').length} 份</b>结算单待核对。建议先完成异常复核，再生成结算，避免金额二次调整。`,
+    content: `已完成跨域编排：当前有 <b>${abnormal.length} 份</b>异常/待复核作业单，其中 <b>${abnormal.filter((w) => w.status === '异常').length} 份</b>涉及面积扣减；结算侧有 <b>${statements.filter((s) => s.status === '已生成').length} 份</b>结算单待核对。建议先完成异常复核，再生成结算，避免金额二次调整。`,
     steps,
     artifacts: {
       table: {
         columns: ['类型', '单据号', '地块/机手', '状态', '处理建议'],
         rows: [
           ...abnormal.slice(0, 4).map((w) => ['异常复核', w.id, w.landName, w.status, '确认轨迹点位后完成复核']),
-          ...statements.filter((s) => s.status === '待核对').slice(0, 2).map((s) => ['结算核对', s.id, s.operatorName, s.status, '核对扣减项后提交付款'])
+          ...statements.filter((s) => s.status === '已生成').slice(0, 2).map((s) => ['结算核对', s.id, s.operatorName, s.status, '核对扣减项后提交付款'])
         ]
       },
       links: [

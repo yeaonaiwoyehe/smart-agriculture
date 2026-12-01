@@ -42,6 +42,25 @@
             <artifactId>Agri-CMS-common</artifactId>
         </dependency>
 
+        <!-- 阿里云智能语音交互：实时语音识别（流式 SpeechTranscriber），用于 App 麦克风边说边出字 -->
+        <dependency>
+            <groupId>com.alibaba.nls</groupId>
+            <artifactId>nls-sdk-transcriber</artifactId>
+            <version>2.2.1</version>
+        </dependency>
+
+        <!--
+            NLS 内部传递依赖 okio 1.13.0，但 Spring Boot BOM 已把同一条链路上的 okhttp
+            强制提升到 4.12.0，新版 okhttp 依赖 okio 3.x（需要 Options$Companion 等）。
+            这里显式把 okio 对齐到 okhttp 4.12.0 的配套版本 3.6.0，
+            否则运行时会抛 NoSuchFieldError: okio.Options$Companion。
+        -->
+        <dependency>
+            <groupId>com.squareup.okio</groupId>
+            <artifactId>okio</artifactId>
+            <version>3.6.0</version>
+        </dependency>
+
     </dependencies>
 
     <repositories>
