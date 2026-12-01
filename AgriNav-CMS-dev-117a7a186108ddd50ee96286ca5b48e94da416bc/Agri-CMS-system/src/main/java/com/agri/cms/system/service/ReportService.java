@@ -5,7 +5,9 @@ import com.agri.cms.system.service.playback.PlaybackModels.Actor;
 
 import java.time.LocalDate;
 
-/** B-13 统计报表服务。 */
+/** B-13 报表统计及 B-14 多维筛选。 */
 public interface ReportService {
-    ReportVO buildReport(String dimension, LocalDate start, LocalDate end, Actor actor);
+    record Criteria(String district, String workType, String operator) { }
+
+    ReportVO buildReport(String dimension, LocalDate start, LocalDate end, Actor actor, Criteria criteria);
 }

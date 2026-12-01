@@ -95,8 +95,8 @@ export const remoteScreen = {
   cropSituation: () => api.getScreenGetCropSituation()
 }
 
-/* ---------- 报表（B-13） ---------- */
-/** GET /report/statistics?dimension=week|month|quarter[&start=&end=] -> ReportVO */
+/* ---------- 报表（B-13/B-14） ---------- */
+/** GET /report/statistics 支持起止日期、片区、作业类型和机手 */
 export const remoteReportStatistics = (params = {}) => get('/report/statistics', params)
 
 /* ---------- 登录 ---------- */

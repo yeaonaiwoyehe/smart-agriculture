@@ -2,7 +2,9 @@ package com.agri.cms.system.service.impl;
 
 import com.agri.cms.common.exception.ServiceException;
 import com.agri.cms.system.domain.vo.ReportVO;
+import com.agri.cms.system.mapper.LandPlotGroupingMapper;
 import com.agri.cms.system.mapper.ReportMapper;
+import com.agri.cms.system.mapper.ReportMapper.Filter;
 import com.agri.cms.system.mapper.ReportMapper.Scope;
 import com.agri.cms.system.mapper.ReportMapper.Window;
 import com.agri.cms.system.mapper.TrajectoryCorrectionMapper;
@@ -33,18 +35,23 @@ public class ReportServiceImpl implements ReportService {
     private static final int MAX_ARCHIVED_POINTS = 250_000;
 
     private final ReportMapper reportMapper;
+    private final LandPlotGroupingMapper plotGrouping;
+    private final ReportFilterCatalog filterCatalog;
     private final TrajectoryCorrectionMapper correctionMapper;
     private final TrajectoryAnomalyService anomalyService;
 
     public ReportServiceImpl(ReportMapper reportMapper, TrajectoryCorrectionMapper correctionMapper,
-                             TrajectoryAnomalyService anomalyService) {
+                             TrajectoryAnomalyService anomalyService, LandPlotGroupingMapper plotGrouping,
+                             ReportFilterCatalog filterCatalog) {
         this.reportMapper = reportMapper;
         this.correctionMapper = correctionMapper;
         this.anomalyService = anomalyService;
+        this.plotGrouping = plotGrouping;
+        this.filterCatalog = filterCatalog;
     }
 
     @Override
-    public ReportVO buildReport(String dimension, LocalDate start, LocalDate end, Actor actor) {
+    public ReportVO buildReport(String dimension, LocalDate start, LocalDate end, Actor actor, Criteria criteria) {
         if (actor == null || actor.userId() <= 0) {
             throw new ServiceException("请先登录", 401);
         }
@@ -65,10 +72,21 @@ public class ReportServiceImpl implements ReportService {
             throw new ServiceException("请提供先后有序、跨度不超过 366 天的起止日期", 400);
         }
 
+        String district = filterValue(criteria.district(), 160);
+        String type = filterValue(criteria.workType(), 100);
+        String operator = filterValue(criteria.operator(), 80);
         Scope scope = new Scope(actor.admin(), Long.toString(actor.userId()), actor.phone());
-        Window selected = window(start, end, scope);
+        boolean groupsReady = plotGrouping.isReady();
+        Window optionsWindow = window(start, end, scope, Filter.ALL, groupsReady);
+        var catalog = filterCatalog.build(reportMapper.selectFilterCatalog(optionsWindow));
+        var worker = catalog.bySelection().getOrDefault(operator == null ? "" : operator,
+                new ReportFilterCatalog.Operator(null, null, ""));
+        Filter filter = new Filter(district, type, operator != null, worker.accountId(), worker.phone());
+        Window selected = window(start, end, scope, filter, groupsReady);
         LocalDate trendStart = end.minusDays(6);
-        Window anomalyWindow = window(start.isBefore(trendStart) ? start : trendStart, end, scope);
+        if (start.isAfter(trendStart)) {
+            trendStart = start;
+        }
         Map<String, Object> trajectory = reportMapper.selectKpi(selected);
         Map<String, Object> settlement = reportMapper.selectSettlementKpi(selected);
         List<Map<String, Object>> dispatches = reportMapper.selectDispatchCompletion(selected);
@@ -77,15 +95,15 @@ public class ReportServiceImpl implements ReportService {
         int taskCount = integer(trajectory, "tasks");
 
         ReportVO report = new ReportVO();
+        report.setFilterOptions(catalog.options());
         report.setStartDate(start.toString());
         report.setEndDate(end.toString());
         report.setScope(start + " 至 " + end + " · " + (scope.admin() ? "全平台" : "本人可见数据"));
         report.setHasData(taskCount + dispatched + integer(settlement, "entries") > 0);
         report.setTrajectoryCount(taskCount);
 
-        List<Assessment> all = assessAnomalies(anomalyWindow, actor, report.getWarnings());
-        LocalDate selectedStart = start;
-        List<Assessment> inPeriod = all.stream().filter(row -> !row.day().isBefore(selectedStart)).toList();
+        List<Assessment> all = assessAnomalies(selected, actor, report.getWarnings());
+        List<Assessment> inPeriod = all;
         Counts anomaly = counts(inPeriod);
         report.setAnomalyChecked(anomaly.checked());
         if (anomaly.checked() < taskCount) {
@@ -100,11 +118,11 @@ public class ReportServiceImpl implements ReportService {
         kpi.setTaskCompletion(percent(completed, dispatched));
         kpi.setSettleAmount(decimal(settlement, "amount").divide(TEN_THOUSAND, 2, RoundingMode.HALF_UP));
         report.setKpi(kpi);
-        report.setTrend7(buildTrend7(trendStart, end, scope, all));
-        report.setTrend6m(buildTrend6m(end, scope));
+        report.setTrend7(buildTrend7(trendStart, end, selected, all));
+        report.setTrend6m(buildTrend6m(start, end, selected));
         report.setDistrict(buildDistricts(selected, dispatches, inPeriod));
         report.setMachineEff(buildMachines(selected));
-        report.setOperator(buildOperators(selected, inPeriod));
+        report.setOperator(buildOperators(selected, inPeriod, catalog.labelsByPhone()));
         report.setAnomalyRate(buildAnomalyTypes(inPeriod));
         return report;
     }
@@ -158,8 +176,8 @@ public class ReportServiceImpl implements ReportService {
         return result;
     }
 
-    private ReportVO.Trend buildTrend7(LocalDate start, LocalDate end, Scope scope, List<Assessment> assessed) {
-        Map<String, Map<String, Object>> byDay = indexBy(reportMapper.selectDaily(window(start, end, scope)), "day");
+    private ReportVO.Trend buildTrend7(LocalDate start, LocalDate end, Window selected, List<Assessment> assessed) {
+        Map<String, Map<String, Object>> byDay = indexBy(reportMapper.selectDaily(window(start, end, selected.scope(), selected.filter(), selected.plotGroups())), "day");
         Map<LocalDate, Counts> byDate = new HashMap<>();
         for (Assessment row : assessed) {
             byDate.merge(row.day(), row.counts(), Counts::plus);
@@ -177,14 +195,16 @@ public class ReportServiceImpl implements ReportService {
         return trend;
     }
 
-    private ReportVO.Trend6m buildTrend6m(LocalDate end, Scope scope) {
+    private ReportVO.Trend6m buildTrend6m(LocalDate selectedStart, LocalDate end, Window selected) {
         LocalDate start = end.withDayOfMonth(1).minusMonths(5);
-        Window window = window(start, end, scope);
+        if (selectedStart.isAfter(start)) {
+            start = selectedStart;
+        }
+        Window window = window(start, end, selected.scope(), selected.filter(), selected.plotGroups());
         Map<String, Map<String, Object>> area = indexBy(reportMapper.selectMonthlyArea(window), "month");
         Map<String, Map<String, Object>> amount = indexBy(reportMapper.selectMonthlySettlement(window), "month");
         ReportVO.Trend6m trend = new ReportVO.Trend6m();
-        for (int offset = 0; offset < 6; offset++) {
-            LocalDate month = start.plusMonths(offset);
+        for (LocalDate month = start.withDayOfMonth(1); !month.isAfter(end); month = month.plusMonths(1)) {
             String key = String.format("%04d-%02d", month.getYear(), month.getMonthValue());
             trend.getMonths().add(key);
             trend.getArea().add(decimal(area.getOrDefault(key, Map.of()), "area"));
@@ -237,7 +257,8 @@ public class ReportServiceImpl implements ReportService {
         return result;
     }
 
-    private List<ReportVO.Operator> buildOperators(Window window, List<Assessment> assessed) {
+    private List<ReportVO.Operator> buildOperators(Window window, List<Assessment> assessed,
+                                                   Map<String, String> labelsByPhone) {
         record OperatorDistrict(String operator, String district) { }
         Map<OperatorDistrict, Counts> byOperator = new HashMap<>();
         for (Assessment row : assessed) {
@@ -250,7 +271,8 @@ public class ReportServiceImpl implements ReportService {
             String operatorKey = text(row, "operator_key");
             Counts counts = byOperator.getOrDefault(new OperatorDistrict(operatorKey, district), Counts.ZERO);
             ReportVO.Operator operator = new ReportVO.Operator();
-            operator.setName(operatorKey.isEmpty() ? "未关联机手" : "机手 " + integer(row, "operator_number"));
+            operator.setName(operatorKey.isEmpty() ? "未关联机手"
+                    : labelsByPhone.getOrDefault(operatorKey, "机手 " + integer(row, "operator_number")));
             operator.setDistrict(district);
             operator.setArea(decimal(row, "area"));
             operator.setTasks(integer(row, "tasks"));
@@ -288,8 +310,19 @@ public class ReportServiceImpl implements ReportService {
         }
     }
 
-    private static Window window(LocalDate start, LocalDate end, Scope scope) {
-        return new Window(start.atStartOfDay(), end.plusDays(1).atStartOfDay(), scope);
+    private static Window window(LocalDate start, LocalDate end, Scope scope, Filter filter, boolean groupsReady) {
+        return new Window(start.atStartOfDay(), end.plusDays(1).atStartOfDay(), scope, filter, groupsReady);
+    }
+
+    private static String filterValue(String raw, int maxLength) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String value = raw.trim();
+        if (value.length() > maxLength || value.chars().anyMatch(Character::isISOControl)) {
+            throw new ServiceException("报表筛选条件无效", 400);
+        }
+        return value;
     }
 
     private static void addType(Map<String, Integer> types, String name, int count) {

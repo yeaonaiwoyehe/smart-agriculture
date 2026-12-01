@@ -15,6 +15,11 @@ import java.util.List;
 public class ReportVO {
 
     /** 统计区间口径说明，供前端展示，避免口径歧义。 */
+    public record FilterOption(String value, String label) { }
+    public record FilterOptions(List<FilterOption> districts, List<FilterOption> workTypes,
+                                List<FilterOption> operators) { }
+
+    private FilterOptions filterOptions;
     private String scope;
     private String startDate;
     private String endDate;
@@ -30,6 +35,14 @@ public class ReportVO {
     private List<MachineEff> machineEff = new ArrayList<>();
     private List<Operator> operator = new ArrayList<>();
     private List<NameValue> anomalyRate = new ArrayList<>();
+
+    public FilterOptions getFilterOptions() {
+        return filterOptions;
+    }
+
+    public void setFilterOptions(FilterOptions filterOptions) {
+        this.filterOptions = filterOptions;
+    }
 
     public String getScope() {
         return scope;

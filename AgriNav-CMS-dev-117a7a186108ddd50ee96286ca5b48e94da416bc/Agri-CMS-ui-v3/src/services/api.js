@@ -771,7 +771,7 @@ export async function updatePriceRule(rule) {
 }
 
 /* ================= 报表 ================= */
-export async function getReport(dimension = 'week', range) {
+export async function getReport(dimension = 'week', range, filters = {}) {
   if (!USE_REAL) {
     await wait(350)
     const role = scope()
@@ -786,6 +786,9 @@ export async function getReport(dimension = 'week', range) {
   if (range?.length === 2) {
     params.start = range[0]
     params.end = range[1]
+  }
+  for (const name of ['district', 'workType', 'operator']) {
+    if (filters[name]) params[name] = filters[name]
   }
   const { data } = await remote.remoteReportStatistics(params)
   if (!data?.startDate || !data?.endDate || !data.kpi || typeof data.hasData !== 'boolean') {

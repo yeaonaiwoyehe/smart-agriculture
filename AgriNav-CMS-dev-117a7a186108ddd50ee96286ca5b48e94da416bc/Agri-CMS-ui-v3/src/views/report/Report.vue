@@ -31,9 +31,14 @@
     </div>
 
     <div class="filter-bar mt-3">
-      <el-select v-model="filters.district" style="width: 132px">
-        <el-option label="全部片区" value="" />
-        <el-option v-for="d in districtOptions" :key="d" :label="d" :value="d" />
+      <el-select v-model="filters.district" filterable clearable placeholder="全部片区" aria-label="片区" style="width: 150px">
+        <el-option v-for="option in availableOptions('districts', filters.district)" :key="option.value" :label="option.label" :value="option.value" />
+      </el-select>
+      <el-select v-model="filters.workType" filterable clearable placeholder="全部作业类型" aria-label="作业类型" style="width: 150px">
+        <el-option v-for="option in availableOptions('workTypes', filters.workType)" :key="option.value" :label="option.label" :value="option.value" />
+      </el-select>
+      <el-select v-model="filters.operator" filterable clearable placeholder="全部机手" aria-label="机手" style="width: 150px">
+        <el-option v-for="option in availableOptions('operators', filters.operator)" :key="option.value" :label="option.label" :value="option.value" />
       </el-select>
       <el-date-picker v-model="filters.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width: 250px" />
       <el-select v-model="filters.dimension" style="width: 118px">
@@ -41,12 +46,12 @@
         <el-option label="农机" value="农机" />
         <el-option label="机手" value="机手" />
       </el-select>
-      <span class="filter-hint grow">{{ report.scope || '统计区间待加载' }} · 片区筛选作用于片区图与机手表</span>
+      <span class="filter-hint grow">{{ report.scope || '统计区间待加载' }}</span>
       <el-button @click="resetFilters">重置</el-button>
     </div>
 
     <div class="grid cols-2">
-      <PanelCard title="近 6 月作业面积与结算金额" :sub="trendCutoff">
+      <PanelCard title="月度作业面积与结算金额" :sub="trendCutoff">
         <ChartPanel :option="comboOption" :height="240" />
       </PanelCard>
       <PanelCard title="片区派单完成率与平均效率" sub="已完成派单占比与每小时有效面积">
@@ -63,7 +68,7 @@
       </PanelCard>
     </div>
 
-    <PanelCard title="机手工作量排行" sub="支持点击表头排序 · 数据随片区筛选联动" class="mt-3" flush>
+    <PanelCard title="机手工作量排行" sub="所选范围内的机手作业 · 支持点击表头排序" class="mt-3" flush>
       <el-table :data="pagedOperators" size="small" style="width: 100%" :default-sort="{ prop: 'area', order: 'descending' }" @sort-change="onOpSort">
         <el-table-column prop="name" label="机手" min-width="100">
           <template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template>
@@ -87,7 +92,7 @@
     </PanelCard>
 
     <div class="grid mt-3 report-bottom">
-      <PanelCard title="近 7 天趋势" :sub="trendCutoff">
+      <PanelCard title="近期作业趋势" :sub="trendCutoff">
         <ChartPanel :option="trend7Option" :height="300" />
       </PanelCard>
       <div ref="assistantRef" class="agent-col">
@@ -130,22 +135,23 @@ const timeOptions = [
   { value: 'month', label: '本月' },
   { value: 'quarter', label: '本季度' }
 ]
-const filters = reactive({ district: '', range: null, dimension: '片区' })
+const filters = reactive({ district: '', workType: '', operator: '', range: null, dimension: '片区' })
+const filterOptions = ref({ districts: [], workTypes: [], operators: [] })
+const previousLabels = new Map()
+
+function availableOptions(key, selected) {
+  const options = filterOptions.value[key] || []
+  if (!selected || options.some((option) => option.value === selected)) return options
+  return [...options, { value: selected, label: previousLabels.get(key + ':' + selected) || '当前区间无匹配记录' }]
+}
 const opPage = ref(1)
 const assistantRef = ref(null)
 const opSort = reactive({ prop: 'area', order: 'descending' })
 const sampleQuestions = ['本月哪个片区作业效率最高？', '近 7 天识别到多少异常作业？', '各机手作业面积排行前 3 是谁？']
 
 const num = (n = 0) => Number(n).toLocaleString('zh-CN', { maximumFractionDigits: 1 })
-const districtOptions = computed(() => (report.value.district || []).map((d) => d.name))
-const visibleDistricts = computed(() => {
-  const list = report.value.district || []
-  return !filters.district ? list : list.filter((d) => d.name === filters.district)
-})
-const visibleOperators = computed(() => {
-  const list = report.value.operator || []
-  return !filters.district ? list : list.filter((o) => o.district === filters.district)
-})
+const visibleDistricts = computed(() => report.value.district || [])
+const visibleOperators = computed(() => report.value.operator || [])
 const sortedOperators = computed(() => {
   const arr = [...visibleOperators.value]
   if (!opSort.order) return arr
@@ -166,10 +172,15 @@ async function load() {
   reportError.value = ''
   report.value = emptyReport()
   try {
-    const result = await getReport(timeDim.value, filters.range)
+    const result = await getReport(timeDim.value, filters.range, {
+      district: filters.district, workType: filters.workType, operator: filters.operator
+    })
     if (id !== loadId) return
     report.value = result
-    if (!districtOptions.value.includes(filters.district)) filters.district = ''
+    filterOptions.value = result.filterOptions || { districts: [], workTypes: [], operators: [] }
+    for (const [key, options] of Object.entries(filterOptions.value)) {
+      for (const option of options) previousLabels.set(key + ':' + option.value, option.label)
+    }
     opPage.value = 1
   } catch (error) {
     if (id !== loadId) return
@@ -181,8 +192,7 @@ async function load() {
   }
 }
 onMounted(load)
-watch([timeDim, () => filters.range], load)
-watch(() => filters.district, () => { opPage.value = 1 })
+watch([timeDim, () => filters.range, () => filters.district, () => filters.workType, () => filters.operator], load)
 
 function selectPreset(dimension) {
   filters.range = null
@@ -191,6 +201,8 @@ function selectPreset(dimension) {
 
 function resetFilters() {
   filters.district = ''
+  filters.workType = ''
+  filters.operator = ''
   selectPreset('week')
   filters.dimension = '片区'
   opPage.value = 1
@@ -311,7 +323,8 @@ function exportCsv() {
     rows = [['片区', '作业面积(亩)', '派单完成率(%)', '平均效率(亩/小时)', '已识别异常数', '有复核申请数'], ...visibleDistricts.value.map((d) => [d.name, d.area, d.rate, d.eff, d.abnormal, d.review])]
   }
   const period = report.value.source === 'demo' ? '演示数据' : `${report.value.startDate}_${report.value.endDate}`
-  downloadCsv(rows, `统计报表_${dim}_${period}.csv`)
+  const suffix = filters.district || filters.workType || filters.operator ? '_已筛选' : ''
+  downloadCsv(rows, `统计报表_${dim}_${period}${suffix}.csv`)
   ElMessage.success(`已按「${dim}」维度导出 ${rows.length - 1} 行数据`)
 }
 </script>

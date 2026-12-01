@@ -4,6 +4,7 @@ import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.common.utils.SecurityUtils;
 import com.agri.cms.system.service.ReportService;
+import com.agri.cms.system.service.ReportService.Criteria;
 import com.agri.cms.system.service.playback.PlaybackModels.Actor;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -17,11 +18,11 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 
 /**
- * B-13 统计报表 Controller，对接前端 MP-05 报表页（C-06）。
+ * B-13/B-14 统计报表 Controller，对接前端 MP-05 报表页（C-06）。
  */
 @RestController
 @RequestMapping("/report")
-@Tag(name = "B-13 统计报表")
+@Tag(name = "统计报表")
 public class ReportController extends BaseController {
 
     private final ReportService reportService;
@@ -37,9 +38,13 @@ public class ReportController extends BaseController {
                                  @RequestParam(required = false)
                                  @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
                                  @RequestParam(required = false)
-                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end) {
+                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
+                                 @RequestParam(required = false) String district,
+                                 @RequestParam(required = false) String workType,
+                                 @RequestParam(required = false) String operator) {
         long userId = getUserId();
         boolean admin = SecurityUtils.isAdmin(userId) || SecurityUtils.hasRole("admin");
-        return success(reportService.buildReport(dimension, start, end, new Actor(userId, getUsername(), admin)));
+        return success(reportService.buildReport(dimension, start, end, new Actor(userId, getUsername(), admin),
+                new Criteria(district, workType, operator)));
     }
 }
