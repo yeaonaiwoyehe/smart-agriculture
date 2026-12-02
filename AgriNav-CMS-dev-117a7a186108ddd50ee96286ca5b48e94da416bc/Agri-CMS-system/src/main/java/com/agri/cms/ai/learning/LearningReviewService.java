@@ -70,7 +70,8 @@ public class LearningReviewService {
                 pending.getDraftCategory(),
                 SOURCE_TAG,
                 0,
-                pending.getDraftAnswer());
+                pending.getDraftAnswer(),
+                null);
         try {
             indexService.indexDocument(document);
         } catch (Exception e) {

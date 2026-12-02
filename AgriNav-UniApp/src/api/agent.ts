@@ -203,7 +203,11 @@ export async function executeAgentAction(
   return mockAgent.agentExecute(action as any, params)
 }
 
-/** 语音识别：后端暂未提供接口，保留演示识别 */
+/**
+ * 语音识别（非流式降级）。
+ * 主路径已由 api/asr.ts 的 createAsrSession 走 WebSocket 实时流式识别
+ * （对接后端 /llm/asr/ws），本函数保留给不支持流式采集的平台，当前仍为演示实现。
+ */
 export async function speechToText(): Promise<string> {
   return mockAgent.mockSpeechToText()
 }

@@ -81,6 +81,8 @@ public class QueryTodayTasksTool implements AgentTool {
         Double longitude = toDouble(arguments.get("longitude"));
         Double latitude = toDouble(arguments.get("latitude"));
 
+        log.info("[A-11] SecurityUtils.getUserId()={}, String.valueOf={}", userId, String.valueOf(userId));
+
         TaskQueryResult result = taskQueryService.queryTasks(
                 String.valueOf(userId), longitude, latitude);
 
