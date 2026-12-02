@@ -9,7 +9,7 @@ import { useAgentStore } from '@/stores/agent'
 import { useAppStore } from '@/stores/app'
 import { go, goBack } from '@/utils/nav'
 import { parseAnswerBlocks } from '@/utils/markdown'
-import type { AnswerBlock } from '@/utils/markdown'
+import type { AnswerBlock, TaskFieldKind } from '@/utils/markdown'
 import { confirmAction, toast } from '@/utils/ui'
 
 const store = useAgentStore()
@@ -36,6 +36,22 @@ function openTaskDetail(taskId?: string) {
   if (!taskId) return
   store.persist()
   go(`/pages/task/detail?id=${encodeURIComponent(taskId)}`)
+}
+
+/** 取任务卡片上的某个结构化字段值 */
+function fieldOf(block: AnswerBlock, kind: TaskFieldKind): string {
+  const hit = (block.fields || []).find((f) => f.kind === kind)
+  return hit ? hit.value : ''
+}
+
+/** 卡片是否有「面积/单价/预计」三栏数据 */
+function hasStats(block: AnswerBlock): boolean {
+  return !!(fieldOf(block, 'area') || fieldOf(block, 'price') || fieldOf(block, 'amount'))
+}
+
+/** 未归类的补充信息 */
+function otherFields(block: AnswerBlock) {
+  return (block.fields || []).filter((f) => f.kind === 'other')
 }
 
 const messages = computed(() => store.messages)
@@ -101,10 +117,61 @@ function handleCancel(msg: AgentMessage) {
 function resetAsr() {
   recording.value = false
   liveText.value = ''
+  voiceOffset.value = 0
+  cancelArmed.value = false
+  dragging.value = false
   if (asrSession) {
     asrSession.stop()
     asrSession = null
   }
+}
+
+/** 取消本次语音输入：直接丢弃，不回填输入框 */
+function cancelVoice() {
+  resetAsr()
+  toast('已取消')
+}
+
+/* ---------- 上滑取消：拖动浮层超过阈值后松手即取消 ---------- */
+
+/** 当前拖动位移（px，向上为负） */
+const voiceOffset = ref(0)
+const dragging = ref(false)
+/** 是否已滑过取消阈值（松手即取消） */
+const cancelArmed = ref(false)
+let dragStartY = 0
+
+function onVoiceTouchStart(e: any) {
+  const touch = e.touches?.[0] || e.changedTouches?.[0]
+  if (!touch) return
+  dragStartY = touch.clientY
+  dragging.value = true
+  cancelArmed.value = false
+}
+
+function onVoiceTouchMove(e: any) {
+  if (!dragging.value) return
+  const touch = e.touches?.[0] || e.changedTouches?.[0]
+  if (!touch) return
+  const dy = touch.clientY - dragStartY
+  // 只响应上滑（向下拖动不跟手），最大位移 240px 防止滑出屏幕太远
+  voiceOffset.value = dy < 0 ? Math.max(dy, -240) : 0
+  cancelArmed.value = voiceOffset.value <= -uni.upx2px(140)
+}
+
+function onVoiceTouchEnd() {
+  if (!dragging.value) return
+  dragging.value = false
+
+  if (cancelArmed.value) {
+    // 继续向上甩出，再做取消，动画更顺
+    voiceOffset.value = -420
+    setTimeout(() => cancelVoice(), 150)
+    return
+  }
+
+  cancelArmed.value = false
+  voiceOffset.value = 0
 }
 
 async function handleVoice() {
@@ -362,15 +429,57 @@ function toolStatusColor(status: string) {
                 <template v-for="(b, bi) in answerBlocks(msg.text)" :key="bi">
                   <mp-html v-if="b.kind === 'html'" class="bubble-md" :content="b.html" />
                   <view v-else class="task-card" @tap="openTaskDetail(b.taskId)">
-                    <view class="task-card-head">
-                      <text class="task-card-title">{{ b.title }}</text>
-                      <view class="task-card-go">
-                        <text class="task-card-go-text">详情</text>
-                        <SfIcon name="chevron" :size="22" color="#1c6a4f" />
+                    <view class="tc-head">
+                      <view class="tc-left">
+                        <text class="tc-code">{{ b.taskCode || b.taskId }}</text>
+                        <text
+                          v-if="b.badge"
+                          class="tc-badge"
+                          :class="b.badge === '已认领' ? 'tc-badge--mine' : 'tc-badge--open'"
+                        >
+                          {{ b.badge }}
+                        </text>
+                      </view>
+                      <view class="tc-go">
+                        <text class="tc-go-text">详情</text>
+                        <SfIcon name="chevron" :size="20" color="#1c6a4f" />
                       </view>
                     </view>
-                    <view v-for="(m, mi) in b.meta || []" :key="mi" class="task-card-meta">
-                      <text>{{ m }}</text>
+
+                    <text class="tc-title">{{ b.title }}</text>
+
+                    <view v-if="fieldOf(b, 'location')" class="tc-loc">
+                      <SfIcon name="pin" :size="24" color="#7d938a" />
+                      <text class="tc-loc-text">{{ fieldOf(b, 'location') }}</text>
+                    </view>
+
+                    <view v-if="hasStats(b)" class="tc-stats">
+                      <view v-if="fieldOf(b, 'area')" class="tc-stat">
+                        <text class="tc-stat-v">{{ fieldOf(b, 'area') }}</text>
+                        <text class="tc-stat-k">作业面积</text>
+                      </view>
+                      <view v-if="fieldOf(b, 'price')" class="tc-stat">
+                        <text class="tc-stat-v">{{ fieldOf(b, 'price') }}</text>
+                        <text class="tc-stat-k">单价</text>
+                      </view>
+                      <view v-if="fieldOf(b, 'amount')" class="tc-stat">
+                        <text class="tc-stat-v tc-stat-v--hl">{{ fieldOf(b, 'amount') }}</text>
+                        <text class="tc-stat-k">预计收入</text>
+                      </view>
+                    </view>
+
+                    <view v-if="fieldOf(b, 'deadline') || fieldOf(b, 'receipt')" class="tc-foot">
+                      <view v-if="fieldOf(b, 'deadline')" class="tc-foot-item">
+                        <SfIcon name="clock" :size="22" color="#8a9c93" />
+                        <text>截止 {{ fieldOf(b, 'deadline') }}</text>
+                      </view>
+                      <text v-if="fieldOf(b, 'receipt')" class="tc-foot-rc">
+                        回执 {{ fieldOf(b, 'receipt') }}
+                      </text>
+                    </view>
+
+                    <view v-for="(f, fi) in otherFields(b)" :key="fi" class="tc-extra">
+                      <text>{{ f.label ? f.label + '：' : '' }}{{ f.value }}</text>
                     </view>
                   </view>
                 </template>
@@ -482,15 +591,43 @@ function toolStatusColor(status: string) {
     </view>
 
     <view v-if="recording" class="voice-layer">
-      <view class="voice-ring">
-        <view class="voice-ring-pulse" />
-        <view class="voice-ring-pulse voice-ring-pulse--2" />
-        <view class="voice-core">
-          <SfIcon name="mic" :size="80" color="#0a2b20" />
+      <view
+        class="voice-sheet"
+        :class="{ 'voice-sheet--dragging': dragging, 'voice-sheet--cancel': cancelArmed }"
+        :style="{ transform: `translateY(${voiceOffset}px)` }"
+        @touchstart="onVoiceTouchStart"
+        @touchmove.stop="onVoiceTouchMove"
+        @touchend="onVoiceTouchEnd"
+        @touchcancel="onVoiceTouchEnd"
+      >
+        <view class="voice-grip" />
+
+        <view class="voice-head">
+          <view class="voice-live-dot" />
+          <text class="voice-head-text">{{ cancelArmed ? '松开取消' : '正在聆听' }}</text>
         </view>
+
+        <view class="voice-wave">
+          <view v-for="i in 15" :key="i" class="voice-bar" />
+        </view>
+
+        <view class="voice-live-text" :class="{ 'voice-live-text--empty': !liveText }">
+          <text>{{ cancelArmed ? '松手即可取消本次语音' : liveText || '请说出你想做的事…' }}</text>
+        </view>
+
+        <view class="voice-actions">
+          <text class="voice-act-text" @tap="cancelVoice">取消</text>
+
+          <view class="voice-main" @tap="handleVoice">
+            <view class="voice-main-halo" />
+            <SfIcon :name="cancelArmed ? 'close' : 'mic'" :size="54" color="#c8f45a" />
+          </view>
+
+          <text class="voice-act-text voice-act-text--primary" @tap="handleVoice">完成</text>
+        </view>
+
+        <text class="voice-hint">{{ cancelArmed ? '松手取消' : '上滑取消 · 说完自动识别' }}</text>
       </view>
-      <text class="voice-text">{{ liveText || '正在听，请说…' }}</text>
-      <text class="voice-hint">说完自动识别发送，或再点一次按钮结束</text>
     </view>
   </view>
 </template>
@@ -568,56 +705,158 @@ function toolStatusColor(status: string) {
 
 .task-card {
   display: block;
-  margin: 16rpx 0;
-  padding: 24rpx 26rpx;
-  border-radius: 20rpx;
-  background: linear-gradient(135deg, #f0f7f4, #e8f2ed);
-  border: 2rpx solid rgba(20, 81, 61, 0.15);
-  box-shadow: 0 4rpx 16rpx rgba(20, 81, 61, 0.08);
+  margin: 18rpx 0;
+  padding: 24rpx 26rpx 20rpx;
+  border-radius: 22rpx;
+  background: #ffffff;
+  border: 2rpx solid rgba(20, 81, 61, 0.12);
+  box-shadow: 0 6rpx 20rpx rgba(20, 81, 61, 0.07);
 }
 
 .task-card:active {
-  background: linear-gradient(135deg, #e8f2ed, #dcebe3);
+  background: #f6faf8;
 }
 
-.task-card-head {
+.tc-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
-  margin-bottom: 10rpx;
 }
 
-.task-card-title {
+.tc-left {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
   flex: 1;
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #14513d;
-  line-height: 1.5;
 }
 
-.task-card-go {
+.tc-code {
+  flex: none;
+  font-size: 23rpx;
+  font-weight: 800;
+  letter-spacing: 0.5rpx;
+  color: #d6f77f;
+  background: #14513d;
+  padding: 4rpx 14rpx;
+  border-radius: 10rpx;
+}
+
+.tc-badge {
+  flex: none;
+  font-size: 21rpx;
+  font-weight: 600;
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
+}
+
+.tc-badge--open {
+  color: #0e5c3f;
+  background: rgba(28, 106, 79, 0.1);
+}
+
+.tc-badge--mine {
+  color: #a86a08;
+  background: rgba(196, 122, 10, 0.13);
+}
+
+.tc-go {
   flex: none;
   display: flex;
   align-items: center;
   gap: 2rpx;
-  padding: 6rpx 12rpx;
-  border-radius: 12rpx;
-  background: rgba(20, 81, 61, 0.1);
+  padding: 4rpx 4rpx 4rpx 16rpx;
 }
 
-.task-card-go-text {
+.tc-go-text {
   font-size: 22rpx;
   font-weight: 600;
   color: #1c6a4f;
 }
 
-.task-card-meta {
+.tc-title {
   display: block;
-  font-size: 26rpx;
+  margin-top: 14rpx;
+  font-size: 31rpx;
+  font-weight: 800;
+  line-height: 1.5;
+  color: #10231b;
+}
+
+.tc-loc {
+  display: flex;
+  align-items: flex-start;
+  gap: 8rpx;
+  margin-top: 10rpx;
+}
+
+.tc-loc-text {
+  flex: 1;
+  font-size: 24rpx;
+  line-height: 1.6;
+  color: #7d938a;
+}
+
+.tc-stats {
+  display: flex;
+  margin-top: 18rpx;
+  padding: 18rpx 4rpx;
+  border-radius: 16rpx;
+  background: #f5faf7;
+}
+
+.tc-stat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6rpx;
+}
+
+.tc-stat + .tc-stat {
+  border-left: 2rpx solid rgba(20, 81, 61, 0.08);
+}
+
+.tc-stat-v {
+  font-size: 27rpx;
+  font-weight: 800;
+  color: #10231b;
+}
+
+.tc-stat-v--hl {
+  color: #1c6a4f;
+}
+
+.tc-stat-k {
+  font-size: 20rpx;
+  color: #8a9c93;
+}
+
+.tc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-top: 14rpx;
+}
+
+.tc-foot-item {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  font-size: 22rpx;
+  color: #8a9c93;
+}
+
+.tc-foot-rc {
+  font-size: 21rpx;
+  color: #aab9b1;
+}
+
+.tc-extra {
+  margin-top: 8rpx;
+  font-size: 24rpx;
   color: #4a6358;
-  line-height: 1.8;
-  margin-top: 6rpx;
+  line-height: 1.6;
 }
 
 .task-link {
@@ -959,31 +1198,250 @@ function toolStatusColor(status: string) {
   opacity: 0.35;
 }
 
+/* ---------------- 语音输入浮层（白色贴底抽屉） ---------------- */
+
 .voice-layer {
   position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(8, 24, 18, 0.34);
+  backdrop-filter: blur(10rpx);
 }
 
-.voice-ring-pulse {
-  position: absolute;
-  inset: 0;
+.voice-sheet {
+  position: relative;
+  width: 100%;
+  padding: 16rpx 48rpx calc(30rpx + env(safe-area-inset-bottom, 0px));
+  border-radius: 40rpx 40rpx 0 0;
+  background: #ffffff;
+  box-shadow: 0 -12rpx 48rpx rgba(8, 40, 28, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: voiceFadeIn 0.2s ease-out;
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.2s ease;
+}
+
+.voice-sheet--dragging {
+  transition: none;
+}
+
+.voice-sheet--cancel {
+  background: #fff6f4;
+}
+
+@keyframes voiceFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.voice-grip {
+  width: 84rpx;
+  height: 8rpx;
+  border-radius: 8rpx;
+  background: #e4ebe7;
+}
+
+.voice-head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-top: 26rpx;
+}
+
+.voice-live-dot {
+  width: 10rpx;
+  height: 10rpx;
   border-radius: 50%;
-  border: 4rpx solid rgba(200, 244, 90, 0.4);
-  animation: voicePulse 2s infinite;
+  background: #1c6a4f;
+  animation: liveBlink 1.3s ease-in-out infinite;
 }
 
-.voice-ring-pulse--2 {
-  animation-delay: 0.8s;
+@keyframes liveBlink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.2;
+  }
 }
 
-@keyframes voicePulse {
+.voice-head-text {
+  font-size: 23rpx;
+  letter-spacing: 1rpx;
+  color: #7c8f86;
+}
+
+.voice-wave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9rpx;
+  height: 64rpx;
+  margin-top: 22rpx;
+}
+
+.voice-bar {
+  width: 5rpx;
+  height: 100%;
+  border-radius: 6rpx;
+  background: linear-gradient(180deg, #1c6a4f, #a9d9c3);
+  animation: voiceBar 0.85s ease-in-out infinite alternate;
+}
+
+.voice-bar:nth-child(1) { animation-delay: 0s; }
+.voice-bar:nth-child(2) { animation-delay: 0.06s; }
+.voice-bar:nth-child(3) { animation-delay: 0.12s; }
+.voice-bar:nth-child(4) { animation-delay: 0.18s; }
+.voice-bar:nth-child(5) { animation-delay: 0.24s; }
+.voice-bar:nth-child(6) { animation-delay: 0.3s; }
+.voice-bar:nth-child(7) { animation-delay: 0.36s; }
+.voice-bar:nth-child(8) { animation-delay: 0.42s; }
+.voice-bar:nth-child(9) { animation-delay: 0.36s; }
+.voice-bar:nth-child(10) { animation-delay: 0.3s; }
+.voice-bar:nth-child(11) { animation-delay: 0.24s; }
+.voice-bar:nth-child(12) { animation-delay: 0.18s; }
+.voice-bar:nth-child(13) { animation-delay: 0.12s; }
+.voice-bar:nth-child(14) { animation-delay: 0.06s; }
+.voice-bar:nth-child(15) { animation-delay: 0s; }
+
+@keyframes voiceBar {
+  from {
+    transform: scaleY(0.18);
+    opacity: 0.45;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.voice-live-text {
+  margin-top: 26rpx;
+  min-height: 92rpx;
+  max-height: 220rpx;
+  overflow: hidden;
+  font-size: 34rpx;
+  font-weight: 700;
+  line-height: 1.45;
+  text-align: center;
+  color: #10231b;
+  word-break: break-word;
+}
+
+.voice-live-text--empty {
+  font-size: 28rpx;
+  font-weight: 400;
+  line-height: 1.6;
+  color: #9daca4;
+}
+
+.voice-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 8rpx;
+  padding: 0 4rpx;
+}
+
+.voice-act-text {
+  width: 120rpx;
+  font-size: 29rpx;
+  color: #8a9c93;
+  text-align: center;
+  padding: 18rpx 0;
+}
+
+.voice-act-text--primary {
+  color: #14513d;
+  font-weight: 600;
+}
+
+.voice-main {
+  position: relative;
+  width: 136rpx;
+  height: 136rpx;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(158deg, #1e7355 0%, #124a37 100%);
+  box-shadow: 0 14rpx 36rpx rgba(20, 81, 61, 0.26);
+}
+
+.voice-main:active {
+  transform: scale(0.95);
+}
+
+.voice-main-halo {
+  position: absolute;
+  inset: -16rpx;
+  border-radius: 50%;
+  border: 2rpx solid rgba(28, 106, 79, 0.26);
+  animation: voiceHalo 1.9s ease-out infinite;
+}
+
+@keyframes voiceHalo {
   0% {
-    transform: scale(0.6);
+    transform: scale(0.88);
     opacity: 0.9;
   }
   100% {
-    transform: scale(1.5);
+    transform: scale(1.26);
     opacity: 0;
   }
+}
+
+.voice-hint {
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: #a9b7b0;
+  letter-spacing: 0.5rpx;
+}
+
+/* ---------------- 上滑取消态 ---------------- */
+
+.voice-sheet--cancel .voice-grip {
+  background: #f6d9d3;
+}
+
+.voice-sheet--cancel .voice-live-dot {
+  background: #d8493a;
+}
+
+.voice-sheet--cancel .voice-head-text {
+  color: #c2645a;
+}
+
+.voice-sheet--cancel .voice-bar {
+  background: linear-gradient(180deg, #d8493a, #f3bdb4);
+}
+
+.voice-sheet--cancel .voice-live-text {
+  color: #b83a2e;
+}
+
+.voice-sheet--cancel .voice-main {
+  background: linear-gradient(158deg, #e0574a 0%, #b83a2e 100%);
+  box-shadow: 0 14rpx 36rpx rgba(184, 58, 46, 0.24);
+}
+
+.voice-sheet--cancel .voice-main-halo {
+  border-color: rgba(216, 73, 58, 0.28);
+}
+
+.voice-sheet--cancel .voice-hint {
+  color: #cf8c83;
 }
 
 .ph {
