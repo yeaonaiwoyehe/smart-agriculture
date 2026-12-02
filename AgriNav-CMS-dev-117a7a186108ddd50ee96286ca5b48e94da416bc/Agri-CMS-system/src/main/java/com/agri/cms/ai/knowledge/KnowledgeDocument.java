@@ -13,6 +13,7 @@ package com.agri.cms.ai.knowledge;
  * @param source   来源名称，用于回答中的来源标注
  * @param chunkNo  切片序号（从 0 开始）
  * @param content  切片正文
+ * @param embedding 切片正文（含标题）的语义向量，用于向量检索；历史数据回填前可能为 null
  * @author agrinav
  */
 public record KnowledgeDocument(
@@ -22,6 +23,7 @@ public record KnowledgeDocument(
         String category,
         String source,
         Integer chunkNo,
-        String content
+        String content,
+        float[] embedding
 ) {
 }
