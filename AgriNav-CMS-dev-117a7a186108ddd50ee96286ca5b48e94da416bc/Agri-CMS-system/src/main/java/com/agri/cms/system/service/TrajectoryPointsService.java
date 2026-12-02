@@ -1,6 +1,7 @@
 package com.agri.cms.system.service;
 
 import com.agri.cms.system.domain.TrajectoryPoints;
+import com.agri.cms.system.domain.vo.Point;
 import com.agri.cms.system.domain.vo.SortMessage;
 import com.agri.cms.system.domain.vo.Trajectory;
 import com.baomidou.dynamic.datasource.annotation.DS;
@@ -20,6 +21,8 @@ import java.util.UUID;
 
 public interface TrajectoryPointsService extends IService<TrajectoryPoints> {
     Boolean savePoints(Trajectory trajectory, UUID uuid);
+
+    boolean saveWorkOrderPoints(String trajectoryId, List<Point> points);
 
     Page<Trajectory> queryAll(String username, Integer pageNum, Integer pageSize);
 
