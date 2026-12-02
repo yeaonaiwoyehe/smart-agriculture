@@ -85,6 +85,12 @@
       "style": { "navigationStyle": "custom", "disableScroll": true }
     }
   ],
+  "easycom": {
+    "autoscan": true,
+    "custom": {
+      "mp-html": "mp-html/dist/uni-app/components/mp-html/mp-html"
+    }
+  },
   "globalStyle": {
     "navigationBarTextStyle": "white",
     "navigationBarTitleText": "田野通",

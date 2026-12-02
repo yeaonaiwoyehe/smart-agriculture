@@ -133,3 +133,9 @@ aliyun:
     enable-voice-detection: ${ALIYUN_NLS_VOICE_DETECTION:true}
     max-sentence-silence: ${ALIYUN_NLS_SILENCE:800}
     max-sentence-seconds: ${ALIYUN_NLS_MAX_SECONDS:60}
+    # 一句话识别 REST API 配置
+    rest-endpoint: ${ALIYUN_NLS_REST_ENDPOINT:https://nls-gateway-cn-shanghai.aliyuncs.com/stream/v1/asr}
+    recognize-format: ${ALIYUN_NLS_RECOGNIZE_FORMAT:mp3}
+    recognize-sample-rate: ${ALIYUN_NLS_RECOGNIZE_SAMPLE_RATE:16000}
+    enable-punctuation-prediction: ${ALIYUN_NLS_PUNCTUATION:true}
+    enable-inverse-text-normalization: ${ALIYUN_NLS_ITN:true}

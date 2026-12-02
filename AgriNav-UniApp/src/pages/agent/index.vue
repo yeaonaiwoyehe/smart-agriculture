@@ -3,7 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import type { AgentMessage } from '@/types'
-import { AGENT_SUGGESTIONS, speechToText } from '@/api/agent'
+import { AGENT_SUGGESTIONS } from '@/api/agent'
+import { createAsrSession } from '@/api/asr'
 import { useAgentStore } from '@/stores/agent'
 import { useAppStore } from '@/stores/app'
 import { go, goBack } from '@/utils/nav'
@@ -16,6 +17,8 @@ const app = useAppStore()
 const input = ref('')
 const scrollInto = ref('')
 const recording = ref(false)
+const liveText = ref('')
+let asrSession: ReturnType<typeof createAsrSession> | null = null
 
 const blockCache = new Map<string, AnswerBlock[]>()
 function answerBlocks(text: string): AnswerBlock[] {
@@ -95,20 +98,66 @@ function handleCancel(msg: AgentMessage) {
   store.cancelConfirm(msg.id)
 }
 
+function resetAsr() {
+  recording.value = false
+  liveText.value = ''
+  if (asrSession) {
+    asrSession.stop()
+    asrSession = null
+  }
+}
+
 async function handleVoice() {
-  if (store.busy || recording.value) return
+  if (store.busy) return
+  // 正在录音 → 再点一次结束
+  if (recording.value) {
+    console.log('[agent] 第二次点击，停止录音')
+    recording.value = false  // 立刻让 UI 回到空闲态，避免误以为还在录
+    asrSession?.stop()
+    asrSession = null
+    // 兜底提示交给 onError / onFinal 处理，不再用 8 秒 setTimeout 误报
+    // （原逻辑：8 秒后检查 liveText，但 App 端 onFinal 成功后会清空 liveText，导致误弹"没识别到内容"）
+    return
+  }
+
+  // 开始实时识别
+  liveText.value = ''
   recording.value = true
-  uni.showLoading({ title: '语音识别中（演示）', mask: true })
+  let sent = false
+
+  const session = createAsrSession({
+    onPartial: (text) => {
+      liveText.value = text
+    },
+    onFinal: (text) => {
+      if (sent) return
+      const t = text.trim()
+      if (t) {
+        sent = true
+        recording.value = false
+        liveText.value = ''
+        if (asrSession) {
+          asrSession.stop()
+          asrSession = null
+        }
+        // 识别文本填入输入框，让用户自己点发送（不自动发送）
+        input.value = t
+      } else {
+        toast('没听清，请再说一次')
+        resetAsr()
+      }
+    },
+    onError: (msg) => {
+      toast('语音识别失败：' + msg)
+      resetAsr()
+    }
+  })
+  asrSession = session
   try {
-    const text = await speechToText()
-    uni.hideLoading()
-    recording.value = false
-    toast(`识别结果：${text}`)
-    await handleSend(text)
-  } catch (e) {
-    uni.hideLoading()
-    recording.value = false
-    toast('语音识别失败')
+    await session.start()
+  } catch (e: any) {
+    toast('麦克风启动失败：' + (e?.message || '请检查录音权限'))
+    resetAsr()
   }
 }
 
@@ -311,15 +360,17 @@ function toolStatusColor(status: string) {
               <text v-if="msg.role === 'user'">{{ msg.text }}</text>
               <template v-else>
                 <template v-for="(b, bi) in answerBlocks(msg.text)" :key="bi">
-                  <rich-text v-if="b.kind === 'html'" class="bubble-md" :nodes="b.html" />
-                  <view v-else class="task-link" @tap="openTaskDetail(b.taskId)">
-                    <view class="task-link-main">
-                      <text class="task-link-title">• {{ b.title }}</text>
-                      <text class="task-link-meta">{{ (b.meta || []).join(' · ') }}</text>
+                  <mp-html v-if="b.kind === 'html'" class="bubble-md" :content="b.html" />
+                  <view v-else class="task-card" @tap="openTaskDetail(b.taskId)">
+                    <view class="task-card-head">
+                      <text class="task-card-title">{{ b.title }}</text>
+                      <view class="task-card-go">
+                        <text class="task-card-go-text">详情</text>
+                        <SfIcon name="chevron" :size="22" color="#1c6a4f" />
+                      </view>
                     </view>
-                    <view class="task-link-go">
-                      <text>详情</text>
-                      <SfIcon name="chevron" :size="24" color="#1c6a4f" />
+                    <view v-for="(m, mi) in b.meta || []" :key="mi" class="task-card-meta">
+                      <text>{{ m }}</text>
                     </view>
                   </view>
                 </template>
@@ -416,7 +467,7 @@ function toolStatusColor(status: string) {
           auto-height
           maxlength="-1"
           :disabled="store.busy"
-          placeholder="说说你想做什么，例如：今天有哪些任务"
+          placeholder="说说你想做什么"
           placeholder-class="ph"
           confirm-type="send"
           @confirm="handleSend()"
@@ -428,7 +479,6 @@ function toolStatusColor(status: string) {
           <SfIcon name="send" :size="40" color="#c8f45a" />
         </view>
       </view>
-      <text class="composer-hint">语音为演示识别 · 数字均来自业务系统，助手不自行计算</text>
     </view>
 
     <view v-if="recording" class="voice-layer">
@@ -439,8 +489,8 @@ function toolStatusColor(status: string) {
           <SfIcon name="mic" :size="80" color="#0a2b20" />
         </view>
       </view>
-      <text class="voice-text">正在听，请说…</text>
-      <text class="voice-hint">演示环境使用模拟识别，结果会自动填入并发送</text>
+      <text class="voice-text">{{ liveText || '正在听，请说…' }}</text>
+      <text class="voice-hint">说完自动识别发送，或再点一次按钮结束</text>
     </view>
   </view>
 </template>
@@ -514,6 +564,60 @@ function toolStatusColor(status: string) {
   line-height: 1.75;
   color: var(--ink);
   word-break: break-word;
+}
+
+.task-card {
+  display: block;
+  margin: 16rpx 0;
+  padding: 24rpx 26rpx;
+  border-radius: 20rpx;
+  background: linear-gradient(135deg, #f0f7f4, #e8f2ed);
+  border: 2rpx solid rgba(20, 81, 61, 0.15);
+  box-shadow: 0 4rpx 16rpx rgba(20, 81, 61, 0.08);
+}
+
+.task-card:active {
+  background: linear-gradient(135deg, #e8f2ed, #dcebe3);
+}
+
+.task-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 10rpx;
+}
+
+.task-card-title {
+  flex: 1;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #14513d;
+  line-height: 1.5;
+}
+
+.task-card-go {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2rpx;
+  padding: 6rpx 12rpx;
+  border-radius: 12rpx;
+  background: rgba(20, 81, 61, 0.1);
+}
+
+.task-card-go-text {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #1c6a4f;
+}
+
+.task-card-meta {
+  display: block;
+  font-size: 26rpx;
+  color: #4a6358;
+  line-height: 1.8;
+  margin-top: 6rpx;
 }
 
 .task-link {
@@ -802,7 +906,7 @@ function toolStatusColor(status: string) {
 
 .composer-bar {
   flex: none;
-  padding: 12rpx 24rpx calc(18rpx + env(safe-area-inset-bottom, 0px));
+  padding: 12rpx 24rpx calc(50rpx + env(safe-area-inset-bottom, 0px));
   background: linear-gradient(180deg, rgba(239, 242, 230, 0) 0%, var(--bg) 18%, var(--bg) 100%);
 }
 
@@ -829,15 +933,15 @@ function toolStatusColor(status: string) {
   background: #ffffff;
   border: 2rpx solid var(--line);
   border-radius: 40rpx;
-  padding: 12rpx 14rpx 12rpx 28rpx;
+  padding: 6rpx 14rpx 6rpx 28rpx;  /* 上下 padding 从 12rpx 减到 6rpx，输入框整体更扁 */
   box-shadow: 0 12rpx 40rpx rgba(12, 42, 31, 0.08);
 }
 
 .composer-input {
   flex: 1;
-  min-height: 80rpx;
+  min-height: 56rpx;   /* 从 80rpx 减到 56rpx */
   max-height: 176rpx;
-  padding: 18rpx 0;
+  padding: 10rpx 0;    /* 从 18rpx 减到 10rpx */
   font-size: 30rpx;
   line-height: 1.4;
   background: transparent;

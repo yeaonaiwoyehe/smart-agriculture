@@ -1,7 +1,7 @@
 /**
  * 轻量 Markdown → rich-text HTML。
  * 只覆盖大模型回复里常见的语法：标题、加粗、行内代码、无序/有序列表、分隔线、段落。
- * 不使用第三方库，避免给 App 端增加体积；输出内联样式，保证 App 与 H5 表现一致。
+ * 不使用第三方库，避免给 App 端增加体积；输出语义化 HTML，配合 mp-html 渲染。
  */
 
 function escapeHtml(text: string): string {
@@ -15,19 +15,22 @@ function inline(text: string): string {
   return escapeHtml(text)
     .replace(
       /`([^`]+)`/g,
-      '<span style="background:rgba(20,81,61,0.08);border-radius:4px;padding:0 4px;font-size:14px;">$1</span>'
+      '<code style="background:rgba(20,81,61,0.08);border-radius:4px;padding:1px 6px;font-size:13px;color:#c2410c;">$1</code>'
     )
-    .replace(/\*\*([^*]+)\*\*/g, '<span style="font-weight:700;">$1</span>')
-    .replace(/__([^_]+)__/g, '<span style="font-weight:700;">$1</span>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong style="color:#14513d;font-weight:700;">$1</strong>')
+    .replace(/__([^_]+)__/g, '<strong style="color:#14513d;font-weight:700;">$1</strong>')
 }
 
-const PARAGRAPH = 'margin:3px 0;line-height:1.75;'
-const LIST_ITEM = 'margin:3px 0 3px 2px;line-height:1.7;'
-const HEADING = 'margin:10px 0 4px;font-size:16px;font-weight:800;line-height:1.5;'
-const SECTION = 'margin:12px 0 6px;font-size:16px;font-weight:800;line-height:1.5;color:#14513d;'
-const ITEM = 'margin:8px 0;padding:10px 12px;background:rgba(20,81,61,0.05);border-radius:10px;'
-const ITEM_TITLE = 'font-weight:700;line-height:1.55;'
-const ITEM_META = 'margin-top:4px;font-size:13px;line-height:1.7;color:#5f7168;'
+const PARAGRAPH = 'margin:8px 0;line-height:1.8;color:#1a2e25;font-size:15px;'
+const LIST_ITEM = 'margin:4px 0;line-height:1.8;color:#1a2e25;font-size:15px;'
+const HEADING = 'margin:16px 0 8px;font-size:17px;font-weight:700;line-height:1.5;color:#14513d;border-left:4px solid #14513d;padding-left:10px;'
+const SECTION = 'margin:16px 0 10px;font-size:16px;font-weight:700;line-height:1.5;color:#14513d;'
+
+/** 任务卡片样式 */
+const TASK_CARD = 'margin:12px 0;padding:14px 16px;background:linear-gradient(135deg,#f0f7f4,#e8f2ed);border-radius:14px;border:1px solid rgba(20,81,61,0.15);box-shadow:0 2px 8px rgba(20,81,61,0.08);'
+const TASK_TITLE = 'font-weight:700;line-height:1.6;color:#14513d;font-size:16px;margin-bottom:8px;display:block;'
+const TASK_META = 'margin-top:4px;font-size:14px;line-height:1.8;color:#4a6358;display:block;'
+const TASK_META_LABEL = 'color:#7a8f85;font-weight:500;'
 
 /**
  * 把一条业务记录拆成「标题 + 明细」两层。
@@ -52,25 +55,22 @@ function splitRecord(content: string): { title: string; meta: string[] } | null 
   return { title: parts[0], meta: parts.slice(1) }
 }
 
-function renderListItem(marker: string, content: string): string {
-  const record = splitRecord(content)
-  if (!record) {
-    return `<div style="${LIST_ITEM}">${marker}${inline(content)}</div>`
-  }
-  return (
-    `<div style="${ITEM}">` +
-    `<div style="${ITEM_TITLE}">${marker}${inline(record.title)}</div>` +
-    `<div style="${ITEM_META}">${inline(record.meta.join(' · '))}</div>` +
-    `</div>`
-  )
-}
-
 /** 从文本中识别任务编号：农活 F00x 或派单号 DP-yyyymmdd-xxxx */
 function matchTaskId(text: string): string | null {
   const dispatch = text.match(/\b(DP-\d{8}-[A-Za-z0-9]+)\b/)
   if (dispatch) return dispatch[1]
   const farmWork = text.match(/\b(F\d{2,4})\b/)
   return farmWork ? farmWork[1] : null
+}
+
+/** 渲染任务明细行：把"标签：值"格式美化 */
+function renderMetaLine(text: string): string {
+  // 匹配"标签：值"或"标签:值"
+  const hit = text.match(/^([^：:]+)[：:]\s*(.*)$/)
+  if (hit) {
+    return `<span style="${TASK_META}"><span style="${TASK_META_LABEL}">${escapeHtml(hit[1])}：</span>${inline(hit[2])}</span>`
+  }
+  return `<span style="${TASK_META}">${inline(text)}</span>`
 }
 
 export interface AnswerBlock {
@@ -89,47 +89,105 @@ export function parseAnswerBlocks(markdown: string): AnswerBlock[] {
     .split('\n')
 
   const blocks: AnswerBlock[] = []
+
+  // 任务卡片缓冲：有序列表项（含任务编号）+ 后续无序列表项 = 一个完整任务卡片
+  let taskBuffer: { taskId: string; title: string; meta: string[] } | null = null
+  // 普通列表缓冲
+  let listBuffer: { ordered: boolean; items: string[] } | null = null
+
+  const flushTask = () => {
+    if (!taskBuffer) return
+    blocks.push({ kind: 'task', taskId: taskBuffer.taskId, title: taskBuffer.title, meta: taskBuffer.meta })
+    taskBuffer = null
+  }
+
+  const flushList = () => {
+    if (!listBuffer || listBuffer.items.length === 0) { listBuffer = null; return }
+    // 有序列表保留原始编号，不用 <ol> 自动编号（避免被无序列表打断后重新编号）
+    const html = listBuffer.items.join('')
+    blocks.push({ kind: 'html', html })
+    listBuffer = null
+  }
+
+  const flushAll = () => { flushTask(); flushList() }
+
   for (const raw of lines) {
     const line = raw.replace(/\s+$/, '')
-    if (!line.trim()) continue
+    if (!line.trim()) { flushAll(); continue }
 
     const heading = line.match(/^\s*#{1,6}\s+(.*)$/)
     if (heading) {
+      flushAll()
       blocks.push({ kind: 'html', html: `<div style="${HEADING}">${inline(heading[1])}</div>` })
       continue
     }
 
-    // 整行加粗视为小节标题（大模型常用 **我认领的任务** 这种写法）
+    // 整行加粗视为小节标题
     const section = line.trim().match(/^\*\*(.+)\*\*$/)
     if (section) {
+      flushAll()
       blocks.push({ kind: 'html', html: `<div style="${SECTION}">${inline(section[1])}</div>` })
       continue
     }
 
     if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+      flushAll()
       blocks.push({
         kind: 'html',
-        html: '<div style="height:1px;background:rgba(20,81,61,0.12);margin:8px 0;"></div>'
+        html: '<div style="height:1px;background:rgba(20,81,61,0.15);margin:14px 0;"></div>'
       })
       continue
     }
 
     const bullet = line.match(/^\s*[-*•]\s+(.*)$/)
     const ordered = line.match(/^\s*(\d+)[.、)]\s+(.*)$/)
-    if (bullet || ordered) {
-      const content = bullet ? bullet[1] : ordered![2]
+
+    if (ordered) {
+      // 有序列表项：检查是否含任务编号
+      const content = ordered[2]
+      const taskId = matchTaskId(content)
       const record = splitRecord(content)
-      const taskId = matchTaskId(record?.title || content)
-      if (record && taskId) {
-        blocks.push({ kind: 'task', taskId, title: record.title, meta: record.meta })
+
+      if (taskId) {
+        // 含任务编号 → 开始新的任务卡片
+        flushAll()
+        // 去掉标题里的 markdown 加粗符号 **...**
+        const cleanTitle = (record?.title || content).replace(/\*\*([^*]+)\*\*/g, '$1').trim()
+        taskBuffer = {
+          taskId,
+          title: cleanTitle,
+          meta: record?.meta || []
+        }
       } else {
-        blocks.push({ kind: 'html', html: renderListItem(bullet ? '• ' : `${ordered![1]}. `, content) })
+        // 普通有序列表项
+        flushTask()
+        if (!listBuffer || !listBuffer.ordered) flushList()
+        if (!listBuffer) listBuffer = { ordered: true, items: [] }
+        const num = ordered[1]
+        listBuffer.items.push(`<div style="${LIST_ITEM}"><span style="color:#14513d;font-weight:600;margin-right:6px;">${num}.</span>${inline(content)}</div>`)
       }
       continue
     }
 
+    if (bullet) {
+      // 无序列表项：如果有任务卡片缓冲，归入任务卡片作为明细
+      const content = bullet[1]
+      if (taskBuffer) {
+        taskBuffer.meta.push(content)
+      } else {
+        // 普通无序列表项
+        if (!listBuffer || listBuffer.ordered) flushList()
+        if (!listBuffer) listBuffer = { ordered: false, items: [] }
+        listBuffer.items.push(`<div style="${LIST_ITEM}"><span style="color:#14513d;margin-right:6px;">•</span>${inline(content)}</div>`)
+      }
+      continue
+    }
+
+    // 普通段落
+    flushAll()
     blocks.push({ kind: 'html', html: `<div style="${PARAGRAPH}">${inline(line.trim())}</div>` })
   }
+  flushAll()
 
   return blocks
 }
@@ -139,9 +197,9 @@ export function markdownToHtml(markdown: string): string {
     .map((block) => {
       if (block.kind === 'html') return block.html || ''
       return (
-        `<div style="${ITEM}">` +
-        `<div style="${ITEM_TITLE}">• ${inline(block.title || '')}</div>` +
-        `<div style="${ITEM_META}">${inline((block.meta || []).join(' · '))}</div>` +
+        `<div style="${TASK_CARD}">` +
+        `<span style="${TASK_TITLE}">${inline(block.title || '')}</span>` +
+        (block.meta || []).map(renderMetaLine).join('') +
         `</div>`
       )
     })

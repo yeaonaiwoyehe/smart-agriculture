@@ -55,6 +55,7 @@ public class TaskQueryService {
     private final WorkTypeMapper workTypeMapper;
     private final PricingRuleMapper pricingRuleMapper;
     private final AgentTaskClaimMapper claimMapper;
+    private final WorkDispatchMapper workDispatchMapper;
 
     public TaskQueryService(FarmWorkInfoMapper farmWorkMapper,
                             FarmWorkLandPlotMapper workLandPlotMapper,
@@ -62,7 +63,8 @@ public class TaskQueryService {
                             LandPlotMapper landPlotMapper,
                             WorkTypeMapper workTypeMapper,
                             PricingRuleMapper pricingRuleMapper,
-                            AgentTaskClaimMapper claimMapper) {
+                            AgentTaskClaimMapper claimMapper,
+                            WorkDispatchMapper workDispatchMapper) {
         this.farmWorkMapper = farmWorkMapper;
         this.workLandPlotMapper = workLandPlotMapper;
         this.workTypeRelMapper = workTypeRelMapper;
@@ -70,6 +72,7 @@ public class TaskQueryService {
         this.workTypeMapper = workTypeMapper;
         this.pricingRuleMapper = pricingRuleMapper;
         this.claimMapper = claimMapper;
+        this.workDispatchMapper = workDispatchMapper;
     }
 
     /**
@@ -83,12 +86,39 @@ public class TaskQueryService {
     @DS("pg")
     public TaskQueryResult queryTasks(String currentUserId, Double longitude, Double latitude) {
         boolean hasLocation = longitude != null && latitude != null;
+        log.info("[A-11] queryTasks 入口 currentUserId={}", currentUserId);
 
         // 1. 查所有"可认领"状态的农活（status=0）
         List<FarmWork> farmWorks = farmWorkMapper.selectList(
                 new LambdaQueryWrapper<FarmWork>()
                         .eq(FarmWork::getStatus, Constants.AVAILABLE)
                         .orderByDesc(FarmWork::getCreateTime));
+
+        // 1.5 额外查当前用户已认领的农活（无论 status 是什么）
+        // 首页"当前作业"显示的是 agent_task_claim 表里 CLAIMED 状态的任务，
+        // 这些任务的 farm_work.status 可能不是 AVAILABLE，所以需要单独查出来
+        List<FarmWork> myClaimedWorks = new ArrayList<>();
+        if (currentUserId != null) {
+            List<AgentTaskClaim> myClaims = claimMapper.selectList(
+                    new LambdaQueryWrapper<AgentTaskClaim>()
+                            .eq(AgentTaskClaim::getUserId, currentUserId)
+                            .eq(AgentTaskClaim::getStatus, ClaimStatus.CLAIMED.code()));
+            log.info("[A-11] currentUserId={}, myClaims.size()={}", currentUserId, myClaims.size());
+            if (!myClaims.isEmpty()) {
+                List<String> claimedWorkIds = myClaims.stream().map(AgentTaskClaim::getFarmWorkId).toList();
+                myClaimedWorks = farmWorkMapper.selectBatchIds(claimedWorkIds);
+                log.info("[A-11] myClaimedWorks.size()={}", myClaimedWorks.size());
+            }
+        }
+
+        // 合并：可认领的 + 我已认领的（去重）
+        Set<String> existingIds = farmWorks.stream().map(FarmWork::getId).collect(Collectors.toSet());
+        for (FarmWork w : myClaimedWorks) {
+            if (!existingIds.contains(w.getId())) {
+                farmWorks.add(w);
+                existingIds.add(w.getId());
+            }
+        }
 
         if (farmWorks.isEmpty()) {
             log.info("[A-11] 当前没有可认领状态的农活");
@@ -217,6 +247,64 @@ public class TaskQueryService {
         if (hasLocation) {
             available.sort(Comparator.comparing(c -> c.distanceMeters() == null
                     ? Double.MAX_VALUE : c.distanceMeters()));
+        }
+
+        // 9. 额外查询 work_dispatch 表里当前用户"已接收/进行中"的派单（首页"当前作业"数据源）
+        // 首页和 AI 之前是两套数据体系，导致 AI 说"没有认领任务"但首页明明显示有已接收的任务
+        if (currentUserId != null) {
+            List<WorkDispatch> acceptedDispatches = workDispatchMapper.selectList(
+                    new LambdaQueryWrapper<WorkDispatch>()
+                            .eq(WorkDispatch::getAssigneeId, currentUserId)
+                            .eq(WorkDispatch::getStatus, WorkDispatch.STATUS_ACCEPTED)
+                            .orderByDesc(WorkDispatch::getDispatchTime));
+
+            for (WorkDispatch dispatch : acceptedDispatches) {
+                // 避免重复：如果 farm_work 里已经查到了这个任务，就不再添加
+                boolean alreadyExists = myTasks.stream()
+                        .anyMatch(c -> c.farmWorkId().equals(dispatch.getFarmWorkId()));
+                if (alreadyExists) continue;
+
+                // 从 farm_work 表里补充完整信息（如果存在）
+                FarmWork work = farmWorkMapper.selectById(dispatch.getFarmWorkId());
+                Long landId = dispatch.getPlotId();
+                LandPlot plot = landId == null ? null : landPlotMapper.selectById(landId);
+
+                Double lng = null;
+                Double lat = null;
+                if (plot != null && plot.getCenterPoint() != null) {
+                    lng = plot.getCenterPoint().getX();
+                    lat = plot.getCenterPoint().getY();
+                }
+
+                Double distance = null;
+                if (hasLocation && plot != null && plot.getCenterPoint() != null) {
+                    distance = GeoUtils.haversineMeters(
+                            longitude, latitude,
+                            plot.getCenterPoint().getX(), plot.getCenterPoint().getY());
+                }
+
+                TaskCard card = new TaskCard(
+                        dispatch.getFarmWorkId(),
+                        dispatch.getFarmWorkName(),
+                        null,  // workTypeId 无法从 dispatch 直接获取
+                        dispatch.getWorkType(),
+                        landId,
+                        plot == null ? null : plot.getLandName(),
+                        plot == null ? null : plot.getAddress(),
+                        work == null ? null : work.getArea(),
+                        null,  // unitPrice 需要关联 pricing_rule，这里简化处理
+                        null,  // estimatedAmount
+                        distance,
+                        lng,
+                        lat,
+                        dispatch.getDeadline() == null ? null : dispatch.getDeadline().format(FMT),
+                        work == null ? null : work.getPhoneNumber(),
+                        true,   // claimed = true（已接收）
+                        true,   // claimedByMe = true
+                        dispatch.getDispatchNo()
+                );
+                myTasks.add(card);
+            }
         }
 
         int total = available.size() + myTasks.size();

@@ -41,6 +41,21 @@ public class NlsProperties {
     /** 单句最大时长（秒），超过后自动断句，默认 60 秒 */
     private int maxSentenceSeconds = 60;
 
+    /** 一句话识别 REST API 端点，默认上海地域 */
+    private String restEndpoint = "https://nls-gateway-cn-shanghai.aliyuncs.com/stream/v1/asr";
+
+    /** 一句话识别默认音频格式，可选 pcm/wav/opus/mp3/aac 等 */
+    private String recognizeFormat = "mp3";
+
+    /** 一句话识别默认采样率，8000 或 16000 */
+    private int recognizeSampleRate = 16000;
+
+    /** 是否开启后处理标点预测（一句话识别 REST API） */
+    private boolean enablePunctuationPrediction = true;
+
+    /** 是否开启逆文本标准化（一句话识别 REST API） */
+    private boolean enableInverseTextNormalization = true;
+
     public String getAccessKeyId() {
         return accessKeyId;
     }
@@ -111,5 +126,45 @@ public class NlsProperties {
 
     public void setMaxSentenceSeconds(int maxSentenceSeconds) {
         this.maxSentenceSeconds = maxSentenceSeconds;
+    }
+
+    public String getRestEndpoint() {
+        return restEndpoint;
+    }
+
+    public void setRestEndpoint(String restEndpoint) {
+        this.restEndpoint = restEndpoint;
+    }
+
+    public String getRecognizeFormat() {
+        return recognizeFormat;
+    }
+
+    public void setRecognizeFormat(String recognizeFormat) {
+        this.recognizeFormat = recognizeFormat;
+    }
+
+    public int getRecognizeSampleRate() {
+        return recognizeSampleRate;
+    }
+
+    public void setRecognizeSampleRate(int recognizeSampleRate) {
+        this.recognizeSampleRate = recognizeSampleRate;
+    }
+
+    public boolean isEnablePunctuationPrediction() {
+        return enablePunctuationPrediction;
+    }
+
+    public void setEnablePunctuationPrediction(boolean enablePunctuationPrediction) {
+        this.enablePunctuationPrediction = enablePunctuationPrediction;
+    }
+
+    public boolean isEnableInverseTextNormalization() {
+        return enableInverseTextNormalization;
+    }
+
+    public void setEnableInverseTextNormalization(boolean enableInverseTextNormalization) {
+        this.enableInverseTextNormalization = enableInverseTextNormalization;
     }
 }
