@@ -92,8 +92,9 @@ public class OriginalTrajectoryServiceImpl implements IOriginalTrajectoryService
 
                     // 将转换后的时间放入 map 中
                     map.put("deviceTime", formattedTime);
-                    if(!t0200.getAttributes().isEmpty()){
-                        t0200.getAttributes().forEach((key, value) ->
+                    Map<Integer, Object> attributes = t0200.getAttributes();
+                    if (attributes != null) {
+                        attributes.forEach((key, value) ->
                                 map.put(Constants.AddtionalInfo.get(key), value));
                     }
                     map.put("phoneNumber", t0200.getClientId());
