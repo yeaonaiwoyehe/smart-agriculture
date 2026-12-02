@@ -75,7 +75,22 @@ function buildUrl(url, params) {
   return full
 }
 
-async function request({ url, method = 'GET', params, data, headers = {}, responseType }) {
+async function readJson(res) {
+  try {
+    return await res.json()
+  } catch {
+    // 调用方会将 null 转成明确错误；不会把 HTML、空响应或非法 JSON 当作成功。
+    return null
+  }
+}
+
+async function request({ url, method = 'GET', params, data, headers = {}, responseType, responseContract, timeout, withHeaders = false }) {
+  const rawJson = responseContract === 'raw-json'
+  if (rawJson && (method !== 'GET' || !url.startsWith('/screen/'))) {
+    const err = new Error('原始 JSON 响应契约仅允许显式声明的 GET /screen/* 请求')
+    err.code = 'INVALID_RESPONSE_CONTRACT'
+    throw err
+  }
   const opts = { method, headers: { ...headers } }
 
   const token = getToken()
@@ -92,37 +107,86 @@ async function request({ url, method = 'GET', params, data, headers = {}, respon
     }
   }
 
+  // 可选超时：仅长耗时接口（如 /llm/route）显式传入，其余请求保持原有不超时行为
+  let timer = null
+  if (timeout) {
+    const controller = new AbortController()
+    opts.signal = controller.signal
+    timer = setTimeout(() => controller.abort(), timeout)
+  }
+
   let res
   try {
     res = await fetch(buildUrl(url, params), opts)
   } catch (e) {
+    if (e?.name === 'AbortError') {
+      const err = new Error(`请求超时（${Math.round(timeout / 1000)} 秒）`)
+      err.timeout = true
+      err.raw = e
+      throw err
+    }
     const err = new Error('后端接口连接异常')
     err.raw = e
     throw err
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 
   if (!res.ok) {
-    const err = new Error(`系统接口${res.status}异常`)
+    const payload = await readJson(res)
+    const message = typeof payload?.msg === 'string' && payload.msg.trim()
+      ? payload.msg
+      : `系统接口${res.status}异常`
+    const err = new Error(message)
     err.status = res.status
+    err.code = payload?.code ?? res.status
+    err.msg = message
+    err.payload = payload
     if (res.status === 401) triggerUnauthorized(url)
     throw err
   }
 
-  if (responseType === 'blob') return res.blob()
-
-  const payload = await res.json().catch(() => ({}))
-  const code = payload.code ?? 200
-  if (code === 200) return payload
-  if (code === 401) {
-    // 登录/验证码接口本身的 401 不应触发“会话过期”跳转。
-    if (!['/login', '/captcha', '/register'].includes(url)) triggerUnauthorized(url)
-    const err = new Error(payload.msg || '登录状态已过期，请重新登录')
-    err.code = 401
+  // 当前没有声明 HTTP 204 成功契约的接口；空响应不能默认视为业务成功。
+  if (res.status === 204) {
+    const err = new Error('接口响应异常：HTTP 204 空响应不符合当前接口成功契约')
+    err.status = res.status
     throw err
   }
-  const err = new Error(payload.msg || '接口返回异常')
-  err.code = code
-  err.payload = payload
+
+  if (responseType === 'blob') {
+    const blob = await res.blob()
+    // 需要读取 Content-Disposition 取文件名时返回响应头
+    return withHeaders ? { blob, headers: res.headers } : blob
+  }
+
+  const payload = await readJson(res)
+  if (rawJson && Array.isArray(payload)) return payload
+  const jsonObject = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null
+  if (!jsonObject) {
+    const expected = rawJson ? 'JSON 对象或数组' : 'JSON 对象'
+    const err = new Error(`接口响应格式异常：未返回合法的 ${expected}`)
+    err.status = res.status
+    throw err
+  }
+  // 裸对象不默认补 code；一旦后端返回业务 code，仍按标准业务结果严格判定。
+  if (rawJson && !Object.prototype.hasOwnProperty.call(jsonObject, 'code')) return jsonObject
+  if (jsonObject.code === 200) return jsonObject
+  const message = typeof jsonObject.msg === 'string' && jsonObject.msg.trim() ? jsonObject.msg : '接口返回异常'
+  if (jsonObject.code === 401) {
+    // 登录/验证码接口本身的 401 不应触发“会话过期”跳转。
+    if (!['/login', '/captcha', '/register'].includes(url)) triggerUnauthorized(url)
+    const err = new Error(jsonObject.msg || '登录状态已过期，请重新登录')
+    err.status = res.status
+    err.code = 401
+    err.msg = err.message
+    err.payload = jsonObject
+    throw err
+  }
+  const err = new Error(message)
+  err.status = res.status
+  err.code = jsonObject.code
+  err.msg = message
+  err.payload = jsonObject
   throw err
 }
 

@@ -3,7 +3,7 @@
     <PageHeader title="内部结算管理" code="MP-04" group="业务管理"
       desc="按核算结果生成结算单并跟踪付款。面积 / 单价 / 金额全部来自业务库 · Agent 只解释不计算。">
       <template #actions>
-        <el-button :icon="Download" @click="exportCsv">导出 Excel</el-button>
+        <el-button :icon="Download" @click="exportCsv">导出当前页 CSV</el-button>
         <el-button type="primary" :icon="Plus" @click="openGenerate">生成结算单</el-button>
       </template>
     </PageHeader>
@@ -66,18 +66,17 @@
           <el-button v-if="rulesError.kind !== 'forbidden'" size="small" @click="loadRules">重新加载</el-button>
         </el-alert>
         <div class="flex between center" style="margin-bottom: 10px">
-          <span class="hint">单价变更需二次确认，保存后写入审计日志</span>
+          <span class="hint">单价变更需二次确认，保存后写入审计日志 · 作业项为后端 workType ID，后端无地块等级/生效日期字段</span>
           <el-button type="primary" plain :icon="Plus" @click="openAddRule">新增规则</el-button>
         </div>
         <PanelCard flush>
           <el-table :data="rules" size="small" style="width: 100%">
             <el-table-column prop="name" label="规则名称" min-width="150"><template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template></el-table-column>
-            <el-table-column prop="type" label="作业类型" width="100" />
-            <el-table-column prop="grade" label="地块等级" width="100" />
-            <el-table-column label="单价" width="110" align="right"><template #default="{ row }"><b class="num">{{ row.price }}</b> <span class="hint">{{ row.unit }}</span></template></el-table-column>
-            <el-table-column prop="effective" label="生效日期" width="120" />
+            <el-table-column label="作业项" width="96"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.workType === '' ? '—' : row.workType }}</span></template></el-table-column>
+            <el-table-column label="面积区间（亩）" width="132"><template #default="{ row }">{{ row.minArea }} ~ {{ row.maxArea === null ? '不限' : row.maxArea }}</template></el-table-column>
+            <el-table-column label="单价" width="118" align="right"><template #default="{ row }"><b class="num">{{ row.unitPrice }}</b> <span class="hint">元/亩</span></template></el-table-column>
             <el-table-column label="状态" width="88" align="center"><template #default="{ row }"><StatusTag :status="row.status" /></template></el-table-column>
-            <el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="primary" size="small" @click="openEditRule(row)">编辑</el-button></template></el-table-column>
+            <el-table-column label="操作" width="118"><template #default="{ row }"><el-button link type="primary" size="small" @click="openEditRule(row)">编辑</el-button><el-button link type="danger" size="small" :disabled="ruleRemovingId === row.id" @click="removeRule(row)">删除</el-button></template></el-table-column>
           </el-table>
           <div v-if="rulesTotal !== null" class="panel-pager">
             <el-pagination v-model:current-page="rulePage" v-model:page-size="ruleSize"
@@ -148,8 +147,9 @@
     <el-dialog v-model="priceOpen" title="修改单价" width="440px" :close-on-click-modal="false">
       <el-form label-width="88px">
         <el-form-item label="规则名称"><span class="strong">{{ priceEdit.name }}</span></el-form-item>
-        <el-form-item label="当前单价"><span class="num">{{ priceEdit.basePrice }} {{ priceEdit.unit }}</span></el-form-item>
-        <el-form-item label="调整后"><el-input-number v-model="priceEdit.price" :min="1" :max="999" style="width: 150px" /><span class="hint" style="margin-left: 8px">{{ priceEdit.unit }}</span></el-form-item>
+        <el-form-item label="作业项"><span class="mono">{{ priceEdit.workType === '' ? '—' : priceEdit.workType }}</span></el-form-item>
+        <el-form-item label="当前单价"><span class="num">{{ priceEdit.basePrice }} 元/亩</span></el-form-item>
+        <el-form-item label="调整后"><el-input-number v-model="priceEdit.price" :min="0.01" :step="0.5" :precision="2" style="width: 150px" /><span class="hint" style="margin-left: 8px">元/亩</span></el-form-item>
       </el-form>
       <div class="hint-line"><el-icon :size="13"><Warning /></el-icon><span>单价调整仅影响后续生成的结算单，历史结算单金额不变。</span></div>
       <template #footer><el-button @click="priceOpen = false">取消</el-button><el-button type="primary" @click="savePrice">保存并留痕</el-button></template>
@@ -157,12 +157,12 @@
 
     <el-dialog v-model="addOpen" title="新增单价规则" width="460px" :close-on-click-modal="false">
       <el-form label-width="88px">
-        <el-form-item label="规则名称"><el-input v-model="newRule.name" placeholder="如：旋耕 · 一类地" /></el-form-item>
-        <el-form-item label="作业类型"><el-select v-model="newRule.type" style="width: 100%"><el-option v-for="t in ['旋耕', '收割', '播种', '植保', '深松']" :key="t" :label="t" :value="t" /></el-select></el-form-item>
-        <el-form-item label="地块等级"><el-select v-model="newRule.grade" style="width: 100%"><el-option v-for="g in ['一类', '二类', '三类', '全部']" :key="g" :label="g" :value="g" /></el-select></el-form-item>
-        <el-form-item label="单价"><el-input-number v-model="newRule.price" :min="1" :max="999" style="width: 150px" /><span class="hint" style="margin-left: 8px">元/亩</span></el-form-item>
+        <el-form-item label="规则名称"><el-input v-model="newRule.name" placeholder="如：旋耕 50-100 亩" /></el-form-item>
+        <el-form-item label="作业项 ID"><el-input-number v-model="newRule.workType" :min="1" :controls="false" style="width: 150px" /><span class="hint" style="margin-left: 8px">后端 workType</span></el-form-item>
+        <el-form-item label="面积区间"><el-input-number v-model="newRule.minArea" :min="0" :controls="false" style="width: 110px" /><span class="hint" style="margin: 0 6px">~</span><el-input-number v-model="newRule.maxArea" :min="0" :controls="false" style="width: 110px" /><span class="hint" style="margin-left: 8px">亩</span></el-form-item>
+        <el-form-item label="单价"><el-input-number v-model="newRule.price" :min="0.01" :step="0.5" :precision="2" style="width: 150px" /><span class="hint" style="margin-left: 8px">元/亩</span></el-form-item>
       </el-form>
-      <template #footer><el-button @click="addOpen = false">取消</el-button><el-button type="primary" @click="saveNewRule">保存规则</el-button></template>
+      <template #footer><el-button @click="addOpen = false">取消</el-button><el-button type="primary" :loading="ruleSaving" @click="saveNewRule">保存规则</el-button></template>
     </el-dialog>
 
     <el-drawer v-model="detailOpen" size="720px" :with-header="false">
@@ -174,7 +174,10 @@
       <div v-if="detail">
         <div class="detail-head">
           <div><div class="detail-title">{{ detail.id }}</div><div class="detail-sub">{{ detail.phoneNumber }} · {{ detail.periodStart }} ~ {{ detail.periodEnd }}</div></div>
-          <StatusTag :status="statusLabel(detail.statusRaw)" style="margin-left: auto" />
+          <div style="margin-left: auto; display: flex; gap: 8px; align-items: center">
+            <el-button size="small" :icon="Download" :loading="exportingId === String(detail.raw?.id ?? detail.id)" @click="exportStatement(detail)">导出结算单</el-button>
+            <StatusTag :status="statusLabel(detail.statusRaw)" />
+          </div>
         </div>
         <div class="grid cols-3">
           <div class="mini-metric"><div class="v num">{{ money(detail.area) }}</div><div class="l">作业面积（亩）</div></div>
@@ -220,7 +223,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Lock, MagicStick, Plus, Search, Warning } from '@element-plus/icons-vue'
-import { confirmStatement, generateStatements, getStatement, getStatementItems, listPriceRules, listStatements, updatePriceRule } from '@/services/api'
+import { createPriceRule, confirmStatement, exportSettlementFile, generateStatements, getStatement, getStatementItems, listPriceRules, listStatements, removePriceRules, updatePriceRule } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -250,9 +253,13 @@ const genPeriodType = ref(1)
 const genPeriodStart = ref('')
 const genPeriodEnd = ref('')
 const priceOpen = ref(false)
-const priceEdit = reactive({ id: '', name: '', workType: 0, grade: '', minArea: 0, maxArea: 0, price: 0, basePrice: 0, unit: '元/亩', status: 0 })
+// 与后端 PricingRule 对齐：仅 id / ruleName / workType / unitPrice / minArea / maxArea / status
+const priceEdit = reactive({ id: '', name: '', workType: '', minArea: 0, maxArea: null, price: 0, basePrice: 0, status: 0 })
 const addOpen = ref(false)
-const newRule = reactive({ name: '', workType: '', grade: '一类', minArea: 0, maxArea: 0, price: 45, status: 0 })
+const ruleSaving = ref(false)
+const ruleRemovingId = ref('')
+const exportingId = ref('')
+const newRule = reactive({ name: '', workType: null, minArea: 0, maxArea: null, price: 45, status: 0 })
 const cycle = reactive({ type: '半月', issueDay: 5, payDay: 7, grace: 3 })
 const filters = reactive({ status: '', keyword: '' })
 const statusOptions = [
@@ -447,14 +454,32 @@ async function confirmGenerate() {
   }
 }
 function openEditRule(row) {
-  Object.assign(priceEdit, { id: row.id, name: row.name, workType: row.workType || 0, grade: row.grade || '', minArea: row.minArea || 0, maxArea: row.maxArea || null, price: row.price, basePrice: row.price, unit: row.unit || '元/亩', status: row.status === '停用' ? 1 : 0 })
+  Object.assign(priceEdit, {
+    id: row.id,
+    name: row.name,
+    workType: row.workType,
+    minArea: row.minArea,
+    maxArea: row.maxArea,
+    price: row.unitPrice,
+    basePrice: row.unitPrice,
+    status: row.status === '停用' ? 1 : 0
+  })
   priceOpen.value = true
 }
 async function savePrice() {
   if (!priceEdit.price || priceEdit.price <= 0) return ElMessage.warning('请输入有效单价')
   try { await ElMessageBox.confirm(`将「${priceEdit.name}」单价由 ${priceEdit.basePrice} 调整为 ${priceEdit.price} 元/亩？变更将记录审计日志。`, '确认修改单价', { type: 'warning', confirmButtonText: '确认修改' }) } catch { return }
   try {
-    const res = await updatePriceRule({ id: priceEdit.id, price: Number(priceEdit.price), workType: Number(priceEdit.workType), grade: priceEdit.grade, minArea: Number(priceEdit.minArea || 0), maxArea: priceEdit.maxArea == null ? null : Number(priceEdit.maxArea), status: priceEdit.status })
+    // 请求体字段与后端 PricingRule 一致：ruleName / workType / unitPrice / minArea / maxArea / status
+    const res = await updatePriceRule({
+      id: priceEdit.id,
+      ruleName: priceEdit.name,
+      workType: priceEdit.workType,
+      unitPrice: Number(priceEdit.price),
+      minArea: Number(priceEdit.minArea || 0),
+      maxArea: priceEdit.maxArea === null || priceEdit.maxArea === '' ? null : Number(priceEdit.maxArea),
+      status: priceEdit.status
+    })
     ElMessage.success(res.message)
     priceOpen.value = false
     await loadRules()
@@ -463,14 +488,86 @@ async function savePrice() {
   }
 }
 function openAddRule() {
-  Object.assign(newRule, { name: '', workType: '', grade: '一类', minArea: 0, maxArea: 0, price: 45, status: 0 })
+  Object.assign(newRule, { name: '', workType: null, minArea: 0, maxArea: null, price: 45, status: 0 })
   addOpen.value = true
 }
 async function saveNewRule() {
-  if (!newRule.name.trim() || !newRule.price) return ElMessage.warning('请填写规则名称与单价')
-  // 后端 PricingRuleController 提供 POST 新增，但本轮不动 write 权限和按钮 UI
-  ElMessage.info('后端已提供 POST /pricingRule 新增接口，本轮未启用新增按钮的真实提交。请由 S10 补接。')
-  addOpen.value = false
+  if (ruleSaving.value) return
+  const name = newRule.name.trim()
+  if (!name) return ElMessage.warning('请填写规则名称')
+  if (!newRule.workType || Number(newRule.workType) <= 0) return ElMessage.warning('请填写有效的作业项 ID')
+  if (!newRule.price || Number(newRule.price) <= 0) return ElMessage.warning('请输入有效单价')
+  if (newRule.maxArea !== null && newRule.maxArea !== '' && Number(newRule.maxArea) <= Number(newRule.minArea || 0)) {
+    return ElMessage.warning('面积上限需大于面积下限')
+  }
+  ruleSaving.value = true
+  try {
+    const res = await createPriceRule({
+      ruleName: name,
+      workType: Number(newRule.workType),
+      unitPrice: Number(newRule.price),
+      minArea: Number(newRule.minArea || 0),
+      maxArea: newRule.maxArea,
+      status: 0
+    })
+    ElMessage.success(res.message)
+    addOpen.value = false
+    await loadRules()
+  } catch (error) {
+    const msg = error?.payload?.msg || error?.message || '未知错误'
+    if (/403|无权限|Forbidden|权限/i.test(msg)) {
+      ElMessage.error('当前账号无「新增单价规则」权限（agri:pricingRule:add）：' + msg)
+    } else {
+      ElMessage.error('新增单价规则失败：' + msg)
+    }
+  } finally {
+    ruleSaving.value = false
+  }
+}
+async function removeRule(row) {
+  if (!row?.id || ruleRemovingId.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确认删除单价规则「${row.name}」？后端执行的是物理删除且不可恢复。若只是暂停使用，请改用「编辑 → 状态：停用」。`,
+      '删除单价规则',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  ruleRemovingId.value = row.id
+  try {
+    const res = await removePriceRules(row.id)
+    ElMessage.success(res.message)
+    await loadRules()
+  } catch (error) {
+    const msg = error?.payload?.msg || error?.message || '未知错误'
+    if (/403|无权限|Forbidden|权限/i.test(msg)) ElMessage.error('当前账号无「删除单价规则」权限（agri:pricingRule:remove）：' + msg)
+    else ElMessage.error('删除单价规则失败：' + msg)
+  } finally {
+    ruleRemovingId.value = ''
+  }
+}
+/** 导出后端结算单（Excel 流），文件名优先取 Content-Disposition */
+async function exportStatement(row) {
+  const id = row?.raw?.id ?? row?.id
+  if (!id) return ElMessage.warning('缺少结算单号')
+  if (exportingId.value) return
+  exportingId.value = String(id)
+  try {
+    const { blob, filename } = await exportSettlementFile(id)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+    ElMessage.success('结算单已导出')
+  } catch (error) {
+    const msg = error?.payload?.msg || error?.message || '未知错误'
+    if (/403|无权限|Forbidden|权限/i.test(msg)) ElMessage.error('当前账号无「结算单导出」权限（agri:settlement:export）：' + msg)
+    else ElMessage.error('结算单导出失败：' + msg)
+  } finally {
+    exportingId.value = ''
+  }
 }
 function downloadCsv(rows, filename) {
   const csv = '\uFEFF' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n')

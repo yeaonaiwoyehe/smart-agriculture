@@ -7,6 +7,8 @@ import co.elastic.clients.elasticsearch.core.CountResponse;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.elasticsearch._types.mapping.FieldType;
+import com.agri.cms.ai.client.EmbeddingClient;
+import com.agri.cms.ai.config.DashScopeProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
@@ -38,12 +40,22 @@ public class KnowledgeIndexService {
     /** 单个切片最大字符数 */
     private static final int MAX_CHUNK_CHARS = 400;
 
+    /** 单次批量生成向量的最大条数，控制请求体大小 */
+    private static final int EMBED_BATCH_SIZE = 10;
+
     private final ElasticsearchClient client;
     private final ObjectMapper objectMapper;
+    private final EmbeddingClient embeddingClient;
+    private final DashScopeProperties dashScopeProperties;
 
-    public KnowledgeIndexService(ElasticsearchClient client, ObjectMapper objectMapper) {
+    public KnowledgeIndexService(ElasticsearchClient client,
+                                 ObjectMapper objectMapper,
+                                 EmbeddingClient embeddingClient,
+                                 DashScopeProperties dashScopeProperties) {
         this.client = client;
         this.objectMapper = objectMapper;
+        this.embeddingClient = embeddingClient;
+        this.dashScopeProperties = dashScopeProperties;
     }
 
     /**
@@ -59,6 +71,11 @@ public class KnowledgeIndexService {
                 log.info("[A-08] 知识库启动初始化完成，写入 {} 个切片", loaded);
             } else {
                 log.info("[A-08] 知识库已存在 {} 个切片，跳过初始化", count);
+                // 召回优化：为缺少向量的存量切片自动补全语义向量，已全部具备时直接返回
+                long backfilled = backfillEmbeddings();
+                if (backfilled > 0) {
+                    log.info("[A-08] 启动时自动回填向量 {} 个切片", backfilled);
+                }
             }
         } catch (Exception e) {
             // 知识库初始化失败不阻断主流程，检索时会走兜底
@@ -71,18 +88,28 @@ public class KnowledgeIndexService {
      */
     public void ensureIndex() throws IOException {
         boolean exists = client.indices().exists(e -> e.index(INDEX)).value();
-        if (exists) {
+        if (!exists) {
+            client.indices().create(c -> c.index(INDEX)
+                    .mappings(m -> m
+                            .properties("docId", p -> p.keyword(k -> k))
+                            .properties("title", p -> p.text(t -> t))
+                            .properties("category", p -> p.keyword(k -> k))
+                            .properties("source", p -> p.keyword(k -> k))
+                            .properties("chunkNo", p -> p.integer(i -> i))
+                            .properties("content", p -> p.text(t -> t))
+                            .properties("embedding", p -> p.denseVector(dv -> dv
+                                    .dims(dashScopeProperties.getDimension())
+                                    .index(true)
+                                    .similarity("cosine")))));
+            log.info("[A-08] 创建知识库索引 {}", INDEX);
             return;
         }
-        client.indices().create(c -> c.index(INDEX)
-                .mappings(m -> m
-                        .properties("docId", p -> p.keyword(k -> k))
-                        .properties("title", p -> p.text(t -> t))
-                        .properties("category", p -> p.keyword(k -> k))
-                        .properties("source", p -> p.keyword(k -> k))
-                        .properties("chunkNo", p -> p.integer(i -> i))
-                        .properties("content", p -> p.text(t -> t))));
-        log.info("[A-08] 创建知识库索引 {}", INDEX);
+        // 已存在的旧索引：幂等补上新向量字段，已有该字段时调用无副作用
+        client.indices().putMapping(pm -> pm.index(INDEX)
+                .properties("embedding", p -> p.denseVector(dv -> dv
+                        .dims(dashScopeProperties.getDimension())
+                        .index(true)
+                        .similarity("cosine"))));
     }
 
     /**
@@ -103,8 +130,9 @@ public class KnowledgeIndexService {
      * 批量写入切片，返回写入数量。
      */
     private long bulkIndex(List<KnowledgeDocument> chunks) throws IOException {
+        List<KnowledgeDocument> withVectors = fillEmbeddings(chunks);
         BulkRequest.Builder builder = new BulkRequest.Builder();
-        for (KnowledgeDocument doc : chunks) {
+        for (KnowledgeDocument doc : withVectors) {
             builder.operations(op -> op.index(idx -> idx.index(INDEX).id(doc.id()).document(doc)));
         }
         BulkResponse response = client.bulk(builder.build());
@@ -116,6 +144,90 @@ public class KnowledgeIndexService {
         }
         client.indices().refresh(r -> r.index(INDEX));
         return chunks.size();
+    }
+
+    /**
+     * 增量写入单个知识切片（用于自学习审核入库），不重建整个索引、不影响已有文档。
+     *
+     * @param doc 待写入的知识切片，其 id 作为 ES 文档主键
+     */
+    public void indexDocument(KnowledgeDocument doc) throws IOException {
+        float[] vector = embeddingClient.embed(embeddingText(doc));
+        KnowledgeDocument toIndex = vector == null
+                ? doc
+                : new KnowledgeDocument(doc.id(), doc.docId(), doc.title(), doc.category(),
+                        doc.source(), doc.chunkNo(), doc.content(), vector);
+        client.index(i -> i.index(INDEX).id(toIndex.id()).document(toIndex));
+        client.indices().refresh(r -> r.index(INDEX));
+        log.info("[自学习] 单条知识已增量写入索引 id={} docId={} 向量={}",
+                toIndex.id(), toIndex.docId(), vector != null ? "已生成" : "缺失");
+    }
+
+    /**
+     * 批量为切片填充语义向量，分批调用百炼接口，返回带向量的新列表。
+     * 接口失败的批次对应切片保持原向量（可能为 null），不阻断整体写入。
+     */
+    private List<KnowledgeDocument> fillEmbeddings(List<KnowledgeDocument> chunks) {
+        List<KnowledgeDocument> result = new ArrayList<>(chunks.size());
+        for (int start = 0; start < chunks.size(); start += EMBED_BATCH_SIZE) {
+            int end = Math.min(start + EMBED_BATCH_SIZE, chunks.size());
+            List<KnowledgeDocument> batch = chunks.subList(start, end);
+            List<String> texts = batch.stream().map(this::embeddingText).toList();
+            List<float[]> vectors = embeddingClient.embedBatch(texts);
+            for (int i = 0; i < batch.size(); i++) {
+                KnowledgeDocument doc = batch.get(i);
+                float[] vector = i < vectors.size() ? vectors.get(i) : null;
+                if (vector == null) {
+                    result.add(doc);
+                } else {
+                    result.add(new KnowledgeDocument(doc.id(), doc.docId(), doc.title(),
+                            doc.category(), doc.source(), doc.chunkNo(), doc.content(), vector));
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 生成用于向量化的文本：标题加正文，让语义同时覆盖两者。
+     */
+    private String embeddingText(KnowledgeDocument doc) {
+        String title = doc.title() == null ? "" : doc.title();
+        String content = doc.content() == null ? "" : doc.content();
+        return title.isBlank() ? content : title + "。" + content;
+    }
+
+    /**
+     * 存量数据回填：为缺少向量的切片补生成向量并更新，返回本次回填条数。
+     * 不删除、不重建索引，已有向量的切片保持不变。
+     */
+    public long backfillEmbeddings() throws IOException {
+        ensureIndex();
+        List<KnowledgeDocument> all = listAll();
+        List<KnowledgeDocument> missing = all.stream()
+                .filter(d -> d.embedding() == null || d.embedding().length == 0)
+                .toList();
+        if (missing.isEmpty()) {
+            log.info("[A-08] 存量切片均已含向量，无需回填");
+            return 0;
+        }
+        List<KnowledgeDocument> filled = fillEmbeddings(missing);
+        BulkRequest.Builder builder = new BulkRequest.Builder();
+        for (KnowledgeDocument doc : filled) {
+            if (doc.embedding() != null && doc.embedding().length > 0) {
+                builder.operations(op -> op.index(idx -> idx.index(INDEX).id(doc.id()).document(doc)));
+            }
+        }
+        BulkResponse response = client.bulk(builder.build());
+        if (response.errors()) {
+            response.items().stream()
+                    .filter(item -> item.error() != null)
+                    .forEach(item -> log.error("[A-08] 向量回填失败 id={} 原因={}",
+                            item.id(), item.error().reason()));
+        }
+        client.indices().refresh(r -> r.index(INDEX));
+        log.info("[A-08] 存量向量回填完成，共更新 {} 个切片", filled.size());
+        return filled.size();
     }
 
     /**
@@ -152,7 +264,7 @@ public class KnowledgeIndexService {
             for (int i = 0; i < pieces.size(); i++) {
                 String id = src.docId + "-" + i;
                 result.add(new KnowledgeDocument(id, src.docId, src.title, src.category,
-                        src.source, i, pieces.get(i)));
+                        src.source, i, pieces.get(i), null));
             }
         }
         return result;

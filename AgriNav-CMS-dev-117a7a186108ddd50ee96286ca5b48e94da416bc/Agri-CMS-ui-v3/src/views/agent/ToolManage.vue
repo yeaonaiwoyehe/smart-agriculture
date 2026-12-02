@@ -8,15 +8,21 @@
     >
       <template #actions>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="createOpen = true">新增工具</el-button>
+        <el-tooltip content="后端暂未提供工具配置接口" placement="bottom">
+          <span><el-button type="primary" :icon="Plus" disabled>新增工具</el-button></span>
+        </el-tooltip>
       </template>
     </PageHeader>
 
+    <el-alert type="warning" :closable="false" show-icon class="mt-3"
+      title="后端暂未提供工具配置接口"
+      description="本页不再展示预设工具配置；工具新增、启停、调用测试与日志均待后端接口补充后开放，当前无真实配置数据。" />
+
     <div class="grid cols-4">
-      <StatCard label="工具总数" :value="list.length" unit="个" icon="Tools" foot="覆盖 7 个业务域" />
-      <StatCard label="已启用" :value="enabledCount" unit="个" icon="CircleCheck" tone="blue" foot="所有 Agent 共享" />
-      <StatCard label="今日调用" value="1,826" unit="次" icon="DataLine" :delta="9.4" foot="较昨日" />
-      <StatCard label="平均错误率" value="0.62" unit="%" icon="Warning" tone="amber" foot="T05 派单接口偏高" />
+      <StatCard label="工具配置" :value="list.length" unit="个" icon="Tools" foot="后端未提供配置接口，当前无真实数据" />
+      <StatCard label="已启用" value="—" unit="" icon="CircleCheck" tone="blue" foot="后端无工具启停接口" />
+      <StatCard label="今日调用" value="—" unit="" icon="DataLine" foot="后端无工具调用统计接口" />
+      <StatCard label="平均错误率" value="—" unit="" icon="Warning" tone="amber" foot="后端无工具调用统计接口" />
     </div>
 
     <div class="filter-bar mt-3">
@@ -55,17 +61,11 @@
         <el-table-column prop="scope" label="权限范围" width="90">
           <template #default="{ row }"><span class="tag gray" style="height: 20px">{{ row.scope }}</span></template>
         </el-table-column>
-        <el-table-column prop="calls" label="调用次数" width="90" align="right">
-          <template #default="{ row }"><span class="num">{{ row.calls.toLocaleString() }}</span></template>
-        </el-table-column>
-        <el-table-column prop="errorRate" label="错误率" width="80" align="right">
-          <template #default="{ row }">
-            <span class="num" :style="{ color: row.errorRate > 1.5 ? '#c53030' : 'var(--text-2)' }">{{ row.errorRate }}%</span>
-          </template>
-        </el-table-column>
         <el-table-column label="启用" width="66" align="center">
-          <template #default="{ row }">
-            <el-switch v-model="row.enabled" size="small" @change="toggle(row)" />
+          <template #default>
+            <el-tooltip content="后端无工具启停接口" placement="top">
+              <el-switch :model-value="false" size="small" disabled />
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="150" fixed="right">
@@ -81,29 +81,23 @@
     <el-dialog v-model="testOpen" :title="`调用测试 · ${current?.name}`" width="680px">
       <div class="test-grid">
         <div>
+          <el-alert type="warning" :closable="false" show-icon title="后端暂未提供工具调用测试接口，无法发起真实测试" class="mb-2" />
           <div class="ctx-label">请求参数（JSON）</div>
           <el-input v-model="testParams" type="textarea" :rows="9" class="mono" />
           <div class="hint" style="font-size: 10.5px; margin-top: 5px">请求将携带当前用户身份令牌：{{ store.roleMeta.user }} / {{ store.roleMeta.scope }}</div>
-          <el-button type="primary" size="small" style="margin-top: 10px" :loading="testing" @click="runTest">发起测试</el-button>
+          <el-button type="primary" size="small" style="margin-top: 10px" disabled>发起测试（暂不可用）</el-button>
         </div>
         <div>
           <div class="ctx-label">返回结果</div>
-          <div class="test-result" :class="{ error: testResult && !testResult.ok }">
-            <template v-if="testResult">
-              <div class="test-meta">
-                <span class="tag" :class="testResult.ok ? 'green' : 'red'">{{ testResult.ok ? '200 OK' : testResult.code }}</span>
-                <span class="mono">{{ testResult.latency }} ms</span>
-              </div>
-              <pre>{{ pretty(testResult.response) }}</pre>
-            </template>
-            <div v-else class="empty" style="padding: 30px 10px">尚未发起调用</div>
+          <div class="test-result">
+            <div class="empty" style="padding: 30px 10px">后端暂未提供调用测试接口</div>
           </div>
         </div>
       </div>
     </el-dialog>
 
     <el-drawer v-model="logOpen" :title="`工具调用日志 · ${current?.name}`" size="620px">
-      <el-table :data="toolLogs" size="small">
+      <el-table :data="toolLogs" size="small" empty-text="后端暂无工具调用日志接口">
         <el-table-column prop="at" label="时间" width="120" />
         <el-table-column prop="agent" label="Agent" width="72" />
         <el-table-column prop="user" label="调用人" width="76" />
@@ -117,45 +111,18 @@
       </el-table>
       <div class="hint-line mt-3">
         <el-icon :size="13"><Lock /></el-icon>
-        <span>日志保留 180 天，包含调用人、角色、数据范围与返回码，可用于越权追溯。</span>
+        <span>后端暂未提供工具调用日志接口，暂无可追溯记录。</span>
       </div>
     </el-drawer>
-
-    <el-dialog v-model="createOpen" title="新增工具" width="520px">
-      <el-form label-position="top">
-        <el-form-item label="工具名称"><el-input v-model="newTool.name" /></el-form-item>
-        <el-form-item label="所属模块">
-          <el-select v-model="newTool.module" style="width: 100%">
-            <el-option v-for="m in modules" :key="m" :value="m" :label="m" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="接口地址"><el-input v-model="newTool.endpoint" placeholder="/api/xxx/query" class="mono" /></el-form-item>
-        <el-form-item label="请求方式">
-          <el-radio-group v-model="newTool.method">
-            <el-radio value="GET">GET</el-radio>
-            <el-radio value="POST">POST</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="权限范围">
-          <el-select v-model="newTool.scope" style="width: 100%">
-            <el-option v-for="s in ['本片区', '结算范围', '报表范围', '知识域']" :key="s" :value="s" :label="s" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="createOpen = false">取消</el-button>
-        <el-button type="primary" @click="createTool">创建工具</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores/app'
-import { getTools, testTool, getAgentMonitor } from '@/services/api'
+import { getTools } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -168,16 +135,12 @@ const module = ref('全部')
 const scope = ref('全部')
 const testOpen = ref(false)
 const logOpen = ref(false)
-const createOpen = ref(false)
-const testing = ref(false)
 const current = ref(null)
 const testParams = ref('{}')
-const testResult = ref(null)
-const logs = ref([])
-const newTool = reactive({ name: '', module: '地块管理', endpoint: '', method: 'GET', scope: '本片区' })
+// 后端无工具调用日志接口，日志保持为空，不展示示例记录
+const toolLogs = ref([])
 
 const modules = computed(() => [...new Set(list.value.map((t) => t.module))])
-const enabledCount = computed(() => list.value.filter((t) => t.enabled).length)
 const filtered = computed(() =>
   list.value.filter((t) => {
     const k = keyword.value.trim()
@@ -185,71 +148,23 @@ const filtered = computed(() =>
     return okK && (module.value === '全部' || t.module === module.value) && (scope.value === '全部' || t.scope === scope.value)
   })
 )
-const toolLogs = computed(() =>
-  logs.value.slice(0, 8).map((l, i) => ({
-    at: l.at,
-    agent: l.agent,
-    user: l.user,
-    status: l.result,
-    ms: l.ms,
-    summary: current.value ? `${current.value.params.split(' / ')[0]} = ${['河东片区', 'LD002', 'NJ-002', '2026-11'][i % 4]}` : '-'
-  }))
-)
 
 async function load() {
-  const [t, m] = await Promise.all([getTools(), getAgentMonitor()])
-  list.value = t
-  logs.value = m.logs
+  list.value = await getTools()
 }
 onMounted(load)
 
-const pretty = (v) => (v ? JSON.stringify(v, null, 2) : '')
 function openTest(row) {
   current.value = row
   testParams.value = JSON.stringify({ scope: row.scope, params: row.params.split(' / ') }, null, 2)
-  testResult.value = null
   testOpen.value = true
-}
-async function runTest() {
-  testing.value = true
-  try {
-    testResult.value = await testTool(current.value.id, testParams.value)
-    if (!testResult.value.ok) ElMessage.warning('工具返回异常，已触发异常处理与回滚')
-    else ElMessage.success('调用成功')
-  } finally {
-    testing.value = false
-  }
 }
 function openLogs(row) {
   current.value = row
   logOpen.value = true
 }
-function edit(row) {
-  current.value = row
-  Object.assign(newTool, row)
-  createOpen.value = true
-}
-function toggle(row) {
-  ElMessage.success(`工具 ${row.id} 已${row.enabled ? '启用' : '停用'}，配置已记录审计日志`)
-}
-async function createTool() {
-  if (!newTool.name || !newTool.endpoint) return ElMessage.warning('请填写名称与接口地址')
-  try {
-    await ElMessageBox.confirm('新增工具后需为 Agent 授权才能调用，是否继续？', '新增工具', { type: 'info' })
-    list.value.push({
-      id: `T${String(list.value.length + 1).padStart(2, '0')}`,
-      ...newTool,
-      params: '待定义',
-      result: '待定义',
-      enabled: false,
-      calls: 0,
-      errorRate: 0,
-      desc: '新建工具',
-      updatedAt: '2026-11-23 10:20'
-    })
-    createOpen.value = false
-    ElMessage.success('工具已创建，默认停用')
-  } catch {}
+function edit() {
+  ElMessage.warning('后端暂未提供工具配置接口，无法编辑工具')
 }
 </script>
 

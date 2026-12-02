@@ -12,11 +12,15 @@
       </template>
     </PageHeader>
 
+    <el-alert type="warning" :closable="false" show-icon class="mt-3"
+      title="后端暂未提供 Agent / 工具配置接口"
+      description="本页不再展示预设 Agent 与工具；智能体列表为空时以默认身份对话，配置与会话统计待后端接口补充后开放。" />
+
     <div class="grid cols-4">
-      <StatCard label="可用 Agent" :value="agents.length" unit="个" icon="Cpu" foot="1 个灰度中" />
-      <StatCard label="今日会话" value="128" unit="次" icon="ChatDotRound" :delta="18.2" foot="较昨日" />
-      <StatCard label="工具调用" value="1,826" unit="次" icon="Tools" tone="blue" :delta="9.4" foot="成功率 98.2%" />
-      <StatCard label="待人工确认" value="3" unit="项" icon="Warning" tone="amber" foot="派单 2 · 复核 1" />
+      <StatCard label="Agent 配置" :value="agents.length" unit="个" icon="Cpu" foot="后端未提供配置接口，当前无真实数据" />
+      <StatCard label="今日会话" value="—" unit="" icon="ChatDotRound" foot="暂无会话统计接口" />
+      <StatCard label="工具调用" value="—" unit="" icon="Tools" tone="blue" foot="暂无工具调用统计接口" />
+      <StatCard label="待人工确认" value="—" unit="" icon="Warning" tone="amber" foot="暂无统计接口" />
     </div>
 
     <div class="workbench mt-3">
@@ -58,7 +62,7 @@
           </div>
         </div>
         <div class="chat-card-body">
-          <AgentChat ref="chatRef" :key="activeId" :agent-id="activeId" />
+          <AgentChat ref="chatRef" :key="activeId" :agent-id="activeId" @conversation-change="onConversationChange" />
         </div>
       </section>
 
@@ -84,36 +88,49 @@
             <li>回答可追溯至业务记录或制度条款</li>
           </ul>
         </div>
-        <div class="ctx-block" style="flex: 1; min-height: 0">
-          <div class="ctx-label">最近会话</div>
-          <div v-for="s in sessions" :key="s.id" class="session-row" @click="openSession(s)">
-            <div class="session-title">{{ s.title }}</div>
-            <div class="session-meta">{{ s.agent }} · {{ s.user }} · {{ s.at.slice(5, 16) }}</div>
+        <div class="ctx-block" style="flex: 1; min-height: 0; display: flex; flex-direction: column">
+          <div class="ctx-label">会话历史{{ historyEnabled && history.total ? `（${history.total}）` : '' }}</div>
+          <div v-if="!historyEnabled" class="hint" style="font-size: 11px; padding: 8px 0">
+            会话历史需后端确认会话归属鉴权后开启（VITE_APP_AGENT_HISTORY_ENABLED），当前不发起请求。
           </div>
+          <template v-else>
+            <div v-if="history.loading" class="hint" style="font-size: 11px; padding: 8px 0">加载中…</div>
+            <div v-else-if="history.error" class="hint" style="font-size: 11px; padding: 8px 0; color: #a33a2c">
+              {{ history.error }}
+              <el-button link size="small" @click="loadSessions(true)">重试</el-button>
+            </div>
+            <div v-else-if="!history.rows.length" class="hint" style="font-size: 11px; padding: 8px 0">暂无历史会话</div>
+            <template v-else>
+              <div
+                v-for="s in history.rows"
+                :key="s.id"
+                class="session-row"
+                :class="{ active: s.id === activeSessionId, loading: s.id === sessionLoadingId }"
+                @click="openSession(s)"
+              >
+                <div class="session-title">{{ s.title }}</div>
+                <div class="session-meta">
+                  {{ s.side || '—' }} · {{ s.messageCount === null ? '—' : s.messageCount }} 条 ·
+                  {{ (s.lastMessageTime || s.createTime || '').slice(5, 16) }}
+                </div>
+              </div>
+              <div v-if="history.rows.length < history.total" class="load-more" @click="loadMore">
+                加载更多（{{ history.rows.length }}/{{ history.total }}）
+              </div>
+            </template>
+          </template>
         </div>
       </aside>
     </div>
-
-    <el-dialog v-model="sessionOpen" :title="sessionDetail?.title" width="640px">
-      <div v-if="sessionDetail" class="session-dialog">
-        <div class="hint" style="font-size: 11px; margin-bottom: 10px">
-          {{ sessionDetail.agent }} · {{ sessionDetail.user }} · {{ sessionDetail.at }} · {{ sessionDetail.turns }} 轮
-        </div>
-        <div v-for="(m, i) in sessionDetail.messages" :key="i" class="msg" :class="m.role" style="margin-bottom: 10px">
-          <div class="msg-avatar">{{ m.role === 'user' ? '我' : 'AI' }}</div>
-          <div class="msg-body"><div class="bubble">{{ m.text }}</div></div>
-        </div>
-      </div>
-    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { Plus, Refresh, Delete } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores/app'
-import { getAgents, getTools, getCockpitSessions } from '@/services/api'
+import { getAgents, getTools, listAgentConversations, getAgentConversation, classifyApiError } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import AgentChat from '@/components/AgentChat.vue'
@@ -121,37 +138,85 @@ import AgentChat from '@/components/AgentChat.vue'
 const store = useAppStore()
 const agents = ref([])
 const tools = ref([])
-const sessions = ref([])
 const activeId = ref('MA-01')
 const chatRef = ref(null)
-const sessionOpen = ref(false)
-const sessionDetail = ref(null)
+
+// 会话历史开关：后端会话归属鉴权未确认前默认关闭，关闭时不发起任何 /agent/conversation 请求
+const historyEnabled = String(
+  import.meta.env.VITE_APP_AGENT_HISTORY_ENABLED || import.meta.env.VITE_APP_LLM_ROUTE_ENABLED || ''
+).toLowerCase() === 'true'
+const history = reactive({ rows: [], total: 0, loading: false, error: '', pageNum: 1, pageSize: 10 })
+const activeSessionId = ref(null)
+const sessionLoadingId = ref('')
 
 const active = computed(() => agents.value.find((a) => a.id === activeId.value))
 const activeTools = computed(() => tools.value.filter((t) => active.value?.tools.includes(t.id)))
 
+async function loadSessions(reset = true) {
+  if (!historyEnabled) return
+  if (reset) {
+    history.pageNum = 1
+    history.rows = []
+  }
+  history.loading = true
+  history.error = ''
+  try {
+    const res = await listAgentConversations({ pageNum: history.pageNum, pageSize: history.pageSize, side: 'ma' })
+    history.rows = reset ? res.rows : [...history.rows, ...res.rows]
+    history.total = res.total
+  } catch (err) {
+    history.error = classifyApiError(err).message || '会话列表加载失败'
+    if (reset) history.rows = []
+  } finally {
+    history.loading = false
+  }
+}
+
+function loadMore() {
+  if (history.loading || history.rows.length >= history.total) return
+  history.pageNum += 1
+  loadSessions(false)
+}
+
 async function load() {
-  const [a, t, s] = await Promise.all([getAgents(), getTools(), getCockpitSessions()])
+  const [a, t] = await Promise.all([getAgents(), getTools()])
   agents.value = a
   tools.value = t
-  sessions.value = s
+  await loadSessions(true)
 }
 onMounted(load)
 
 function reload() {
   load()
-  ElMessage.success('Agent 列表与会话上下文已刷新')
+  if (!historyEnabled) ElMessage.info('会话历史默认关闭，未发起会话请求')
 }
 function newSession() {
-  resetChat()
-  ElMessage.success('已创建新会话，上下文已隔离')
+  chatRef.value?.newSession()
+  activeSessionId.value = null
+  ElMessage.success('已开始新会话，上一会话记录保留在历史列表中')
 }
 function resetChat() {
-  chatRef.value?.reset()
+  newSession()
 }
-function openSession(s) {
-  sessionDetail.value = s
-  sessionOpen.value = true
+async function openSession(s) {
+  if (!s?.id) return
+  sessionLoadingId.value = s.id
+  try {
+    const res = await getAgentConversation(s.id)
+    if (!res.conversation) throw new Error('会话不存在或已被清理')
+    activeSessionId.value = res.conversation.id
+    chatRef.value?.loadConversation({ id: res.conversation.id, messages: res.messages })
+    if (!res.messages.length) ElMessage.info('该会话暂无消息记录')
+  } catch (err) {
+    ElMessage.error(classifyApiError(err).message || '会话详情加载失败')
+  } finally {
+    sessionLoadingId.value = ''
+  }
+}
+// AgentChat 在拿到/清空 conversationId 时通知父组件，用于高亮与刷新列表
+function onConversationChange(id) {
+  activeSessionId.value = id || null
+  if (id && historyEnabled) loadSessions(true)
 }
 </script>
 
@@ -294,6 +359,26 @@ function openSession(s) {
 }
 .session-row:hover {
   background: var(--surface-2);
+}
+.session-row.active {
+  background: var(--brand-50);
+  border-left: 2px solid var(--brand-500, #1fae6b);
+}
+.session-row.loading {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.load-more {
+  margin-top: 6px;
+  padding: 5px 0;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--brand-600);
+  cursor: pointer;
+  border-top: 1px dashed var(--border);
+}
+.load-more:hover {
+  text-decoration: underline;
 }
 .session-title {
   font-size: 11.5px;

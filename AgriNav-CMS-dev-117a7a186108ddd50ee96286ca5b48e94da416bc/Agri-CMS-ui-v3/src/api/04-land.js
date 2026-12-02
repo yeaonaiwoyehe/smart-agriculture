@@ -22,6 +22,9 @@ export const getLandPlotGroups = (...args) => get('/landPlot/groups', ...args)
 export const postLandPlotGroups = (...args) => post('/landPlot/groups', ...args)
 export const putLandPlotGroupsAssignment = (...args) => put('/landPlot/groups/assignment', ...args)
 export const getLandPlotGroupsAssignments = (...args) => get('/landPlot/groups/assignments', ...args)
+// B-09 地块边界判断与裁剪：均为只读，后端在 Service 内按 userId/username 做归属校验
+export const getLandPlotBoundaryCheck = (...args) => get('/landPlot/boundary/check', ...args)
+export const postLandPlotBoundaryClip = (...args) => post('/landPlot/boundary/clip', ...args)
 export const getLandPlotHeatmap = (...args) => get('/landPlot/heatmap', ...args)
 export const getLandPlotHistory = (...args) => get('/landPlot/history', ...args)
 export const postLandPlotImportGeojson = (...args) => post('/landPlot/import/geojson', ...args)
@@ -54,6 +57,8 @@ export const landApi = {
   postLandPlotGroups,
   putLandPlotGroupsAssignment,
   getLandPlotGroupsAssignments,
+  getLandPlotBoundaryCheck,
+  postLandPlotBoundaryClip,
   getLandPlotHeatmap,
   getLandPlotHistory,
   postLandPlotImportGeojson,

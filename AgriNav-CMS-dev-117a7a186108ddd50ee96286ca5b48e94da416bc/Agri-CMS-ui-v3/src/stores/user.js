@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { login as loginApi, getInfo as getInfoApi, logout as logoutApi } from '@/api/login'
 import { getToken, setToken } from '@/utils/auth'
 import defaultAvatar from '@/assets/images/profile.jpg'
+import { authTrace } from '@/utils/authTrace'
 
 // 并发退出只发一次 /logout，但所有调用方都等待同一个 Promise。
 let logoutPromise = null
@@ -33,29 +34,29 @@ export const useUserStore = defineStore('user', {
   actions: {
     // 真实登录：POST /login?phoneNumber=&captcha=，Token 在响应顶层 token。
     async login(phoneNumber, captcha) {
-      console.debug('[AUTH-TRACE] userStore.login: ENTER')
-      console.debug('[AUTH-TRACE] userStore.login: BEFORE loginApi')
+      if (authTrace) authTrace('[AUTH-TRACE] userStore.login: ENTER')
+      if (authTrace) authTrace('[AUTH-TRACE] userStore.login: BEFORE loginApi')
       const res = await loginApi(phoneNumber, captcha)
-      console.debug('[AUTH-TRACE] userStore.login: AFTER loginApi', 'hasRes=', !!res, 'hasToken=', !!res?.token)
+      if (authTrace) authTrace('[AUTH-TRACE] userStore.login: AFTER loginApi', 'hasRes=', !!res, 'hasToken=', !!res?.token)
       const token = res?.token
       if (!token) {
-        console.debug('[AUTH-TRACE] userStore.login: NO TOKEN in response -> throw')
+        if (authTrace) authTrace('[AUTH-TRACE] userStore.login: NO TOKEN in response -> throw')
         const err = new Error('登录响应未返回 token')
         err.payload = res
         throw err
       }
       setToken(token)
       this.token = token
-      console.debug('[AUTH-TRACE] userStore.login: AFTER setToken', 'tokenStored=', !!this.token)
+      if (authTrace) authTrace('[AUTH-TRACE] userStore.login: AFTER setToken', 'tokenStored=', !!this.token)
       return res
     },
 
     // 真实用户信息：GET /getInfo，字段为 user / roles / permissions / departmentNames。
     async getInfo() {
-      console.debug('[AUTH-TRACE] userStore.getInfo: ENTER')
-      console.debug('[AUTH-TRACE] userStore.getInfo: BEFORE getInfoApi')
+      if (authTrace) authTrace('[AUTH-TRACE] userStore.getInfo: ENTER')
+      if (authTrace) authTrace('[AUTH-TRACE] userStore.getInfo: BEFORE getInfoApi')
       const res = await getInfoApi()
-      console.debug('[AUTH-TRACE] userStore.getInfo: AFTER getInfoApi', 'hasRes=', !!res, 'hasUser=', !!res?.user, 'rolesIsArray=', Array.isArray(res?.roles))
+      if (authTrace) authTrace('[AUTH-TRACE] userStore.getInfo: AFTER getInfoApi', 'hasRes=', !!res, 'hasUser=', !!res?.user, 'rolesIsArray=', Array.isArray(res?.roles))
       const user = pickSafeUser(res?.user)
       this.user = user
       this.userId = user.userId ?? null
@@ -65,7 +66,7 @@ export const useUserStore = defineStore('user', {
       this.permissions = Array.isArray(res?.permissions) ? res.permissions : []
       this.departmentNames = Array.isArray(res?.departmentNames) ? res.departmentNames : []
       this.loaded = true
-      console.debug('[AUTH-TRACE] userStore.getInfo: DONE', 'loaded=', this.loaded, 'rolesLen=', this.roles.length)
+      if (authTrace) authTrace('[AUTH-TRACE] userStore.getInfo: DONE', 'loaded=', this.loaded, 'rolesLen=', this.roles.length)
       return res
     },
 

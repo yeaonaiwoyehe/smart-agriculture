@@ -11,17 +11,23 @@
           <el-option v-for="f in flows" :key="f.id" :value="f.id" :label="`${f.id} · ${f.name}`" />
         </el-select>
         <el-button :icon="RefreshLeft" @click="reset">复位</el-button>
-        <el-button :icon="VideoPlay" :loading="running" @click="runFlow">运行演示</el-button>
+        <el-tooltip content="后端暂未提供工作流执行接口" placement="bottom">
+          <span><el-button :icon="VideoPlay" disabled>运行（暂不可用）</el-button></span>
+        </el-tooltip>
         <el-button type="primary" @click="save">保存并发布</el-button>
       </template>
     </PageHeader>
+
+    <el-alert type="warning" :closable="false" show-icon class="mt-3"
+      title="后端暂未提供工作流配置接口"
+      description="本页不再展示预设工作流；保存、发布与运行均待后端接口补充后开放，当前无可编辑的真实流程。" />
 
     <div class="flow-meta">
       <span class="tag green">{{ currentFlow?.agent }}</span>
       <span class="hint">{{ currentFlow?.desc }}</span>
       <span class="flow-stat"><b class="num">{{ nodes.length }}</b> 节点</span>
       <span class="flow-stat"><b class="num">{{ edges.length }}</b> 连线</span>
-      <span class="flow-stat"><b class="num">{{ currentFlow?.runs }}</b> 次运行 · 成功率 {{ currentFlow?.successRate }}%</span>
+      <span class="flow-stat">运行统计：暂未提供（后端无工作流执行接口）</span>
     </div>
 
     <div class="flow-shell mt-2">
@@ -121,16 +127,8 @@
       </aside>
     </div>
 
-    <PanelCard title="运行日志" sub="演示执行按节点顺序高亮，真实执行由 LangGraph 驱动" class="mt-3">
-      <div v-if="runLogs.length === 0" class="empty" style="padding: 18px">点击右上角「运行演示」查看执行过程</div>
-      <div v-else class="run-log">
-        <div v-for="(l, i) in runLogs" :key="i" class="run-row">
-          <span class="run-time mono">{{ l.time }}</span>
-          <span class="tag no-dot" :class="l.tone" style="height: 19px; font-size: 10px">{{ l.kind }}</span>
-          <span class="run-text">{{ l.text }}</span>
-          <span class="run-status" :class="l.status === '成功' ? 'ok' : 'pending'">{{ l.status }}</span>
-        </div>
-      </div>
+    <PanelCard title="运行日志" sub="后端暂未提供工作流执行接口" class="mt-3">
+      <div class="empty" style="padding: 18px">暂无可展示的执行日志：后端暂未提供工作流执行接口，不会生成本地模拟执行过程。</div>
     </PanelCard>
   </div>
 </template>
@@ -272,12 +270,12 @@ function reset() {
 }
 async function save() {
   try {
-    await ElMessageBox.confirm('保存后将立即发布到线上工作流，是否继续？', '发布工作流', { type: 'warning', confirmButtonText: '保存并发布' })
-    const res = await saveWorkflow({ ...currentFlow.value, nodes: nodes.value, edges: edges.value })
-    const idx = flows.value.findIndex((f) => f.id === currentId.value)
-    if (idx >= 0) flows.value[idx] = { ...flows.value[idx], nodes: nodes.value, edges: edges.value }
-    ElMessage.success(res.message)
-  } catch {}
+    await ElMessageBox.confirm('后端暂未提供工作流保存接口，本次修改不会被保存，是否继续？', '保存并发布', { type: 'warning', confirmButtonText: '继续尝试' })
+    await saveWorkflow({ ...currentFlow.value, nodes: nodes.value, edges: edges.value })
+    ElMessage.warning('后端暂未提供工作流保存接口，本次修改未保存、未发布')
+  } catch (err) {
+    if (err !== 'cancel' && err !== 'close') ElMessage.error(err?.message || '保存失败：后端暂未提供工作流接口')
+  }
 }
 
 function clearTimers() {
@@ -290,50 +288,6 @@ function resetRun() {
   runningId.value = ''
   doneIds.value = []
   runLogs.value = []
-}
-function buildPath() {
-  const start = nodes.value.find((n) => n.type === 'start')
-  if (!start) return []
-  const path = [start.id]
-  let cur = start.id
-  const guard = new Set([cur])
-  for (let i = 0; i < 20; i++) {
-    const next = edges.value.find(([a]) => a === cur)
-    if (!next || guard.has(next[1])) break
-    cur = next[1]
-    guard.add(cur)
-    path.push(cur)
-  }
-  return path
-}
-function runFlow() {
-  resetRun()
-  const path = buildPath()
-  if (!path.length) return ElMessage.warning('流程缺少开始节点')
-  running.value = true
-  let t = 0
-  path.forEach((id, i) => {
-    const n = nodes.value.find((x) => x.id === id)
-    timers.push(
-      setTimeout(() => {
-        if (i > 0) doneIds.value.push(path[i - 1])
-        runningId.value = id
-        runLogs.value.unshift({
-          time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-          kind: typeLabel(n.type),
-          tone: n.type === 'approval' ? 'amber' : n.type === 'condition' ? 'blue' : 'green',
-          text: n.name,
-          status: i === path.length - 1 ? '成功' : '完成'
-        })
-        if (i === path.length - 1) {
-          doneIds.value.push(id)
-          runningId.value = ''
-          running.value = false
-          ElMessage.success('演示执行完成：结果已输出，未写入正式业务数据')
-        }
-      }, (t += 620))
-    )
-  })
 }
 onBeforeUnmount(() => {
   clearTimers()

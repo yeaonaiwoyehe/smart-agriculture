@@ -35,30 +35,38 @@
           >
             <el-icon class="nav-icon" :size="16"><component :is="icons[item.icon]" /></el-icon>
             <span class="nav-label">{{ item.title }}</span>
-            <span v-if="badges[item.key]" class="nav-badge">{{ badges[item.key] }}</span>
           </router-link>
         </div>
       </div>
     </nav>
 
     <div class="sidebar-foot">
-      <el-dropdown trigger="click" placement="top-start" @command="changeRole">
+      <!-- 角色展示切换仅用于开发预览；生产环境只展示当前账号真实角色与数据范围 -->
+      <el-dropdown v-if="roleSwitcherEnabled" trigger="click" placement="top-start" @command="changeRole">
         <div class="role-card">
           <div class="role-avatar">{{ roleMeta.user.slice(0, 1) }}</div>
           <div class="role-info">
             <div class="role-name">{{ roleMeta.user }} · {{ roleMeta.short }}</div>
-            <div class="role-scope">{{ roleMeta.scope }}</div>
+            <div class="role-scope">预览 · {{ roleMeta.scope }}</div>
           </div>
           <el-icon v-if="!collapsed" :size="12" style="margin-left: auto; opacity: 0.6"><ArrowUp /></el-icon>
         </div>
         <template #dropdown>
           <el-dropdown-menu>
+            <el-dropdown-item disabled>仅预览界面角色，不影响真实账号权限与数据范围</el-dropdown-item>
             <el-dropdown-item v-for="r in roleOptions" :key="r.value" :command="r.value">
               {{ r.name }} · {{ r.scope }}
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+      <div v-else class="role-card">
+        <div class="role-avatar">{{ roleMeta.user.slice(0, 1) }}</div>
+        <div class="role-info">
+          <div class="role-name">{{ roleMeta.user }} · {{ roleMeta.short }}</div>
+          <div class="role-scope">数据范围 · {{ roleMeta.scope }}</div>
+        </div>
+      </div>
     </div>
   </aside>
 </template>
@@ -74,8 +82,10 @@ import { menuGroups } from '@/router'
 
 const store = useAppStore()
 const route = useRoute()
-const { sidebarCollapsed: collapsed, navBadges: badges, roleMeta } = storeToRefs(store)
+const { sidebarCollapsed: collapsed, roleMeta } = storeToRefs(store)
 const roleOptions = computed(() => store.roleOptions)
+// 仅开发环境可见角色预览切换器
+const roleSwitcherEnabled = import.meta.env.DEV
 const icons = Icons
 
 /* ---------------------------------------------------------------
@@ -143,8 +153,9 @@ function toggleGroup(label) {
 
 function changeRole(role) {
   if (role === store.role) return
+  // 仅切换界面预览角色，不修改 Token、后端角色或真实数据范围
   store.setRole(role)
-  ElMessage.success(`已切换为「${store.roleMeta.name}」，数据范围：${store.roleMeta.scope}`)
+  ElMessage.info(`已切换界面预览角色：${store.roleMeta.name}（不影响真实账号权限与数据范围）`)
 }
 </script>
 

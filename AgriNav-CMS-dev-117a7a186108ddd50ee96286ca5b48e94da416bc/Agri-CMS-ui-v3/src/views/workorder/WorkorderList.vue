@@ -2,23 +2,31 @@
   <div class="page" v-loading="loading">
     <PageHeader title="轨迹与面积核算" code="MP-03" group="业务管理" desc="轨迹裁剪 · 有效面积 · 异常可追溯：基于 GPS 轨迹、地块边界与核算规则生成作业单，异常点位可定位回放并提交人工复核。">
       <template #actions>
-        <el-button v-if="demoAvailable" :loading="demoLoading" :icon="VideoPlay" @click="openDemo">查看演示轨迹</el-button>
         <el-button :icon="Download" @click="exportCsv">导出核算清单</el-button>
         <el-button type="primary" :icon="MagicStick" @click="openAiReview">异常研判</el-button>
       </template>
     </PageHeader>
 
+    <el-alert v-if="loadError" :type="alertType" :closable="false" show-icon class="mt-3" :title="loadError.message">
+      <template #default><el-button size="small" type="primary" @click="reload">重试</el-button></template>
+    </el-alert>
+    <el-alert v-if="!loadError && reviewError" type="warning" :closable="false" show-icon class="mt-3"
+      title="复核申请加载失败，待复核与复核覆盖率暂不可用" :description="reviewError.message" />
+    <el-alert v-if="!loadError && trajectoryTruncated" type="warning" :closable="false" show-icon class="mt-3"
+      title="有效轨迹未完整加载，以下统计仅基于已加载部分"
+      :description="`后端总数 ${trajectoryTotal} 条，已加载 ${allRows.length} 条`" />
+
     <div class="grid cols-4">
-      <StatCard label="有效轨迹总数" :value="stats.total" unit="条" icon="Tickets" :foot="`来自有效轨迹接口，非作业单 · ${displayDistrictCount} 个片区`" />
-      <StatCard label="未终审轨迹" :value="stats.pending" unit="单" icon="DataLine" tone="amber" foot="无终审结果的有效轨迹数" />
-      <StatCard label="待队长初核" :value="stats.review" unit="单" icon="View" tone="blue" foot="含待初核与已通过初核的复核申请" />
-      <StatCard label="已驳回复核" :value="stats.abnormal" unit="单" icon="Warning" tone="red" foot="含初核驳回与终审驳回" />
+      <StatCard label="有效轨迹总数" :value="loadError ? '—' : stats.total" unit="条" icon="Tickets" :foot="`来自有效轨迹接口，非作业单 · ${displayDistrictCount} 个片区`" />
+      <StatCard label="未终审轨迹" :value="loadError || reviewError ? '—' : stats.pending" unit="单" icon="DataLine" tone="amber" foot="无终审结果的有效轨迹数" />
+      <StatCard label="待队长初核" :value="loadError || reviewError ? '—' : stats.review" unit="单" icon="View" tone="blue" foot="含待初核与已通过初核的复核申请" />
+      <StatCard label="已驳回复核" :value="loadError || reviewError ? '—' : stats.abnormal" unit="单" icon="Warning" tone="red" foot="含初核驳回与终审驳回" />
     </div>
 
     <div class="card compact-stats mt-3">
-      <div class="cs-item"><span class="l">轨迹面积合计</span><b class="num">{{ stats.effective }} <small>亩</small></b></div>
-      <div class="cs-item"><span class="l">作业时长合计</span><b class="num">{{ formatTotalDuration }} <small>h</small></b></div>
-      <div class="cs-item"><span class="l">复核覆盖率</span><b class="num">{{ reviewCoverage }}</b></div>
+      <div class="cs-item"><span class="l">轨迹面积合计</span><b class="num">{{ loadError ? '—' : stats.effective }} <small>亩</small></b></div>
+      <div class="cs-item"><span class="l">作业时长合计</span><b class="num">{{ loadError ? '—' : formatTotalDuration }} <small>h</small></b></div>
+      <div class="cs-item"><span class="l">复核覆盖率</span><b class="num">{{ loadError || reviewError ? '—' : reviewCoverage }}</b></div>
     </div>
 
     <div class="filter-bar mt-3">
@@ -35,7 +43,12 @@
 
     <PanelCard title="作业单核算列表" sub="差异率 =（GPS 面积 − 有效面积）/ GPS 面积 · 点击单号查看轨迹回放">
       <template #extra><span class="tag no-dot gray">按开始时间倒序</span></template>
-      <el-table :data="paged" size="small" row-key="id" style="width: 100%" :row-class-name="rowClassName">
+      <div v-if="loadError" class="list-state">
+        <el-empty :description="loadError.message">
+          <el-button type="primary" @click="reload">重新加载</el-button>
+        </el-empty>
+      </div>
+      <el-table v-show="!loadError" :data="paged" size="small" row-key="id" style="width: 100%" :row-class-name="rowClassName" empty-text="暂无有效轨迹数据">
         <el-table-column label="作业单号" width="138"><template #default="{ row }"><span class="table-link mono" style="font-size: 10.5px" @click="openDetail(row)">{{ row.id }}</span></template></el-table-column>
         <el-table-column label="地块" min-width="112"><template #default="{ row }"><div class="cell-main">{{ row.landName }}</div><div class="cell-sub">{{ row.district }} · {{ row.crop }}</div></template></el-table-column>
         <el-table-column label="机手" width="68"><template #default="{ row }"><span class="cell-main">{{ row.operatorName }}</span></template></el-table-column>
@@ -54,7 +67,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="filtered.length" layout="total, prev, pager, next" background />
+      <el-pagination v-show="!loadError" v-model:current-page="page" :page-size="pageSize" :total="filtered.length" layout="total, prev, pager, next" background />
     </PanelCard>
 
     <el-drawer v-model="detailVisible" title="作业单详情" size="76%">
@@ -66,8 +79,7 @@
           </div>
           <div style="margin-left: auto; display: flex; gap: 6px; align-items: center">
             <span v-if="(detail.anomalies || []).length" class="tag red">{{ detail.anomalies.length }} 项异常</span>
-            <span v-if="detail.isDemo" class="tag amber no-dot">演示数据</span>
-            <StatusTag v-else :status="webStatus(detail)" />
+            <StatusTag :status="webStatus(detail)" />
           </div>
         </div>
 
@@ -80,7 +92,7 @@
 
         <div class="wo-body">
           <div v-if="displayTrack.length" class="wo-left">
-            <FarmMap :lands="landShape" :active-track="mapTrack" :break-before="detail.breakBefore" :play-index="playIndex" :anomalies="displayAnomalies" :selected-land="detail.landId" :height="352" :show-legend="false" :live="detail.isDemo ? '' : '轨迹回放'" />
+            <FarmMap :lands="landShape" :active-track="mapTrack" :break-before="detail.breakBefore" :play-index="playIndex" :anomalies="displayAnomalies" :selected-land="detail.landId" :height="352" :show-legend="false" live="轨迹回放" />
             <div class="play-bar">
               <el-button :icon="playing ? VideoPause : VideoPlay" type="primary" circle size="small" @click="togglePlay" />
               <div class="seg">
@@ -88,13 +100,12 @@
               </div>
               <el-slider v-model="playIndex" :min="0" :max="maxIndex" :show-tooltip="false" size="small" class="grow" @input="stopPlay" />
               <div class="play-info"><span class="mono">{{ displayTrack.length ? playIndex + 1 : 0 }} / {{ displayTrack.length }} 点</span><span class="hint">{{ pointTime }}</span></div>
-              <div v-if="!detail.isDemo" class="filter-switch"><span class="hint">轨迹滤波</span><el-switch v-model="filterOn" size="small" @change="onFilterChange" /><span v-if="filterOn" class="tag amber no-dot">滤波后 {{ displayTrack.length }} 点</span></div>
+              <div class="filter-switch"><span class="hint">轨迹滤波</span><el-switch v-model="filterOn" size="small" @change="onFilterChange" /><span v-if="filterOn" class="tag amber no-dot">滤波后 {{ displayTrack.length }} 点</span></div>
+              <el-button size="small" :loading="replayLoading" @click="loadEffectiveReplay">有效轨迹回放</el-button>
             </div>
           </div>
           <div v-else class="trajectory-empty">
-            <el-empty :image-size="80" description="这条记录未返回可回放的轨迹点">
-              <el-button v-if="demoAvailable" :loading="demoLoading" @click="openDemo">查看演示轨迹</el-button>
-            </el-empty>
+            <el-empty :image-size="80" description="这条记录未返回可回放的轨迹点" />
           </div>
 
           <div class="wo-right">
@@ -106,20 +117,66 @@
                 <div class="formula">
                   <div class="formula-title">面积关系说明</div>
                   <div class="mono">轨迹面积 {{ fmtMu(detail.gpsArea) }} · 地块面积 {{ fmtMu(detail.landArea) }} · 有效作业面积 {{ fmtMu(detail.effectiveArea) }}</div>
-                  <div class="hint">{{ detail.isDemo ? '面积由 B-10 根据合成轨迹和 3 米幅宽计算。回放保留漏采断点，跳点可单独定位。' : '“—”表示接口未提供该字段，0 表示接口返回的实际记录值。' }}</div>
+                  <div class="hint">“—”表示接口未提供该字段，0 表示接口返回的实际记录值。</div>
+                </div>
+                <div class="formula" style="margin-top: 10px">
+                  <div class="formula-title">幅宽核算（只读）</div>
+                  <div class="acct-actions">
+                    <span class="hint">幅宽</span>
+                    <el-input-number v-model="acctWidth" :min="1" :max="2000" size="small" style="width: 110px" />
+                    <span class="hint">厘米</span>
+                    <el-button size="small" :loading="acctLoading" @click="runPreview">试算</el-button>
+                    <el-button size="small" :loading="acctLoading" @click="runArchived">按归档重算</el-button>
+                  </div>
+                  <el-alert v-if="acctError" type="error" :closable="false" show-icon :title="acctError" style="margin-top: 8px" />
+                  <div v-else-if="acctResult" class="acct-result">
+                    <div class="acct-tag" :class="acctResult.preview ? 'amber' : 'blue'">
+                      {{ acctResult.preview ? '预览试算 · 不回填正式面积' : '归档重算 · 只读，不回填历史面积' }}
+                    </div>
+                    <div class="calc-list" style="margin-top: 6px">
+                      <div class="calc-row"><span>有效面积</span><b class="num">{{ acctResult.effectiveAreaMu == null ? '—' : `${acctResult.effectiveAreaMu} 亩` }}</b></div>
+                      <div class="calc-row"><span>轨迹长度</span><b class="num">{{ acctResult.travelLengthMetres == null ? '—' : `${acctResult.travelLengthMetres} m` }}</b></div>
+                      <div class="calc-row"><span>重叠扣减</span><b class="num">{{ acctResult.overlapDeductionSquareMetres == null ? '—' : `${acctResult.overlapDeductionSquareMetres} ㎡` }}</b></div>
+                      <div class="calc-row"><span>外扩扣减</span><b class="num">{{ acctResult.outsideDeductionSquareMetres == null ? '—' : `${acctResult.outsideDeductionSquareMetres} ㎡` }}</b></div>
+                      <div class="calc-row"><span>记录面积 / 差异</span><b class="num">{{ acctResult.recordedAreaMu == null ? '—' : `${acctResult.recordedAreaMu} 亩` }} / {{ acctResult.differenceFromRecordedAreaMu == null ? '—' : acctResult.differenceFromRecordedAreaMu }}</b></div>
+                      <div class="calc-row"><span>轨迹点 / 分段</span><b class="num">{{ acctResult.pointCount ?? '—' }} / {{ acctResult.segmentCount ?? '—' }}</b></div>
+                    </div>
+                    <div v-for="(w, i) in acctResult.warnings" :key="i" class="hint">· {{ w }}</div>
+                  </div>
                 </div>
               </el-tab-pane>
 
               <el-tab-pane :label="`异常点位(${(detail.anomalies || []).length})`" name="anomaly">
+                <div class="acct-actions" style="margin-bottom: 8px">
+                  <el-button size="small" :loading="anomalyLoading" @click="loadAnomalies">后端异常识别</el-button>
+                  <span class="hint">基于有效轨迹（EFFECTIVE），只读，不产生任何记录</span>
+                </div>
+                <el-alert v-if="anomalyError" type="error" :closable="false" show-icon :title="anomalyError" style="margin-bottom: 8px" />
+                <div v-if="anomalyData" style="margin-bottom: 10px">
+                  <div class="hint" style="margin-bottom: 6px">
+                    后端识别 {{ anomalyData.events.length }} 项 · 轨迹点 {{ anomalyData.pointCount }} · 转场检测{{ anomalyData.transferChecked ? '已开启' : '未开启' }}
+                  </div>
+                  <el-table v-if="anomalyData.events.length" :data="anomalyData.events" size="small" style="width: 100%">
+                    <el-table-column label="类型" width="92"><template #default="{ row }"><span class="tag red no-dot">{{ row.label }}</span></template></el-table-column>
+                    <el-table-column label="开始" width="132"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.startTime || '—' }}</span></template></el-table-column>
+                    <el-table-column label="结束" width="132"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.endTime || '—' }}</span></template></el-table-column>
+                    <el-table-column label="时长" width="70" align="right"><template #default="{ row }"><span class="num">{{ row.durationSeconds == null ? '—' : `${Math.round(row.durationSeconds)}s` }}</span></template></el-table-column>
+                    <el-table-column label="位移" width="76" align="right"><template #default="{ row }"><span class="num">{{ row.displacementMetres == null ? '—' : `${Math.round(row.displacementMetres)}m` }}</span></template></el-table-column>
+                    <el-table-column label="推断速度" width="86" align="right"><template #default="{ row }"><span class="num">{{ row.inferredSpeedKmh == null ? '—' : `${row.inferredSpeedKmh} km/h` }}</span></template></el-table-column>
+                  </el-table>
+                  <div v-else class="empty">后端未识别到满足规则的异常点（不代表无异常，规则阈值由后端定义）</div>
+                  <div v-for="(w, i) in anomalyData.warnings" :key="i" class="hint">· {{ w }}</div>
+                </div>
+                <div class="formula-title" style="margin-top: 10px">前端断点推断（非后端异常识别结果）</div>
                 <div v-if="!(detail.anomalies || []).length" class="empty">后端当前未返回异常判定结果，无法认定无异常</div>
                 <div v-for="(a, i) in detail.anomalies" :key="i" class="abn-item">
                   <div class="abn-top"><span class="tag red no-dot">{{ a.type }}</span><span class="hint mono">轨迹点 #{{ a.point }}</span><el-button link type="primary" size="small" style="margin-left: auto" @click="locate(a)">定位</el-button></div>
-                  <div class="abn-meta">{{ a.at }}<template v-if="!detail.isDemo && (a.area != null || a.minutes != null)"> · 影响：{{ a.area != null ? `${a.area} 亩` : `${a.minutes} 分钟` }}</template></div>
+                  <div class="abn-meta">{{ a.at }}<template v-if="a.area != null || a.minutes != null"> · 影响：{{ a.area != null ? `${a.area} 亩` : `${a.minutes} 分钟` }}</template></div>
                   <div class="abn-desc">{{ a.desc }}</div>
                 </div>
               </el-tab-pane>
 
-              <el-tab-pane v-if="!detail.isDemo" label="操作日志" name="logs">
+              <el-tab-pane label="操作日志" name="logs">
                 <el-timeline style="padding-left: 2px; margin-top: 4px">
                   <el-timeline-item v-for="(l, i) in detail.logs" :key="i" :timestamp="l.at">
                     <div class="strong" style="font-size: 12px">{{ l.action }}</div>
@@ -128,18 +185,20 @@
                 </el-timeline>
               </el-tab-pane>
 
-              <el-tab-pane v-if="!detail.isDemo" label="AI 研判" name="ai">
+              <el-tab-pane label="AI 研判" name="ai">
                 <AgentSidePanel agent-id="MA-02" title="MA-02 异常研判 Agent" desc="仅解释异常 · 不修改复核状态" :height="420" />
               </el-tab-pane>
             </el-tabs>
           </div>
         </div>
 
-        <div v-if="!detail.isDemo" class="wo-actions">
+        <div class="wo-actions">
           <span class="hint" style="margin-right: auto">复核结果将写入作业单并进入结算候选，操作全程留痕。</span>
-          <el-button type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">驳回</el-button>
+          <el-button v-if="canFinalReview" type="danger" plain :disabled="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
+          <el-button v-else type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">驳回</el-button>
           <el-button :disabled="reviewLocked" @click="openCorrect">人工修正</el-button>
-          <el-button type="primary" :disabled="reviewLocked" @click="doReview('pass')">复核通过</el-button>
+          <el-button v-if="canFinalReview" type="primary" :loading="finalLoading" @click="doFinalReview('pass')">终审通过</el-button>
+          <el-button v-else type="primary" :disabled="reviewLocked" @click="doReview('pass')">复核通过</el-button>
         </div>
       </div>
     </el-drawer>
@@ -160,9 +219,9 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, MagicStick, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, getTrajectoryAnomalies, getTrajectoryPlayback } from '@/services/api'
+import { isAdminUser } from '@/stores/permission'
 import { optionalNum } from '@/utils/adapter'
-import { getDemoWorkorder } from './demo'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -171,31 +230,48 @@ import FarmMap from '@/components/FarmMap.vue'
 import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const loading = ref(false)
+const loadError = ref(null) // { kind, message } | null —— 区分 403 / 网络异常 / 业务错误
 const allRows = ref([])
 const reviewRequests = ref([])
+const reviewError = ref(null)
+const trajectoryTotal = ref(0)
+const trajectoryTruncated = ref(false)
 const statusFilter = ref('全部')
 const districtFilter = ref('全部')
 const keyword = ref('')
 const page = ref(1)
 const pageSize = 8
-const demoAvailable = import.meta.env.DEV
-const demoLoading = ref(false)
 
 async function load() {
   loading.value = true
+  loadError.value = null
+  reviewError.value = null
   try {
-    const [ws, rs] = await Promise.all([
+    const [ws, reviewRes] = await Promise.all([
       listWorkorders(),
-      listReviewRequests({ pageNum: 1, pageSize: 1000 }).catch(() => [])
+      // 复核申请是辅助数据：失败不拖垮主列表，但必须显式提示，不能伪装成“没有复核申请”
+      listReviewRequests({ pageNum: 1, pageSize: 1000 })
+        .then((list) => ({ list, error: null }))
+        .catch((e) => ({ list: [], error: classifyApiError(e) }))
     ])
-    allRows.value = ws
-    reviewRequests.value = rs
-  } catch {
-    ElMessage.error('作业单列表加载失败，请稍后重试')
+    allRows.value = Array.isArray(ws) ? ws : []
+    trajectoryTotal.value = ws.__total ?? allRows.value.length
+    trajectoryTruncated.value = !!ws.__truncated
+    reviewRequests.value = reviewRes.list
+    reviewError.value = reviewRes.error
+  } catch (err) {
+    // 失败时清空列表，避免残留旧数据被误认为当前真实结果；错误分类后由页面展示与重试
+    allRows.value = []
+    reviewRequests.value = []
+    trajectoryTotal.value = 0
+    trajectoryTruncated.value = false
+    loadError.value = classifyApiError(err)
   } finally {
     loading.value = false
   }
 }
+const reload = () => load()
+const alertType = computed(() => (loadError.value?.kind === 'forbidden' ? 'warning' : 'error'))
 load()
 
 const districtOptions = computed(() => {
@@ -233,7 +309,7 @@ const stats = computed(() => {
   const reviewPending = reviewRequests.value.filter((r) => r.status === 0 || r.status === 1).length
   const reviewRejected = reviewRequests.value.filter((r) => r.status === 2 || r.status === 4).length
   return {
-    total: list.length,
+    total: trajectoryTotal.value || list.length,
     pending: list.length - reviewRequests.value.filter((r) => r.status === 3 || r.status === 4).length,
     review: reviewPending,
     abnormal: reviewRejected,
@@ -340,6 +416,116 @@ const reviewLocked = computed(() => {
   if (!r) return false
   return r.status === 3 || r.status === 4 // 终审通过/驳回为终态
 })
+// 终审：后端权限 agri:reviewRequest:review，仅管理员角色显示入口（后端仍强制校验）
+const reviewerIsAdmin = isAdminUser()
+const finalLoading = ref(false)
+const canFinalReview = computed(() => {
+  const r = detail.value ? reviewFor(detail.value.id) : null
+  return reviewerIsAdmin && !!r && r.status === 1
+})
+
+/* ---------- 轨迹核算与回放（S13.6，全部只读） ---------- */
+const acctWidth = ref(300)
+const acctLoading = ref(false)
+const acctError = ref('')
+const acctResult = ref(null)
+const anomalyLoading = ref(false)
+const anomalyError = ref('')
+const anomalyData = ref(null)
+const replayLoading = ref(false)
+
+/** 用当前作业单真实轨迹点构造分段，不生成任何坐标 */
+function accountingSegments(d) {
+  const pts = (d?.track || [])
+    .filter((p) => Number.isFinite(Number(p.lng)) && Number.isFinite(Number(p.lat)))
+    .map((p) => ({ longitude: Number(p.lng), latitude: Number(p.lat) }))
+  const breaks = Array.isArray(d?.breakBefore)
+    ? [...new Set(d.breakBefore)].filter((n) => n > 0 && n < pts.length).sort((a, b) => a - b)
+    : []
+  const segs = []
+  let start = 0
+  for (const b of breaks) {
+    if (b > start) segs.push(pts.slice(start, b))
+    start = b
+  }
+  if (start < pts.length) segs.push(pts.slice(start))
+  return segs.filter((s) => s.length >= 2)
+}
+async function runPreview() {
+  const d = detail.value
+  if (!d || acctLoading.value) return
+  acctLoading.value = true
+  acctError.value = ''
+  acctResult.value = null
+  try {
+    acctResult.value = await previewAccounting({
+      plotId: d.landId,
+      widthCm: acctWidth.value,
+      segments: accountingSegments(d)
+    })
+  } catch (e) {
+    acctError.value = /403|无权限|Forbidden|权限/i.test(e?.message || '') ? `无权限：${e.message}` : (e?.message || '试算失败')
+  } finally {
+    acctLoading.value = false
+  }
+}
+async function runArchived() {
+  const d = detail.value
+  if (!d || acctLoading.value) return
+  acctLoading.value = true
+  acctError.value = ''
+  acctResult.value = null
+  try {
+    acctResult.value = await archivedAccounting(d.id)
+  } catch (e) {
+    acctError.value = /403|无权限|Forbidden|权限/i.test(e?.message || '') ? `无权限：${e.message}` : (e?.message || '归档重算失败')
+  } finally {
+    acctLoading.value = false
+  }
+}
+async function loadAnomalies() {
+  const d = detail.value
+  if (!d || anomalyLoading.value) return
+  anomalyLoading.value = true
+  anomalyError.value = ''
+  try {
+    anomalyData.value = await getTrajectoryAnomalies({ trajectoryId: d.id, type: 'EFFECTIVE' })
+  } catch (e) {
+    anomalyData.value = null
+    anomalyError.value = e?.message || '异常识别失败'
+  } finally {
+    anomalyLoading.value = false
+  }
+}
+async function loadEffectiveReplay() {
+  const d = detail.value
+  if (!d || replayLoading.value) return
+  replayLoading.value = true
+  try {
+    const res = await getTrajectoryPlayback({ type: 'EFFECTIVE', trajectoryId: d.id })
+    const pts = []
+    const breaks = []
+    for (const t of res.tracks) {
+      for (const seg of t.segments) {
+        if (pts.length) breaks.push(pts.length)
+        for (const p of seg) pts.push(p)
+      }
+    }
+    if (!pts.length) {
+      ElMessage.warning('后端未返回有效轨迹点，已保留原始轨迹回放')
+      return
+    }
+    stopPlay()
+    mapTrack.value = pts
+    d.breakBefore = breaks
+    filterOn.value = false
+    ElMessage.success(`已切换为有效轨迹回放（${pts.length} 点，去重 ${res.removedDuplicates}，跳过无效 ${res.skippedInvalid}）`)
+  } catch (e) {
+    ElMessage.error(`有效轨迹回放失败：${e?.message || '未知错误'}`)
+  } finally {
+    replayLoading.value = false
+  }
+}
 const calcRows = computed(() => {
   const d = detail.value
   if (!d) return []
@@ -377,16 +563,6 @@ async function openDetail(row, defaultTab = 'calc') {
   const data = await getWorkorder(row.id, allRows.value)
   if (!data) return ElMessage.warning('作业单不存在')
   showDetail(data, defaultTab)
-}
-async function openDemo() {
-  demoLoading.value = true
-  try {
-    showDetail(await getDemoWorkorder(), 'calc')
-  } catch {
-    ElMessage.error('无法加载演示轨迹，请确认本机 8091 演示服务已启动')
-  } finally {
-    demoLoading.value = false
-  }
 }
 function showDetail(data, defaultTab) {
   detail.value = data
@@ -435,7 +611,7 @@ onBeforeUnmount(stopPlay)
 /* ---------------- 复核与人工修正 ---------------- */
 async function doReview(action) {
   const d = detail.value
-  if (!d || d.isDemo) return
+  if (!d) return
   let note = '复核通过，面积在允许误差范围内'
   if (action === 'reject') {
     try {
@@ -469,10 +645,60 @@ async function doReview(action) {
   if (target) detail.value = target
 }
 
+/* 终审：PUT /reviewRequest/final?id&pass&comment，仅 status=1（初核通过）可提交 */
+async function doFinalReview(action) {
+  const d = detail.value
+  if (!d || finalLoading.value) return
+  const r = reviewFor(d.id)
+  if (!r || r.status !== 1) {
+    ElMessage.warning('仅「初核通过」的复核单可终审，请刷新列表后重试')
+    return
+  }
+  const pass = action === 'pass'
+  let note = '终审通过，面积与提交材料一致'
+  if (!pass) {
+    try {
+      const { value } = await ElMessageBox.prompt('请填写终审驳回原因，将退回片区重新处理', '终审驳回', {
+        confirmButtonText: '确认驳回', cancelButtonText: '取消', inputType: 'textarea',
+        inputPlaceholder: '如：初核依据与测绘材料不一致，请重新核定边界',
+        inputValidator: (v) => (v && v.trim() ? true : '驳回原因不能为空'), type: 'warning'
+      })
+      note = value.trim()
+    } catch { return }
+  } else {
+    try {
+      await ElMessageBox.confirm(
+        `确认终审通过「${d.id}」？终审为最终结论，通过后进入结算候选，复核状态不可再变更。`,
+        '终审确认',
+        { type: 'warning', confirmButtonText: '确认终审通过', cancelButtonText: '取消' }
+      )
+    } catch { return }
+  }
+  finalLoading.value = true
+  try {
+    const res = await finalReviewWorkorder(r.id, pass, note)
+    ElMessage.success(res.message)
+  } catch (error) {
+    const msg = error?.payload?.msg || error?.message || '终审操作失败'
+    if (/复核单不存在|状态.*不匹配/.test(msg)) {
+      ElMessage.error('复核单状态不匹配，可能已被其他处理人操作；请刷新列表后重试')
+    } else if (/403|无权限|Forbidden|权限/i.test(msg)) {
+      ElMessage.error('当前账号无终审权限（agri:reviewRequest:review）：' + msg)
+    } else {
+      ElMessage.error('终审操作失败：' + msg)
+    }
+    finalLoading.value = false
+    return
+  }
+  await load()
+  const target = allRows.value.find((w) => w.id === d.id)
+  if (target) detail.value = target
+  finalLoading.value = false
+}
+
 const correctVisible = ref(false)
 const correct = reactive({ area: 0, reason: '' })
 function openCorrect() {
-  if (detail.value?.isDemo) return
   correct.area = Number.isFinite(Number(detail.value?.effectiveArea)) ? Number(detail.value.effectiveArea) : 0
   correct.reason = ''
   correctVisible.value = true
@@ -520,4 +746,30 @@ function submitCorrect() {
 .abn-meta { font-size: 10.5px; color: var(--text-3); margin-top: 5px; }
 .abn-desc { font-size: 11.5px; color: var(--text-2); line-height: 1.6; margin-top: 3px; }
 .wo-actions { display: flex; align-items: center; gap: 9px; padding-top: 14px; margin-top: 16px; border-top: 1px solid var(--border); }
+.list-state { padding: 26px 0; }
+/* 幅宽核算与异常识别（S13.6） */
+.acct-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.acct-result {
+  margin-top: 8px;
+}
+.acct-tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+.acct-tag.amber {
+  background: rgba(214, 138, 16, 0.14);
+  color: #a86800;
+}
+.acct-tag.blue {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+}
 </style>

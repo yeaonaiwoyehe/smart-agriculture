@@ -58,19 +58,33 @@ public class LlmClient {
      * 带系统提示词的单轮对话：在用户消息前插入一条 system 消息（A-03）。
      */
     public String chat(String systemPrompt, String userMessage) {
+        return chat(systemPrompt, userMessage, properties.getTemperature());
+    }
+
+    /**
+     * 带系统提示词的单轮对话，并为本次调用单独指定采样温度。
+     */
+    public String chat(String systemPrompt, String userMessage, double temperature) {
         List<ChatMessage> messages = new ArrayList<>();
         if (systemPrompt != null && !systemPrompt.isBlank()) {
             messages.add(ChatMessage.system(systemPrompt));
         }
         messages.add(ChatMessage.user(userMessage));
-        return chat(messages);
+        return chat(messages, temperature);
     }
 
     /**
      * 多轮对话：返回模型回复文本；任何异常都不抛出，最终失败返回兜底提示。
      */
     public String chat(List<ChatMessage> messages) {
-        ChatCompletionResponse response = invokeWithGuard(messages, null);
+        return chat(messages, properties.getTemperature());
+    }
+
+    /**
+     * 多轮对话并单独指定采样温度。
+     */
+    public String chat(List<ChatMessage> messages, double temperature) {
+        ChatCompletionResponse response = invokeWithGuard(messages, null, temperature);
         if (response == null) {
             return properties.getFallbackMessage();
         }
@@ -85,14 +99,15 @@ public class LlmClient {
      * 带工具的结构化调用：返回完整响应（可能含 tool_calls）；最终失败返回 null。
      */
     public ChatCompletionResponse exchange(List<ChatMessage> messages, List<ToolDefinition> tools) {
-        return invokeWithGuard(messages, tools);
+        return invokeWithGuard(messages, tools, properties.getTemperature());
     }
 
     /**
      * 统一的限流 + 重试 + 日志骨架，普通对话与工具调用共用。
      */
     private ChatCompletionResponse invokeWithGuard(List<ChatMessage> messages,
-                                                   List<ToolDefinition> tools) {
+                                                   List<ToolDefinition> tools,
+                                                   double temperature) {
         long start = System.currentTimeMillis();
         boolean acquired = false;
         try {
@@ -107,7 +122,7 @@ public class LlmClient {
             Exception lastError = null;
             for (int attempt = 0; attempt <= properties.getMaxRetries(); attempt++) {
                 try {
-                    ChatCompletionResponse response = doExchange(messages, tools);
+                    ChatCompletionResponse response = doExchange(messages, tools, temperature);
                     log.info("LLM 调用成功，耗时 {}ms", System.currentTimeMillis() - start);
                     return response;
                 } catch (Exception e) {
@@ -140,11 +155,12 @@ public class LlmClient {
      * 真正发起一次 HTTP 调用并返回完整响应（不做重试，重试由上层控制）。
      */
     private ChatCompletionResponse doExchange(List<ChatMessage> messages,
-                                              List<ToolDefinition> tools) {
+                                              List<ToolDefinition> tools,
+                                              double temperature) {
         ChatCompletionRequest request = (tools == null || tools.isEmpty())
-                ? ChatCompletionRequest.of(properties.getModel(), messages, properties.getTemperature())
+                ? ChatCompletionRequest.of(properties.getModel(), messages, temperature)
                 : ChatCompletionRequest.withTools(properties.getModel(), messages,
-                        properties.getTemperature(), tools);
+                        temperature, tools);
 
         ChatCompletionResponse response = llmRestClient.post()
                 .uri("/chat/completions")

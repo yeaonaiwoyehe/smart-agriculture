@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import router, { businessRoutes, notFoundRoute } from '@/router'
 import { getRouters } from '@/api/menu'
 import { useUserStore } from '@/stores/user'
+import { authTrace } from '@/utils/authTrace'
 
 // 后端 sys_menu 里仍保留老若依菜单（system/xxx、monitor/xxx、tool/xxx），
 // 与新版页面不是一一对应。这里只把“可明确识别”的菜单映射为新版 menuKey，
@@ -67,16 +68,16 @@ export const usePermissionStore = defineStore('permission', {
   }),
   actions: {
     async generateRoutes() {
-      console.debug('[AUTH-TRACE] permissionStore.generateRoutes: ENTER', 'loadedBefore=', this.loaded)
+      if (authTrace) authTrace('[AUTH-TRACE] permissionStore.generateRoutes: ENTER', 'loadedBefore=', this.loaded)
       // 先把已加载标志置回 false：重试或强制刷新时，即使中途失败也不会残留“已就绪”状态。
       this.loaded = false
       // 第一阶段登录/权限链路必须真实请求，禁止 Mock 回退。
-      console.debug('[AUTH-TRACE] generateRoutes: BEFORE getRouters')
+      if (authTrace) authTrace('[AUTH-TRACE] generateRoutes: BEFORE getRouters')
       const res = await getRouters()
-      console.debug('[AUTH-TRACE] generateRoutes: AFTER getRouters', 'hasRes=', !!res, 'dataIsArray=', Array.isArray(res?.data), 'dataLen=', Array.isArray(res?.data) ? res.data.length : -1)
+      if (authTrace) authTrace('[AUTH-TRACE] generateRoutes: AFTER getRouters', 'hasRes=', !!res, 'dataIsArray=', Array.isArray(res?.data), 'dataLen=', Array.isArray(res?.data) ? res.data.length : -1)
       const backendRouters = Array.isArray(res?.data) ? res.data : []
       const isAdmin = isAdminUser()
-      console.debug('[AUTH-TRACE] generateRoutes: isAdmin=', isAdmin)
+      if (authTrace) authTrace('[AUTH-TRACE] generateRoutes: isAdmin=', isAdmin)
 
       const allowedMenuKeys = isAdmin
         ? businessRoutes.map((route) => route.meta.menuKey)
@@ -90,7 +91,7 @@ export const usePermissionStore = defineStore('permission', {
       this.backendRouters = backendRouters
       this.allowedMenuKeys = allowedMenuKeys
       this.loaded = true
-      console.debug('[AUTH-TRACE] generateRoutes: DONE routesRegistered', 'loaded=', this.loaded, 'routesToAddLen=', routesToAdd.length, 'addedRouteNamesLen=', this.addedRouteNames.length)
+      if (authTrace) authTrace('[AUTH-TRACE] generateRoutes: DONE routesRegistered', 'loaded=', this.loaded, 'routesToAddLen=', routesToAdd.length, 'addedRouteNamesLen=', this.addedRouteNames.length)
       return routesToAdd
     },
 

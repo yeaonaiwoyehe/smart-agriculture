@@ -146,12 +146,13 @@ async function sendCode() {
   }
   try {
     const res = await getCaptcha(form.phone)
-    startCountdown()
-    if (res?.mockCode !== undefined && res?.mockCode !== null) {
-      ElMessage.success(`演示验证码：${res.mockCode}`)
-    } else {
-      ElMessage.success('验证码已发送')
+    // 后端演示模式不会真实发送短信；不得展示或代填验证码，也不能提示发送成功。
+    if (String(res?.msg || '').includes('未真实发送')) {
+      ElMessage.warning(res.msg)
+      return
     }
+    startCountdown()
+    ElMessage.success(res?.msg || '验证码已发送')
   } catch (err) {
     ElMessage.error(err?.msg || err?.message || '验证码发送失败，请稍后重试')
   }

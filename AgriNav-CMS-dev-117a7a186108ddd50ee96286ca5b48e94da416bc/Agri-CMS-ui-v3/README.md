@@ -14,11 +14,10 @@ npm run dev
 
 Windows 也可以使用仓库根目录的 `.tools/start-ui.cmd`，该脚本会调用新版前端启动入口。
 
-## 构建与测试
+## 构建
 
 ```bash
 npm run build
-node --test tests/*.test.mjs
 ```
 
 构建产物默认输出到 `dist/`。地图 Key 应按部署环境另行配置。
