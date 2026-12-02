@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +48,7 @@ public class WorkOrderService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.BASIC_ISO_DATE;
     private static final DateTimeFormatter DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final ZoneId WORK_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final TrajectoryInfoMapper trajectoryInfoMapper;
     private final WorkOrderGeoMapper geoMapper;
@@ -114,8 +116,8 @@ public class WorkOrderService {
         String boundaryWarning = checkBoundary(plotId, longitude, latitude);
 
         // 生成业务作业单号，并作为作业单主键
-        String workOrderNo = nextWorkOrderNo();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(WORK_ZONE);
+        String workOrderNo = nextWorkOrderNo(now.toLocalDate());
 
         TrajectoryInfo info = new TrajectoryInfo();
         info.setTrajectoryInfoId(workOrderNo);
@@ -176,7 +178,7 @@ public class WorkOrderService {
         // 结束点超界提醒
         String boundaryWarning = checkBoundary(info.getPlotId(), longitude, latitude);
 
-        info.setEndTime(LocalDateTime.now());
+        info.setEndTime(LocalDateTime.now(WORK_ZONE));
         info.setStatus(STATUS_FINISHED);
         // area 保持待核算，由后续轨迹核算流程回填，不在此估算
         trajectoryInfoMapper.updateById(info);
@@ -299,8 +301,8 @@ public class WorkOrderService {
     }
 
     /** 生成业务作业单号：WO-yyyyMMdd-6位大写随机。 */
-    private String nextWorkOrderNo() {
-        String date = LocalDate.now().format(DATE_FMT);
+    private String nextWorkOrderNo(LocalDate workDate) {
+        String date = workDate.format(DATE_FMT);
         String random = UUID.randomUUID().toString().replace("-", "")
                 .substring(0, 6).toUpperCase();
         return "WO-" + date + "-" + random;

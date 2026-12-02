@@ -63,25 +63,25 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
     @DS("pg")
     @Transactional(rollbackFor = Exception.class)
     public Boolean savePoints(Trajectory trajectory, UUID uuid) {
-
-        List<TrajectoryPoints> trajectoryPointsList = new ArrayList<>();
-
-        // 跳过空的轨迹对象
-        if (trajectory == null) {
+        if (trajectory == null || trajectory.getPoints() == null || trajectory.getPoints().size() < MIN_POINTS) {
             return false;
         }
+        return this.saveBatch(List.of(buildStoredPoints(uuid.toString(), trajectory.getPoints())));
+    }
 
-        TrajectoryPoints trajectoryPoints = new TrajectoryPoints();
-        trajectoryPoints.setTrajectoryId(uuid.toString());
-
-        List<Point> points = trajectory.getPoints();
-
-        // 跳过没有点的轨迹
-        if (points == null || points.isEmpty() || points.size() < MIN_POINTS) {
+    @Override
+    @DS("pg")
+    public boolean saveWorkOrderPoints(String trajectoryId, List<Point> points) {
+        if (points == null || points.size() < MIN_POINTS) {
             return false;
         }
+        // Polygon 列至少需要四个闭合坐标。重复真实终点，回放时按坐标和时间去重。
+        List<Point> stored = points.size() == MIN_POINTS
+                ? List.of(points.get(0), points.get(1), points.get(1)) : points;
+        return getBaseMapper().insert(buildStoredPoints(trajectoryId, stored)) == 1;
+    }
 
-        // 创建POLYGON字符串
+    private TrajectoryPoints buildStoredPoints(String trajectoryId, List<Point> points) {
         StringBuilder geometryBuilder = new StringBuilder("POLYGON((");
         StringBuilder timesBuilder = new StringBuilder();
 
@@ -95,25 +95,19 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
                 timesBuilder.append(",");
             }
         }
-        // 闭合多边形
-        if (!points.isEmpty()) {
-            Point firstPoint = points.get(0);
-            geometryBuilder.append(String.format(Locale.ROOT, ",%.12f %.12f", firstPoint.getLongitude(), firstPoint.getLatitude()));
-        }
+        Point firstPoint = points.get(0);
+        geometryBuilder.append(String.format(Locale.ROOT, ",%.12f %.12f", firstPoint.getLongitude(), firstPoint.getLatitude()));
         geometryBuilder.append("))");
 
+        TrajectoryPoints stored = new TrajectoryPoints();
+        stored.setTrajectoryId(trajectoryId);
         try {
-            // 将字符串转换为 Polygon 对象
-            Polygon polygon = new Polygon(geometryBuilder.toString());
-            trajectoryPoints.setPoints(polygon);
-            trajectoryPoints.setTimes(timesBuilder.toString());
-            trajectoryPointsList.add(trajectoryPoints);
+            stored.setPoints(new Polygon(geometryBuilder.toString()));
+            stored.setTimes(timesBuilder.toString());
         } catch (SQLException e) {
-            throw new IllegalStateException("轨迹几何保存失败: " + trajectory.getPlotId(), e);
+            throw new IllegalStateException("轨迹几何保存失败: " + trajectoryId, e);
         }
-
-        // 批量保存到数据库
-        return this.saveBatch(trajectoryPointsList);
+        return stored;
     }
 
     @Override

@@ -5,9 +5,11 @@ import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.common.utils.SecurityUtils;
 import com.agri.cms.system.service.accounting.AccountingModels.PreviewRequest;
 import com.agri.cms.system.service.accounting.TrajectoryAccountingService;
+import com.agri.cms.system.service.accounting.WorkOrderTrajectoryArchiveService;
 import com.agri.cms.system.service.boundary.BoundaryQueryService.Actor;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -15,7 +17,12 @@ import org.springframework.web.bind.annotation.*;
 @Tag(name = "B-10 幅宽面积核算")
 public class TrajectoryAccountingController extends BaseController {
     private final TrajectoryAccountingService service;
-    public TrajectoryAccountingController(TrajectoryAccountingService service) { this.service = service; }
+    private final WorkOrderTrajectoryArchiveService archives;
+
+    public TrajectoryAccountingController(TrajectoryAccountingService service, WorkOrderTrajectoryArchiveService archives) {
+        this.service = service;
+        this.archives = archives;
+    }
     private Actor actor() {
         return new Actor(getUserId(), getUsername(), SecurityUtils.isAdmin(getUserId()) || SecurityUtils.hasRole("admin"));
     }
@@ -25,4 +32,11 @@ public class TrajectoryAccountingController extends BaseController {
     @GetMapping
     @Operation(summary = "按作业单已记录的幅宽及归档轨迹只读重算，不回填历史面积")
     public AjaxResult archived(@RequestParam String trajectoryId) { return success(service.archived(trajectoryId, actor())); }
+
+    @PostMapping("/archive")
+    @PreAuthorize("@ss.hasPermi('trajectory:effective:generate')")
+    @Operation(summary = "按已完成的 WO 作业单归档有效暂存点并回填面积")
+    public AjaxResult archive(@RequestParam String trajectoryId) {
+        return success(archives.archive(trajectoryId, actor()));
+    }
 }

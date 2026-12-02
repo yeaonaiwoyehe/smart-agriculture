@@ -1,0 +1,125 @@
+package com.agri.cms.system.service.accounting;
+
+import com.agri.cms.ai.agent.WorkOrderService;
+import com.agri.cms.common.exception.ServiceException;
+import com.agri.cms.system.domain.EffectivePointBuffer;
+import com.agri.cms.system.domain.TrajectoryInfo;
+import com.agri.cms.system.domain.vo.Point;
+import com.agri.cms.system.mapper.EffectivePointBufferMapper;
+import com.agri.cms.system.mapper.TrajectoryInfoMapper;
+import com.agri.cms.system.service.TrajectoryPointsService;
+import com.agri.cms.system.service.boundary.BoundaryCoordinates;
+import com.agri.cms.system.service.boundary.BoundaryQueryService.Actor;
+import com.baomidou.dynamic.datasource.annotation.DS;
+import com.baomidou.dynamic.datasource.annotation.DSTransactional;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.List;
+
+@Service
+@DS("pg")
+public class WorkOrderTrajectoryArchiveService {
+    public record Result(String trajectoryId, BigDecimal areaMu, boolean alreadyArchived) { }
+
+    private final TrajectoryInfoMapper orders;
+    private final EffectivePointBufferMapper buffer;
+    private final TrajectoryPointsService points;
+    private final TrajectoryAccountingService accounting;
+
+    public WorkOrderTrajectoryArchiveService(TrajectoryInfoMapper orders, EffectivePointBufferMapper buffer,
+                                             TrajectoryPointsService points, TrajectoryAccountingService accounting) {
+        this.orders = orders;
+        this.buffer = buffer;
+        this.points = points;
+        this.accounting = accounting;
+    }
+
+    @DSTransactional(rollbackFor = Exception.class)
+    public Result archive(String trajectoryId, Actor actor) {
+        if (actor == null || actor.userId() <= 0) {
+            throw new ServiceException("请先登录", 401);
+        }
+        if (trajectoryId == null || !trajectoryId.startsWith("WO-") || trajectoryId.length() > 64) {
+            throw new ServiceException("请填写 WO 开头的作业单号");
+        }
+        TrajectoryInfo order = orders.lockForArchive(trajectoryId);
+        if (order == null || Short.valueOf((short) 2).equals(order.getStatus())
+                || (!actor.admin() && !String.valueOf(actor.userId()).equals(order.getCreatedBy())
+                && (actor.username() == null || !actor.username().equals(order.getPhoneNumber())))) {
+            throw new ServiceException("作业单不存在或无权访问", 403);
+        }
+        if (!Short.valueOf(WorkOrderService.STATUS_FINISHED).equals(order.getStatus())) {
+            throw new ServiceException("请结束作业后再归档轨迹");
+        }
+        var saved = points.getById(trajectoryId);
+        if (saved != null || order.getArea() != null) {
+            if (saved == null || saved.getPoints() == null || order.getArea() == null) {
+                throw new ServiceException("作业单已有不完整的归档或面积，请先复核");
+            }
+            return new Result(trajectoryId, order.getArea(), true);
+        }
+
+        List<EffectivePointBuffer> rows = lockPoints(order);
+        if (rows.size() < 2) {
+            throw new ServiceException("符合该作业单的有效暂存点不足，请核对终端、地块、时间、作业类型和幅宽");
+        }
+        if (rows.size() > TrajectoryAccountingService.MAX_POINTS) {
+            throw new ServiceException("有效暂存点超过核算上限");
+        }
+        List<Point> path = rows.stream().map(this::toPoint).toList();
+        if (!points.saveWorkOrderPoints(trajectoryId, path)) {
+            throw new ServiceException("有效轨迹保存失败");
+        }
+
+        // 从同一份归档分段重算，保持回填面积与 B-10 查询接口一致。
+        var calculation = accounting.archived(trajectoryId, actor).calculation();
+        if (calculation.travelLengthMetres().signum() <= 0) {
+            throw new ServiceException("没有可核算的连续有效轨迹");
+        }
+        BigDecimal areaMu = orders.recordArchivedArea(trajectoryId, calculation.effectiveAreaMu());
+        if (areaMu == null) {
+            throw new ServiceException("作业单面积回填失败");
+        }
+        List<Long> consumed = rows.stream().map(EffectivePointBuffer::getId).toList();
+        if (buffer.deleteBatchIds(consumed) != consumed.size()) {
+            throw new ServiceException("有效暂存点清理失败");
+        }
+        return new Result(trajectoryId, areaMu, false);
+    }
+
+    private List<EffectivePointBuffer> lockPoints(TrajectoryInfo order) {
+        var start = order.getStartTime();
+        var end = order.getEndTime();
+        if (start == null || end == null || !start.isBefore(end)
+                || Duration.between(start, end).compareTo(Duration.ofHours(24)) > 0) {
+            throw new ServiceException("作业单须有有效且不超过24小时的作业时段");
+        }
+        Integer width = order.getWidth();
+        if (order.getPhoneNumber() == null || !order.getPhoneNumber().matches("[0-9]{5,20}")
+                || order.getPlotId() == null || width == null || width < 1
+                || width > TrajectoryAccountingService.MAX_WIDTH_CM) {
+            throw new ServiceException("作业单缺少有效的终端、地块或厘米幅宽");
+        }
+        int workType;
+        try {
+            workType = Integer.parseInt(order.getWorkType());
+        } catch (NumberFormatException invalid) {
+            throw new ServiceException("作业单缺少有效的作业类型");
+        }
+        return buffer.lockWorkOrderPoints(order.getPhoneNumber(), order.getPlotId(), workType,
+                width, start, end, TrajectoryAccountingService.MAX_POINTS + 1);
+    }
+
+    private Point toPoint(EffectivePointBuffer row) {
+        try {
+            BoundaryCoordinates.validate(row.getLongitude(), row.getLatitude());
+        } catch (IllegalArgumentException invalid) {
+            throw new ServiceException("暂存轨迹包含无效坐标，请先复核");
+        }
+        Point point = new Point(row.getLongitude(), row.getLatitude());
+        point.setTime(row.getDeviceTime());
+        return point;
+    }
+}
