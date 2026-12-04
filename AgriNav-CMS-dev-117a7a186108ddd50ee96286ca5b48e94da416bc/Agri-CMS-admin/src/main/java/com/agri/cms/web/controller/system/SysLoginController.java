@@ -102,6 +102,28 @@ public class SysLoginController {
         return ajax;
     }
 
+    /**
+     * 手机号密码登录：手机号 + 密码 + 图形验证码，不自动注册。
+     *
+     * @param phoneNumber 手机号
+     * @param password    登录密码
+     * @param code        图形验证码
+     * @param uuid        图形验证码标识
+     * @return token
+     */
+    @PostMapping("/loginByPassword")
+    @Operation(summary = "手机号密码登录（图形验证码）")
+    public AjaxResult loginByPassword(
+            @RequestParam(value = "phoneNumber") @NotEmpty(message = "手机号不得为空") String phoneNumber,
+            @RequestParam(value = "password") @NotEmpty(message = "密码不得为空") String password,
+            @RequestParam(value = "code") @NotEmpty(message = "图形验证码不得为空") String code,
+            @RequestParam(value = "uuid") @NotEmpty(message = "验证码标识不得为空") String uuid) throws Exception {
+        if (!PhoneUtil.isPhone(phoneNumber)) {
+            throw new Exception("手机号格式不正确");
+        }
+        return loginService.loginByPassword(phoneNumber, password, code, uuid);
+    }
+
     @PostMapping("/loginQR")
     public AjaxResult loginByQRCode(HttpServletRequest request) {
         return loginService.loginQR(request);

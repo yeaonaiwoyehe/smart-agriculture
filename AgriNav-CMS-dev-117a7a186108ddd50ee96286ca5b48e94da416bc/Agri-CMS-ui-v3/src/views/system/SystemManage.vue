@@ -169,8 +169,8 @@
               </el-table-column>
               <el-table-column label="操作" width="210">
                 <template #default="{ row }">
-                  <el-button link type="primary" size="small" @click="selectRole(row)">查看权限</el-button>
-                  <el-button link type="success" size="small" @click="openPermDialog(row)">配置权限</el-button>
+                  <el-button link type="primary" size="small" @click="openRoleDialog(row, true)">查看权限</el-button>
+                  <el-button link type="success" size="small" @click="openRoleDialog(row, false)">配置权限</el-button>
                   <el-button link type="primary" size="small" @click="openRoleDetail(row)">详情</el-button>
                 </template>
               </el-table-column>
@@ -184,32 +184,7 @@
               @current-change="loadRoles" @size-change="onSize('roles')" />
           </div>
         </PanelCard>
-
-        <PanelCard class="mt-3" :title="selectedRole ? `权限矩阵 · ${selectedRole.roleName}` : '权限矩阵'"
-          :sub="isSuperAdminRole ? '超级管理员由后端通配授权，矩阵仅展示真实菜单树结构' : '基于真实菜单树与角色已选菜单推导，仅作只读展示'" flush>
-          <div v-if="!selectedRole" class="pad-tip">请在角色列表中选择一个角色查看其菜单权限。</div>
-          <div v-else-if="roleMenuError" class="state-block pad-tip">
-            <el-alert :type="alertType(roleMenuError)" :closable="false" show-icon :title="roleMenuError.message" />
-            <el-button v-if="roleMenuError.kind !== 'forbidden'" size="small" @click="selectRole(selectedRole)">重新加载</el-button>
-          </div>
-          <div v-else v-loading="roleMenuLoading || menuLoading" class="matrix-wrap">
-            <el-alert v-if="isSuperAdminRole && !menuError" class="mb-2" type="warning" :closable="false" show-icon
-              title="超级管理员：后端通配授权，不受普通菜单勾选限制"
-              description="该角色权限由后端通配机制直接放行，roleMenuTreeselect 返回空 checkedKeys 属预期行为，不代表未授权；此处不统计授权数量。" />
-            <el-alert v-if="menuError" type="error" :closable="false" show-icon :title="menuError.message" />
-            <el-table v-else-if="menuTree.length" :data="menuTree" size="small" style="width: 100%">
-              <el-table-column prop="label" label="模块 / 菜单" min-width="240" />
-              <el-table-column label="是否授权" width="120" align="center">
-                <template #default="{ row }">
-                  <span v-if="isSuperAdminRole" class="wildcard">通配</span>
-                  <span v-else :class="isGranted(row) ? 'chk' : 'dash'">{{ isGranted(row) ? '✓' : '—' }}</span>
-                </template>
-              </el-table-column>
-            </el-table>
-            <el-empty v-else-if="!roleMenuLoading && !menuLoading" description="菜单树为空" />
-          </div>
-        </PanelCard>
-        <!-- 角色详情：真实 /system/role/{roleId} + /system/role/authUser/allocatedList -->
+<!-- 角色详情：真实 /system/role/{roleId} + /system/role/authUser/allocatedList -->
         <el-drawer v-model="roleDetail.visible" title="角色详情" size="640px" destroy-on-close>
           <div v-if="roleDetail.error" class="state-block">
             <el-alert :type="alertType(roleDetail.error)" :closable="false" show-icon
@@ -615,10 +590,10 @@
       <el-empty v-else description="暂无数据" />
     </el-drawer>
 
-    <el-dialog v-model="permDialog.visible" :title="`配置菜单权限 · ${permDialog.roleName}`" width="640px"
+    <el-dialog v-model="permDialog.visible"
+      :title="`${permDialog.readonly ? '查看' : '配置'}菜单权限 · ${permDialog.roleName}`" width="640px"
       append-to-body destroy-on-close>
-      <el-alert type="info" :closable="false" show-icon
-        title="勾选菜单与按钮，父菜单随子项自动联动；保存后该角色立即生效。" />
+      <el-alert type="info" :closable="false" show-icon :title="permAlertText" />
       <div v-if="permDialog.loading" v-loading="true" class="perm-loading" />
       <el-tree
         v-else
@@ -631,8 +606,8 @@
         class="perm-tree mt-2"
       />
       <template #footer>
-        <el-button @click="permDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="permDialog.saving" @click="savePerm">保存</el-button>
+        <el-button @click="permDialog.visible = false">{{ permDialog.readonly ? '关闭' : '取消' }}</el-button>
+        <el-button v-if="showSave" type="primary" :loading="permDialog.saving" @click="savePerm">保存</el-button>
       </template>
     </el-dialog>
     </template>
@@ -649,7 +624,7 @@ import {
   getSysUserDetail, listSysUserDeptTree, classifyApiError,
   getSysRoleDetail, listRoleAllocatedUsers
 } from '@/services/api'
-import { roleMenuTreeselect, treeselect } from '@/api/system/menu'
+import { roleMenuTreeselect } from '@/api/system/menu'
 import { getRole, updateRole } from '@/api/system/role'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
@@ -750,15 +725,6 @@ const agentFilters = reactive({ userName: '', intent: '', status: '', side: '', 
 const operDetailOpen = ref(false)
 const operDetail = ref(null)
 
-/* ---------------- 菜单树与权限矩阵 ---------------- */
-const menuTree = ref([])
-const menuLoading = ref(false)
-const menuError = ref(null)
-const selectedRole = ref(null)
-const checkedKeys = ref([])
-const roleMenuLoading = ref(false)
-const roleMenuError = ref(null)
-
 /* ---------------- 角色详情与已分配用户（S14.11G，只读） ---------------- */
 function emptyRoleDetail() {
   return {
@@ -819,21 +785,6 @@ function openRoleDetail(row) {
   Object.assign(roleDetail.users, { loading: false, error: null, list: [], total: null, page: 1 })
   loadRoleDetail(row.id)
   loadRoleUsers()
-}
-
-const checkedKeySet = computed(() => new Set((checkedKeys.value || []).map((k) => String(k))))
-
-/**
- * 超级管理员判定：以角色列表接口返回的真实 roleKey === 'admin' 为准，不使用角色ID猜测。
- * 后端对 admin 角色走通配权限，roleMenuTreeselect 的 checkedKeys 为空是预期结果，
- * 因此不能用勾选状态表达其权限，只做语义说明，不统计授权数量。
- */
-const isSuperAdminRole = computed(() => selectedRole.value?.roleKey === 'admin')
-
-function isGranted(node) {
-  if (!node) return false
-  if (checkedKeySet.value.has(String(node.id))) return true
-  return Array.isArray(node.children) && node.children.some(isGranted)
 }
 
 /* ---------------- 通用工具 ---------------- */
@@ -922,50 +873,12 @@ async function loadAudit() {
   }
 }
 
-async function loadMenuTree() {
-  if (!isAdminUser()) {
-    menuError.value = { kind: 'forbidden', message: '当前账号没有访问该模块的权限。' }
-    return
-  }
-  if (menuTree.value.length) return
-  menuLoading.value = true
-  menuError.value = null
-  try {
-    const res = await treeselect()
-    menuTree.value = Array.isArray(res?.data) ? res.data : []
-  } catch (err) {
-    menuError.value = toError(err)
-  } finally {
-    menuLoading.value = false
-  }
-}
-
-async function selectRole(role) {
-  if (!isAdminUser()) {
-    roleMenuError.value = { kind: 'forbidden', message: '当前账号没有访问该模块的权限。' }
-    return
-  }
-  if (!role) return
-  selectedRole.value = role
-  checkedKeys.value = []
-  roleMenuError.value = null
-  roleMenuLoading.value = true
-  try {
-    const res = await roleMenuTreeselect(role.id)
-    const checked = res?.checkedKeys ?? res?.data?.checkedKeys
-    checkedKeys.value = Array.isArray(checked) ? checked : []
-  } catch (err) {
-    roleMenuError.value = toError(err)
-  } finally {
-    roleMenuLoading.value = false
-  }
-}
-
 /* ---------------- 角色菜单权限配置（可编辑） ---------------- */
 const permTreeRef = ref(null)
 const treeProps = { label: 'label', children: 'children' }
 const permDialog = reactive({
   visible: false,
+  readonly: false,
   loading: false,
   saving: false,
   roleId: null,
@@ -974,10 +887,50 @@ const permDialog = reactive({
   menus: []
 })
 
-async function openPermDialog(row) {
+// 超级管理员（role_id=1 / roleKey=admin）判定：其权限由后端写死为全量，不依赖角色菜单关联表
+function isSuperAdminRole(role) {
+  return String(role?.roleId ?? role?.id) === '1' || role?.roleKey === 'admin'
+}
+
+// 递归收集树中所有节点 id（用于超级管理员全选）
+function collectIds(nodes, acc = []) {
+  (nodes || []).forEach((n) => {
+    acc.push(n.id)
+    if (n.children) collectIds(n.children, acc)
+  })
+  return acc
+}
+
+// 复制树并把每个节点置为禁用（只读展示 / 超管不可取消）
+function cloneDisabledTree(nodes) {
+  return (nodes || []).map((n) => ({
+    ...n,
+    disabled: true,
+    children: n.children ? cloneDisabledTree(n.children) : n.children
+  }))
+}
+
+// 弹窗提示文案
+const permAlertText = computed(() => {
+  const superAdmin = isSuperAdminRole(permDialog.role)
+  if (permDialog.readonly) {
+    return superAdmin
+      ? '超级管理员默认拥有全部菜单与按钮权限，此处仅作只读展示。'
+      : '该角色已授权的菜单与按钮如下，仅作只读展示。'
+  }
+  return superAdmin
+    ? '超级管理员默认拥有全部权限且不可取消，无需单独配置。'
+    : '勾选菜单与按钮，父菜单随子项自动联动；保存后该角色立即生效。'
+})
+
+// 仅普通角色在可编辑模式下才显示保存按钮
+const showSave = computed(() => !permDialog.readonly && !isSuperAdminRole(permDialog.role))
+
+async function openRoleDialog(row, readonly) {
   if (!row) return
   const roleId = row.id
   permDialog.visible = true
+  permDialog.readonly = !!readonly
   permDialog.loading = true
   permDialog.saving = false
   permDialog.roleId = roleId
@@ -989,10 +942,21 @@ async function openPermDialog(row) {
       getRole(roleId),
       roleMenuTreeselect(roleId)
     ])
-    permDialog.role = roleRes.data
-    permDialog.roleName = roleRes.data.roleName
-    permDialog.menus = Array.isArray(treeRes.menus) ? treeRes.menus : []
-    const checked = Array.isArray(treeRes.checkedKeys) ? treeRes.checkedKeys : []
+    const role = roleRes.data
+    permDialog.role = role
+    permDialog.roleName = role.roleName
+    const rawMenus = Array.isArray(treeRes.menus) ? treeRes.menus : []
+    const superAdmin = isSuperAdminRole(role)
+    // 只读模式或超级管理员：节点禁用；普通角色配置时可编辑
+    permDialog.menus = (readonly || superAdmin) ? cloneDisabledTree(rawMenus) : rawMenus
+    // 超级管理员全选；普通角色按后端返回的已选回显
+    const checked = superAdmin
+      ? collectIds(rawMenus)
+      : (Array.isArray(treeRes.checkedKeys) ? treeRes.checkedKeys : [])
+    // 先关闭 loading 让 el-tree 真正挂载，再回显勾选；
+    // 否则 loading 期间树未渲染、ref 为空，setCheckedKeys 会被静默跳过
+    permDialog.loading = false
+    await nextTick()
     await nextTick()
     permTreeRef.value?.setCheckedKeys(checked)
   } catch (err) {
@@ -1015,9 +979,6 @@ async function savePerm() {
     ElMessage.success('权限已保存并立即生效')
     permDialog.visible = false
     loadRoles()
-    if (selectedRole.value && String(selectedRole.value.id) === String(permDialog.roleId)) {
-      selectRole(selectedRole.value)
-    }
   } catch (err) {
     ElMessage.error(err?.msg || err?.message || '保存失败，请稍后重试')
   } finally {
@@ -1052,11 +1013,9 @@ const loaders = {
 const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false, dept: false, post: false, notice: false, profile: false, sysdict: false, dict: false, config: false })
 
 function ensure(key) {
-  // 非管理员不调用任何加载器，包括角色菜单树和审计辅助请求。
   if (!isAdminUser() || loaded[key]) return
   loaded[key] = true
   if (key === 'users') loadUserDeptTree()
-  if (key === 'roles') loadMenuTree()
   loaders[key]()
 }
 watch(tab, (value) => ensure(value))
@@ -1147,13 +1106,9 @@ function openOperDetail(row) {
 .drawer-sub-title { margin: 16px 0 8px; font-size: 13px; font-weight: 600; }
 .tag-key { opacity: .65; }
 .mr-1 { margin-right: 6px; margin-bottom: 4px; }
-.matrix-wrap { min-height: 80px; }
 .perm-loading { min-height: 220px; }
 .perm-tree { max-height: 46vh; overflow: auto; padding: 4px 4px 8px; }
-.wildcard { font-size: 12px; color: var(--warning, #b88230); font-weight: 600; }
 .panel-pager { padding: 6px 14px 10px; display: flex; justify-content: flex-end; }
-.chk { color: var(--brand-600); font-weight: 700; }
-.dash { color: var(--text-3); }
 .stat { padding: 12px 14px; }
 .stat-label { font-size: 11.5px; color: var(--text-2); }
 .stat-value { font-size: 22px; font-weight: 700; margin-top: 4px; }

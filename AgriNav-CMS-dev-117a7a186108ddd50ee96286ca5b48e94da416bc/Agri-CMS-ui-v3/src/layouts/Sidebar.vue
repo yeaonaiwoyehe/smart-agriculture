@@ -181,7 +181,7 @@ function changeRole(role) {
   transition: color 0.16s;
 }
 .nav-group-toggle:hover :deep(.nav-group-label) {
-  color: rgba(226, 245, 236, 0.72);
+  color: #eafff4;
 }
 .nav-group-toggle :deep(.group-caret) {
   flex: none;

@@ -3,6 +3,79 @@
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.agri.cms.system.mapper.LandPlotMapper">
+    <sql id="ledgerScope">
+        plot.is_deleted = 0 AND plot.create_by = #{creator}
+    </sql>
+    <sql id="ledgerJoins">
+        <if test="codes">
+            LEFT JOIN public.land_plot_import_code code ON code.land_plot_id = plot.id
+        </if>
+        <if test="profiles">
+            LEFT JOIN public.land_plot_demo_profile demo ON demo.land_plot_id = plot.id
+        </if>
+    </sql>
+    <sql id="ledgerDistrict">
+        CASE
+            WHEN strpos(address, '河东片区') > 0 THEN '河东片区'
+            WHEN strpos(address, '河西片区') > 0 THEN '河西片区'
+            WHEN strpos(address, '南滩片区') > 0 THEN '南滩片区'
+            WHEN strpos(address, '北塬片区') > 0 THEN '北塬片区'
+            WHEN strpos(address, '河东') > 0 THEN '河东片区'
+            WHEN strpos(address, '河西') > 0 THEN '河西片区'
+            WHEN strpos(address, '南滩') > 0 THEN '南滩片区'
+            WHEN strpos(address, '北塬') > 0 THEN '北塬片区'
+            ELSE COALESCE(NULLIF(regexp_replace(address, '[市县区镇乡村].*$', ''), ''), '未填写片区')
+        END
+    </sql>
+    <select id="selectLedgerPage" resultType="com.agri.cms.system.domain.vo.LandLedgerRow">
+        SELECT plot.id, plot.land_name, plot.land_type, plot.land_area, plot.address,
+               ST_AsText(plot.boundary) AS boundary, ST_AsText(plot.center_point) AS center_point,
+        <choose>
+            <when test="codes">code.plot_code,</when>
+            <otherwise>NULL::varchar AS plot_code,</otherwise>
+        </choose>
+        <choose>
+            <when test="profiles">
+                demo.village, demo.crop, demo.grade, demo.price, demo.status, demo.land_plot_id IS NOT NULL AS demo
+            </when>
+            <otherwise>
+                NULL::varchar AS village, NULL::varchar AS crop, NULL::varchar AS grade,
+                NULL::numeric AS price, NULL::varchar AS status, FALSE AS demo
+            </otherwise>
+        </choose>
+        FROM public.land_plot plot
+        <include refid="ledgerJoins"/>
+        WHERE <include refid="ledgerScope"/>
+        <if test="keyword != null and keyword != ''">
+            AND (strpos(plot.land_name, #{keyword}) > 0 OR strpos(plot.address, #{keyword}) > 0
+              <if test="codes">OR strpos(code.plot_code, #{keyword}) > 0</if>
+            )
+        </if>
+        <if test="district != null and district != ''">
+            AND (<include refid="ledgerDistrict"/>) = #{district}
+        </if>
+        ORDER BY plot.create_time DESC NULLS LAST, plot.id DESC
+    </select>
+    <select id="summarizeLedger" resultType="com.agri.cms.system.domain.vo.LandLedgerDistrict">
+        SELECT <include refid="ledgerDistrict"/> AS district, COUNT(*) AS plot_count,
+               COALESCE(SUM(plot.land_area::double precision), 0) AS area,
+        <choose>
+            <when test="codes">COUNT(code.plot_code) AS coded_count,</when>
+            <otherwise>0::bigint AS coded_count,</otherwise>
+        </choose>
+        <choose>
+            <when test="profiles">
+                COUNT(demo.land_plot_id) AS demo_count,
+                COUNT(*) FILTER (WHERE demo.status = '待作业') AS pending_count
+            </when>
+            <otherwise>0::bigint AS demo_count, 0::bigint AS pending_count</otherwise>
+        </choose>
+        FROM public.land_plot plot
+        <include refid="ledgerJoins"/>
+        WHERE <include refid="ledgerScope"/>
+        GROUP BY 1
+        ORDER BY 1
+    </select>
     <update id="subtractArea">
         UPDATE public.land_plot
         SET land_area = land_area - #{area}

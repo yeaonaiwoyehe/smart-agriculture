@@ -38,19 +38,19 @@
         </g>
 
         <!-- 河流 / 道路 -->
-        <path d="M -20 470 C 180 430, 260 520, 430 505 S 760 540, 1030 470" fill="none" stroke="#d6e9f4" stroke-width="26" opacity="0.85" />
-        <path d="M -20 470 C 180 430, 260 520, 430 505 S 760 540, 1030 470" fill="none" stroke="#bcdff0" stroke-width="1.4" stroke-dasharray="6 5" />
-        <path d="M 40 300 C 240 270, 420 300, 560 250 S 840 180, 980 200" fill="none" stroke="#e6ded1" stroke-width="9" />
-        <path d="M 40 300 C 240 270, 420 300, 560 250 S 840 180, 980 200" fill="none" stroke="#fff" stroke-width="1.2" stroke-dasharray="10 8" />
-        <path d="M 500 0 L 520 200 S 560 420, 610 620" fill="none" stroke="#e6ded1" stroke-width="7" />
-        <text x="720" y="520" font-size="11" fill="#9db4c4" letter-spacing="1">柳沟河</text>
-
-        <!-- 村庄 -->
-        <g fill="#93a69b" font-size="10.5" font-weight="600">
-          <text x="90" y="46">河东村</text>
-          <text x="520" y="36">河西村</text>
-          <text x="850" y="76">南滩村</text>
-          <text x="310" y="600">北塬村</text>
+        <g v-if="!fitLands">
+          <path d="M -20 470 C 180 430, 260 520, 430 505 S 760 540, 1030 470" fill="none" stroke="#d6e9f4" stroke-width="26" opacity="0.85" />
+          <path d="M -20 470 C 180 430, 260 520, 430 505 S 760 540, 1030 470" fill="none" stroke="#bcdff0" stroke-width="1.4" stroke-dasharray="6 5" />
+          <path d="M 40 300 C 240 270, 420 300, 560 250 S 840 180, 980 200" fill="none" stroke="#e6ded1" stroke-width="9" />
+          <path d="M 40 300 C 240 270, 420 300, 560 250 S 840 180, 980 200" fill="none" stroke="#fff" stroke-width="1.2" stroke-dasharray="10 8" />
+          <path d="M 500 0 L 520 200 S 560 420, 610 620" fill="none" stroke="#e6ded1" stroke-width="7" />
+          <text x="720" y="520" font-size="11" fill="#9db4c4" letter-spacing="1">柳沟河</text>
+          <g fill="#93a69b" font-size="10.5" font-weight="600">
+            <text x="90" y="46">河东村</text>
+            <text x="520" y="36">河西村</text>
+            <text x="850" y="76">南滩村</text>
+            <text x="310" y="600">北塬村</text>
+          </g>
         </g>
 
         <!-- 热力 -->
@@ -76,7 +76,7 @@
             :stroke="selectedLand === l.id ? '#0f5537' : '#9dc4ad'"
             :stroke-width="selectedLand === l.id ? 2.6 : 1.1"
             class="land-poly"
-            @click="$emit('select-land', l)"
+            @click="$emit('select-land', fitLands ? l.source : l)"
           >
             <title>{{ l.name }} · {{ l.area }} 亩 · {{ l.status }}</title>
           </polygon>
@@ -97,7 +97,7 @@
               text-anchor="middle"
               font-size="9"
               fill="#5f7a6c"
-            >{{ l.area }}亩</text>
+            >{{ fitLands && l.area != null ? Number(l.area).toFixed(3) : l.area }}亩</text>
           </g>
         </g>
 
@@ -180,6 +180,7 @@ import AmapMap from './AmapMap.vue'
 
 const props = defineProps({
   lands: { type: Array, default: () => [] },
+  fitLands: { type: Boolean, default: false },
   machines: { type: Array, default: () => [] },
   heat: { type: Array, default: () => [] },
   tracks: { type: Array, default: () => [] },
@@ -274,7 +275,7 @@ const projectedLands = computed(() => {
       ]
     }
     if (!points.length && !center) return null
-    return { ...l, points, center: center || [CANVAS.width / 2, CANVAS.height / 2] }
+    return { ...l, points, center: center || [CANVAS.width / 2, CANVAS.height / 2], source: l }
   }).filter(Boolean)
 })
 const projectedHeat = computed(() => {
@@ -320,6 +321,41 @@ const zoom = (d) => {
   scale.value = Math.min(2.2, Math.max(0.8, +(scale.value + d).toFixed(2)))
 }
 const toPoints = (pts) => (pts || []).map((p) => p.join(',')).join(' ')
+const displayedLands = computed(() => {
+  if (!props.fitLands) return props.lands
+  const plots = props.lands.filter(land => land.lnglat?.length >= 3)
+  if (!plots.length) return []
+
+  let west = Infinity
+  let east = -Infinity
+  let south = Infinity
+  let north = -Infinity
+  for (const land of plots) {
+    for (const [lng, lat] of land.lnglat) {
+      west = Math.min(west, lng)
+      east = Math.max(east, lng)
+      south = Math.min(south, lat)
+      north = Math.max(north, lat)
+    }
+  }
+  const midLng = (west + east) / 2
+  const midLat = (south + north) / 2
+  const longitudeRatio = Math.cos(midLat * Math.PI / 180)
+  const pixelsPerDegree = Math.min(
+    760 / Math.max((east - west) * longitudeRatio, 1e-9),
+    460 / Math.max(north - south, 1e-9)
+  )
+  const project = ([lng, lat]) => [
+    500 + (lng - midLng) * longitudeRatio * pixelsPerDegree,
+    310 - (lat - midLat) * pixelsPerDegree
+  ]
+  return plots.map(land => ({
+    ...land,
+    points: land.lnglat.map(project),
+    center: project(land.centerLngLat || [midLng, midLat]),
+    source: land
+  }))
+})
 function splitTrack(points) {
   const breaks = new Set(props.breakBefore)
   const lines = []

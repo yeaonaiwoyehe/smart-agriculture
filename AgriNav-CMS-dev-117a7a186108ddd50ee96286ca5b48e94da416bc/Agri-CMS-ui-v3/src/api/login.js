@@ -13,6 +13,23 @@ export function login(phoneNumber, captcha) {
   })
 }
 
+// 手机号密码登录（图形验证码）
+export function loginByPassword(phoneNumber, password, code, uuid) {
+  return request({
+    url: '/loginByPassword',
+    headers: {
+      isToken: false
+    },
+    method: 'post',
+    params: {
+      phoneNumber,
+      password,
+      code,
+      uuid
+    }
+  })
+}
+
 // 注册方法
 export function register(data) {
   return request({
@@ -41,7 +58,19 @@ export function logout() {
   })
 }
 
-// 获取验证码（真实接口为 GET /captcha 手机验证码，见 getCaptcha）
+// 获取图形验证码（远程 develop 新登录页依赖 /captchaImage，S14.20C 合并恢复）
+export function getCodeImg() {
+  return request({
+    url: '/captchaImage',
+    headers: {
+      isToken: false
+    },
+    method: 'get',
+    timeout: 20000
+  })
+}
+
+// 获取手机验证码（真实接口为 GET /captcha）
 export function getCaptcha(phoneNumber) {
   return request({
     url: '/captcha',

@@ -2,6 +2,9 @@ package com.agri.cms.system.service;
 
 import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.system.domain.LandPlot;
+import com.agri.cms.system.domain.vo.LandLedgerDistrict;
+import com.agri.cms.system.domain.vo.LandLedgerRow;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.agri.cms.system.domain.dto.LandPlotQueryDTO;
 import com.agri.cms.system.domain.record.LandPlotRecord;
 import com.agri.cms.system.domain.vo.HeatmapDataVO;
@@ -28,6 +31,10 @@ public interface LandPlotService extends IService<LandPlot> {
      * @since 2024/9/20
      */
     List<LandPlot> getLandPlotByCreatorName(Long userId, Long current, Long size);
+
+    IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district);
+
+    List<LandLedgerDistrict> summarizeLedger(Long userId);
 
 
     /**

@@ -1,7 +1,10 @@
 /**
  * 轻量 Markdown → rich-text HTML。
  * 只覆盖大模型回复里常见的语法：标题、加粗、行内代码、无序/有序列表、分隔线、段落。
- * 不使用第三方库，避免给 App 端增加体积；输出内联样式，保证 App 与 H5 表现一致。
+ * 不使用第三方库，避免给 App 端增加体积；输出语义化 HTML，配合 mp-html 渲染。
+ *
+ * 任务列表会被识别成结构化卡片（编号 + 标题 + 地块/面积/单价/金额/截止），
+ * 由页面用原生 <view> 渲染，比纯文本列表更整齐。
  */
 
 function escapeHtml(text: string): string {
@@ -15,26 +18,87 @@ function inline(text: string): string {
   return escapeHtml(text)
     .replace(
       /`([^`]+)`/g,
-      '<span style="background:rgba(20,81,61,0.08);border-radius:4px;padding:0 4px;font-size:14px;">$1</span>'
+      '<code style="background:rgba(20,81,61,0.08);border-radius:4px;padding:1px 6px;font-size:13px;color:#c2410c;">$1</code>'
     )
-    .replace(/\*\*([^*]+)\*\*/g, '<span style="font-weight:700;">$1</span>')
-    .replace(/__([^_]+)__/g, '<span style="font-weight:700;">$1</span>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong style="color:#14513d;font-weight:700;">$1</strong>')
+    .replace(/__([^_]+)__/g, '<strong style="color:#14513d;font-weight:700;">$1</strong>')
 }
 
-const PARAGRAPH = 'margin:3px 0;line-height:1.75;'
-const LIST_ITEM = 'margin:3px 0 3px 2px;line-height:1.7;'
-const HEADING = 'margin:10px 0 4px;font-size:16px;font-weight:800;line-height:1.5;'
-const SECTION = 'margin:12px 0 6px;font-size:16px;font-weight:800;line-height:1.5;color:#14513d;'
-const ITEM = 'margin:8px 0;padding:10px 12px;background:rgba(20,81,61,0.05);border-radius:10px;'
-const ITEM_TITLE = 'font-weight:700;line-height:1.55;'
-const ITEM_META = 'margin-top:4px;font-size:13px;line-height:1.7;color:#5f7168;'
+const PARAGRAPH = 'margin:10px 0;line-height:1.85;color:#1a2e25;font-size:15px;'
+const LIST_ITEM = 'margin:6px 0;line-height:1.8;color:#1a2e25;font-size:15px;padding-left:2px;'
+const HEADING =
+  'margin:18px 0 10px;font-size:17px;font-weight:700;line-height:1.5;color:#14513d;border-left:4px solid #14513d;padding-left:10px;'
+/** 小节标题（**可接任务** 这种整行加粗）：带一个绿色圆点 */
+const SECTION = 'margin:20px 0 6px;font-size:16px;font-weight:700;line-height:1.5;color:#14513d;'
+
+/** 任务卡片样式（markdownToHtml 输出时使用） */
+const TASK_CARD =
+  'margin:14px 0;padding:16px 16px 14px;background:#ffffff;border-radius:16px;border:1px solid rgba(20,81,61,0.14);box-shadow:0 2px 10px rgba(20,81,61,0.06);'
+const TASK_TITLE = 'font-weight:700;line-height:1.55;color:#10231b;font-size:16px;display:block;'
+const TASK_META = 'margin-top:6px;font-size:14px;line-height:1.7;color:#4a6358;display:block;'
+const TASK_META_LABEL = 'color:#8a9c93;font-weight:500;'
+
+export type TaskFieldKind = 'location' | 'area' | 'price' | 'amount' | 'deadline' | 'receipt' | 'other'
+
+export interface TaskField {
+  kind: TaskFieldKind
+  label: string
+  value: string
+}
+
+export interface AnswerBlock {
+  kind: 'html' | 'task'
+  html?: string
+  /** 可点击跳转的任务编号 */
+  taskId?: string
+  /** 卡片左上角编号（如 F006 / DP-20261122-A1） */
+  taskCode?: string
+  /** 去掉编号后的任务名 */
+  title?: string
+  /** 结构化明细（按展示顺序） */
+  fields?: TaskField[]
+  /** 右上角状态标签：可接单 / 已认领 */
+  badge?: string
+}
+
+/** 从文本中识别任务编号：农活 F00x 或派单号 DP-yyyymmdd-xxxx */
+function matchTaskId(text: string): string | null {
+  const dispatch = text.match(/\b(DP-\d{8}-[A-Za-z0-9]+)\b/)
+  if (dispatch) return dispatch[1]
+  const farmWork = text.match(/\b(F\d{2,4})\b/)
+  return farmWork ? farmWork[1] : null
+}
+
+function matchReceipt(text: string): string | null {
+  const m = text.match(/\b(RC-\d{8}-[A-Za-z0-9]+)\b/)
+  return m ? m[1] : null
+}
+
+/** 按分隔符切分，但忽略括号内的分隔符（地块名里的（xx区xx镇）不拆开） */
+function splitTopLevel(text: string, seps: RegExp): string[] {
+  const out: string[] = []
+  let depth = 0
+  let buf = ''
+  for (const ch of text) {
+    if (ch === '（' || ch === '(') depth += 1
+    else if (ch === '）' || ch === ')') depth = Math.max(0, depth - 1)
+    if (depth === 0 && seps.test(ch)) {
+      if (buf.trim()) out.push(buf.trim())
+      buf = ''
+      continue
+    }
+    buf += ch
+  }
+  if (buf.trim()) out.push(buf.trim())
+  return out
+}
 
 /**
  * 把一条业务记录拆成「标题 + 明细」两层。
- * 大模型的写法不固定，这两种都兼容：
+ * 大模型的写法不固定，这几种都兼容：
  *   1) F005 大豆地旋耕整地作业 | 兴安镇合作农田A | 60 亩 | 33 元/亩
  *   2) F005 大豆地旋耕整地作业 — 兴安镇合作农田A（贾村），60 亩，33 元/亩
- * 拆不出来时按普通列表项显示。
+ * 拆不出来时当普通标题处理。
  */
 function splitRecord(content: string): { title: string; meta: string[] } | null {
   let parts: string[]
@@ -46,40 +110,110 @@ function splitRecord(content: string): { title: string; meta: string[] } | null 
   } else {
     const hit = content.match(/^(.+?)\s+[—–-]{1,2}\s+(.+)$/)
     if (!hit) return null
-    parts = [hit[1].trim(), ...hit[2].split(/[，,]\s*/).map((p) => p.trim()).filter(Boolean)]
+    parts = [hit[1].trim(), ...splitTopLevel(hit[2], /[，,；;]/)]
   }
   if (parts.length < 2) return null
   return { title: parts[0], meta: parts.slice(1) }
 }
 
-function renderListItem(marker: string, content: string): string {
-  const record = splitRecord(content)
-  if (!record) {
-    return `<div style="${LIST_ITEM}">${marker}${inline(content)}</div>`
+/** 拆出"正文 +（括号备注）" */
+function splitNote(text: string): { main: string; note: string } {
+  const m = text.match(/^(.*?)[（(]([^）)]*)[）)]\s*$/)
+  if (m) return { main: m[1].trim(), note: m[2].trim() }
+  return { main: text.trim(), note: '' }
+}
+
+/** 一行明细归类：地点 / 面积 / 单价 / 金额 / 截止 / 回执 / 其它 */
+function classifyField(raw: string): TaskField {
+  const text = raw.replace(/\*\*/g, '').replace(/^[-*•]\s*/, '').trim()
+  const { main } = splitNote(text)
+
+  if (/^(截止|最晚)/.test(main)) {
+    return { kind: 'deadline', label: '截止', value: main.replace(/^(截止时间|截止|最晚)[：:\s]*/, '') }
   }
-  return (
-    `<div style="${ITEM}">` +
-    `<div style="${ITEM_TITLE}">${marker}${inline(record.title)}</div>` +
-    `<div style="${ITEM_META}">${inline(record.meta.join(' · '))}</div>` +
-    `</div>`
-  )
+  if (/^单价/.test(main) || /^[\d.]+\s*元\s*\/\s*亩$/.test(main)) {
+    return { kind: 'price', label: '单价', value: main.replace(/^单价[：:\s]*/, '') }
+  }
+  if (/^(预计|合计|总额)/.test(main)) {
+    return { kind: 'amount', label: '预计', value: main.replace(/^(预计金额|预计收入|预计|合计|总额)[：:\s]*/, '') }
+  }
+  if (/^[\d.]+\s*亩$/.test(main) || /^面积[：:]/.test(main)) {
+    return { kind: 'area', label: '面积', value: main.replace(/^面积[：:\s]*/, '') }
+  }
+  // 整行只是回执号
+  const onlyReceipt = matchReceipt(main)
+  if (onlyReceipt && /^[（(]?已认领|回执/.test(text)) {
+    return { kind: 'receipt', label: '回执号', value: onlyReceipt }
+  }
+  if (/[镇乡村]|地块|农田|农场|片区|园区/.test(main)) {
+    // 地点保留括号里的详细地址
+    return { kind: 'location', label: '地块', value: text }
+  }
+  return { kind: 'other', label: '', value: main }
 }
 
-/** 从文本中识别任务编号：农活 F00x 或派单号 DP-yyyymmdd-xxxx */
-function matchTaskId(text: string): string | null {
-  const dispatch = text.match(/\b(DP-\d{8}-[A-Za-z0-9]+)\b/)
-  if (dispatch) return dispatch[1]
-  const farmWork = text.match(/\b(F\d{2,4})\b/)
-  return farmWork ? farmWork[1] : null
+interface RawTask {
+  taskId: string
+  rawTitle: string
+  metas: string[]
 }
 
-export interface AnswerBlock {
-  kind: 'html' | 'task'
-  html?: string
-  /** 可点击跳转的任务编号 */
-  taskId?: string
-  title?: string
-  meta?: string[]
+/** 把原始任务缓冲组装成可直接渲染的结构化卡片 */
+function assembleTask(task: RawTask): AnswerBlock {
+  const code = matchTaskId(task.rawTitle) || task.taskId
+  let title = task.rawTitle.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()
+  // 去掉标题开头的编号（编号单独显示为 chip）
+  if (title.indexOf(code) === 0) {
+    title = title.slice(code.length).replace(/^[\s:：、.·\-—]+/, '')
+  }
+  if (!title) title = '作业任务'
+
+  // 标题里也可能带明细（"F005 xxx — 地块，面积"拆分失败时）
+  const allText = [...task.metas]
+  const fields: TaskField[] = []
+  const seen = new Set<TaskFieldKind>()
+  let badge = ''
+  let location = ''
+
+  for (const raw of allText) {
+    const f = classifyField(raw)
+    if (f.kind === 'location') {
+      if (!location) location = f.value
+      continue
+    }
+    if (seen.has(f.kind)) continue
+    seen.add(f.kind)
+    fields.push(f)
+  }
+
+  // 回执号常跟在「截止 xx（已认领，回执号 RC-xxx）」里，上面按截止归类后会丢掉，这里全局补一次
+  if (!seen.has('receipt')) {
+    const receipt = matchReceipt(allText.join(' '))
+    if (receipt) {
+      seen.add('receipt')
+      fields.push({ kind: 'receipt', label: '回执号', value: receipt })
+    }
+  }
+
+  // 地点置顶，其余按 面积 → 单价 → 预计 → 截止 → 回执 → 其它
+  const order: TaskFieldKind[] = ['area', 'price', 'amount', 'deadline', 'receipt', 'other']
+  fields.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+  const ordered = location
+    ? [{ kind: 'location' as TaskFieldKind, label: '地块', value: location }, ...fields]
+    : fields
+
+  const joined = `${title} ${allText.join(' ')}`
+  if (/已认领|已接单|已接下|已领取/.test(joined)) badge = '已认领'
+  else if (/可接|可认领|待认领|未认领/.test(joined)) badge = '可接单'
+
+  return {
+    kind: 'task',
+    taskId: code,
+    taskCode: code,
+    title,
+    fields: ordered,
+    badge
+  }
 }
 
 /** 把回复拆成「普通内容」与「可点击任务卡片」两类区块 */
@@ -89,49 +223,137 @@ export function parseAnswerBlocks(markdown: string): AnswerBlock[] {
     .split('\n')
 
   const blocks: AnswerBlock[] = []
+
+  // 任务卡片缓冲：列表项（含任务编号）+ 后续子列表项 = 一张完整任务卡片
+  let taskBuffer: RawTask | null = null
+  // 普通列表缓冲
+  let listBuffer: { ordered: boolean; items: string[] } | null = null
+
+  const flushTask = () => {
+    if (!taskBuffer) return
+    blocks.push(assembleTask(taskBuffer))
+    taskBuffer = null
+  }
+
+  const flushList = () => {
+    if (!listBuffer || listBuffer.items.length === 0) {
+      listBuffer = null
+      return
+    }
+    // 有序列表保留原始编号，不用 <ol> 自动编号（避免被无序列表打断后重新编号）
+    blocks.push({ kind: 'html', html: listBuffer.items.join('') })
+    listBuffer = null
+  }
+
+  const flushAll = () => {
+    flushTask()
+    flushList()
+  }
+
+  const startTask = (content: string) => {
+    flushAll()
+    const record = splitRecord(content)
+    taskBuffer = {
+      taskId: matchTaskId(content) as string,
+      rawTitle: (record?.title || content).replace(/\*\*/g, '').trim(),
+      metas: record?.meta ? [...record.meta] : []
+    }
+  }
+
   for (const raw of lines) {
     const line = raw.replace(/\s+$/, '')
-    if (!line.trim()) continue
+    if (!line.trim()) {
+      flushAll()
+      continue
+    }
 
     const heading = line.match(/^\s*#{1,6}\s+(.*)$/)
     if (heading) {
+      flushAll()
       blocks.push({ kind: 'html', html: `<div style="${HEADING}">${inline(heading[1])}</div>` })
       continue
     }
 
-    // 整行加粗视为小节标题（大模型常用 **我认领的任务** 这种写法）
+    // 整行加粗视为小节标题
     const section = line.trim().match(/^\*\*(.+)\*\*$/)
     if (section) {
-      blocks.push({ kind: 'html', html: `<div style="${SECTION}">${inline(section[1])}</div>` })
+      flushAll()
+      blocks.push({
+        kind: 'html',
+        html: `<div style="${SECTION}"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#1c6a4f;margin-right:8px;vertical-align:middle;"></span>${inline(
+          section[1]
+        )}</div>`
+      })
       continue
     }
 
     if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+      flushAll()
       blocks.push({
         kind: 'html',
-        html: '<div style="height:1px;background:rgba(20,81,61,0.12);margin:8px 0;"></div>'
+        html: '<div style="height:1px;background:rgba(20,81,61,0.12);margin:16px 0;"></div>'
       })
       continue
     }
 
     const bullet = line.match(/^\s*[-*•]\s+(.*)$/)
     const ordered = line.match(/^\s*(\d+)[.、)]\s+(.*)$/)
-    if (bullet || ordered) {
-      const content = bullet ? bullet[1] : ordered![2]
-      const record = splitRecord(content)
-      const taskId = matchTaskId(record?.title || content)
-      if (record && taskId) {
-        blocks.push({ kind: 'task', taskId, title: record.title, meta: record.meta })
+
+    if (ordered) {
+      const content = ordered[2]
+      if (matchTaskId(content)) {
+        startTask(content)
       } else {
-        blocks.push({ kind: 'html', html: renderListItem(bullet ? '• ' : `${ordered![1]}. `, content) })
+        // 普通有序列表项
+        flushTask()
+        if (!listBuffer || !listBuffer.ordered) flushList()
+        if (!listBuffer) listBuffer = { ordered: true, items: [] }
+        const num = ordered[1]
+        listBuffer.items.push(
+          `<div style="${LIST_ITEM}"><span style="color:#14513d;font-weight:700;margin-right:6px;">${num}.</span>${inline(
+            content
+          )}</div>`
+        )
       }
       continue
     }
 
+    if (bullet) {
+      const content = bullet[1]
+      if (matchTaskId(content)) {
+        // 列表项本身带任务编号 → 新卡片（"我的任务"常写成单条 bullet）
+        startTask(content)
+      } else if (taskBuffer) {
+        // 子列表项 → 归入当前任务卡片的明细
+        taskBuffer.metas.push(content)
+      } else {
+        if (!listBuffer || listBuffer.ordered) flushList()
+        if (!listBuffer) listBuffer = { ordered: false, items: [] }
+        listBuffer.items.push(
+          `<div style="${LIST_ITEM}"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#9fb3a9;margin-right:10px;vertical-align:middle;"></span>${inline(
+            content
+          )}</div>`
+        )
+      }
+      continue
+    }
+
+    // 普通段落
+    flushAll()
     blocks.push({ kind: 'html', html: `<div style="${PARAGRAPH}">${inline(line.trim())}</div>` })
   }
+  flushAll()
 
   return blocks
+}
+
+function renderFieldHtml(field: TaskField): string {
+  if (field.kind === 'location') {
+    return `<span style="${TASK_META}">${escapeHtml(field.value)}</span>`
+  }
+  return `<span style="${TASK_META}"><span style="${TASK_META_LABEL}">${escapeHtml(
+    field.label
+  )}：</span>${escapeHtml(field.value)}</span>`
 }
 
 export function markdownToHtml(markdown: string): string {
@@ -139,9 +361,9 @@ export function markdownToHtml(markdown: string): string {
     .map((block) => {
       if (block.kind === 'html') return block.html || ''
       return (
-        `<div style="${ITEM}">` +
-        `<div style="${ITEM_TITLE}">• ${inline(block.title || '')}</div>` +
-        `<div style="${ITEM_META}">${inline((block.meta || []).join(' · '))}</div>` +
+        `<div style="${TASK_CARD}">` +
+        `<span style="${TASK_TITLE}">${inline(block.title || '')}</span>` +
+        (block.fields || []).map(renderFieldHtml).join('') +
         `</div>`
       )
     })

@@ -70,6 +70,9 @@ public class SysLoginService {
     @Resource
     private CaptchaService captchaService;
 
+    @Resource
+    private ImageCaptchaService imageCaptchaService;
+
     /**
      * 演示/开发模式免验证码开关：开启后登录跳过短信验证码校验，
      * 便于本机与答辩演示一键登录；生产环境可通过环境变量 SMS_LOGIN_SKIP_CAPTCHA=false 关闭。
@@ -142,6 +145,22 @@ public class SysLoginService {
             }
         }
         return ((SysLoginService) AopContext.currentProxy()).defaultLogin(username, password);
+    }
+
+    /**
+     * 密码登录：手机号 + 密码 + 图形验证码。
+     * 先校验图形验证码，再通过用户名（手机号）密码完成认证，不自动注册。
+     *
+     * @param phoneNumber 手机号（即登录用户名）
+     * @param password    登录密码
+     * @param code        用户输入的图形验证码
+     * @param uuid        图形验证码唯一标识
+     */
+    public AjaxResult loginByPassword(String phoneNumber, String password, String code, String uuid) throws Exception {
+        // 图形验证码校验
+        imageCaptchaService.validate(uuid, code);
+        // 用户名密码认证
+        return ((SysLoginService) AopContext.currentProxy()).defaultLogin(phoneNumber, password);
     }
 
     @DAU("#p0")

@@ -2,30 +2,19 @@ import type { AjaxResult, WorkOrder, WorkStatus } from '@/types'
 import { isMockEnabled } from '@/config'
 import request from './request'
 import * as mockWork from '@/mock/work'
-import { NotSupportedError } from './task'
 
 export type WorkStats = mockWork.WorkStats
 
-/** 真实后端是否有开工/完工（作业会话）接口 */
-export const WORK_SESSION_SUPPORTED_IN_REAL = false
-const REAL_UNSUPPORTED = '后端暂未提供开工/完工接口（作业会话），当前仅演示数据可用'
+/**
+ * 后端没有「开始作业 / 结束作业」的独立 REST 接口，能力封装在智能体工具里
+ * （start_work / end_work → WorkOrderService）。
+ * 这里改走同一套后端链路：GET /llm/route 生成待确认令牌 → GET /llm/tool/confirm 执行，
+ * 因此普通作业页的开工/完工按钮在真实模式下也能用。
+ */
+export const WORK_SESSION_SUPPORTED_IN_REAL = true
+const REAL_UNSUPPORTED = '该任务缺少地块或作业类型，无法开工，请在作业助手中说明后再试'
 
-function mapRealStatus(status: unknown): WorkStatus {
-  if (status === 3 || status === '3' || status === 'finished') return 3
-  if (status === 2 || status === '2') return 2
-  if (status === 1 || status === '1' || status === 'working') return 1
-  return 0
-}
-
-export async function fetchCurrentWork(): Promise<WorkOrder | null> {
-  if (isMockEnabled()) return mockWork.fetchCurrentWork()
-  return null
-}
-
-export async function fetchWorkDetail(trajectoryInfoId: string): Promise<WorkOrder> {
-  if (isMockEnabled()) return mockWork.fetchWorkDetail(trajectoryInfoId)
-  throw new NotSupportedError(REAL_UNSUPPORTED)
-}
+/* =========================== 公共辅助 =========================== */
 
 function asRows<T = any>(res: any): T[] {
   if (!res) return []
@@ -40,67 +29,644 @@ function parseTime(value: unknown): number {
   return new Date(String(value).replace(' ', 'T')).getTime() || 0
 }
 
-/** 历史作业单：真实模式读取 POST /effectiveTrajectory（有效轨迹，需 trajectory:effective:list 权限） */
+/**
+ * 后端时间格式化：容器时区是 UTC，LocalDateTime 序列化后不带时区标记（如 2026-12-02T07:00:03），
+ * 直接 new Date 会被当成本地时间，导致比实际多出 8 小时。这里按 UTC 解析后转本地展示。
+ */
+function fmtTime(value: unknown): string {
+  if (!value) return ''
+  const raw = String(value).trim()
+  if (!raw) return ''
+
+  let date: Date
+  try {
+    if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw)) {
+      // 已带时区标记，交给 Date 直接解析
+      date = new Date(raw)
+    } else {
+      const iso = raw.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')
+      date = new Date(`${iso}Z`)
+    }
+  } catch {
+    return raw.replace('T', ' ').slice(0, 19)
+  }
+  if (isNaN(date.getTime())) return raw.replace('T', ' ').slice(0, 19)
+
+  const p = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ` +
+    `${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`
+  )
+}
+
+function mapRealStatus(status: unknown): WorkStatus {
+  if (status === 3 || status === '3' || status === 'finished') return 3
+  if (status === 2 || status === '2') return 2
+  if (status === 1 || status === '1' || status === 'working') return 1
+  // trajectory_info.status：0 进行中 / 1 已完成（业务层语义）
+  if (status === 0 || status === '0') return 1
+  return 0
+}
+
+/* =========================== 字典回填 =========================== */
+
+/**
+ * 作业类型字典：GET /fieldWork/list
+ * 返回 data: [{ id: 4001, workName: "耕地", ... }]
+ */
+let _workTypeCache: Record<string, string> | null = null
+async function resolveWorkTypeNames(): Promise<Record<string, string>> {
+  if (_workTypeCache) return _workTypeCache
+  try {
+    const res = await request<AjaxResult>({ url: '/fieldWork/list', method: 'GET' })
+    const map: Record<string, string> = {}
+    for (const w of asRows(res)) {
+      if (w.id !== undefined && w.workName) map[String(w.id)] = String(w.workName)
+    }
+    _workTypeCache = map
+    return map
+  } catch {
+    _workTypeCache = {}
+    return {}
+  }
+}
+
+/**
+ * 地块名回填：先批量 /landPlot，不够的再逐个查 /landPlot/{id}
+ * 实测 /landPlot 返回所有登录用户有权限的地块（current=1 仅本人创建）。
+ */
+async function resolvePlotNames(
+  plotIds: Array<number | string>
+): Promise<Record<string, { plotName: string; address: string }>> {
+  if (!plotIds.length) return {}
+  const result: Record<string, { plotName: string; address: string }> = {}
+  const uniqueIds = Array.from(new Set(plotIds.map((id) => String(id))))
+
+  // 先拉全量（current=0 可看到有权限的全部），再用 id 回填
+  try {
+    const res = await request<AjaxResult>({ url: '/landPlot', method: 'GET', query: { size: 500 } })
+    for (const p of asRows(res)) {
+      const key = String(p.id ?? p.plotId ?? '')
+      result[key] = {
+        plotName: p.landName || '未命名地块',
+        address: p.address || ''
+      }
+    }
+  } catch {
+    // 忽略，再逐个补
+  }
+
+  const missingIds = uniqueIds.filter((id) => !result[id])
+  if (missingIds.length <= 15) {
+    for (const id of missingIds) {
+      try {
+        const res = await request<AjaxResult>({ url: `/landPlot/${id}`, method: 'GET' })
+        const data = ((res.data || {}) as any) || {}
+        result[id] = {
+          plotName: data.landName || '未命名地块',
+          address: data.address || ''
+        }
+      } catch {
+        result[id] = { plotName: '--', address: '--' }
+      }
+    }
+  } else {
+    for (const id of missingIds) {
+      result[id] = { plotName: '--', address: '--' }
+    }
+  }
+  return result
+}
+
+/* =========================== 轨迹回放 / 面积核算 =========================== */
+
+/**
+ * 轨迹回放：GET /trajectory/playback
+ * type=ORIGINAL 原始点 / EFFECTIVE 已归档有效轨迹
+ * 返回 data.Result：{ type, tracks: [{ trajectoryId, plotId, segments: [[Point]], pointCount }], ... }
+ */
+export async function fetchTrajectoryPlayback(
+  trajectoryId: string,
+  type: 'ORIGINAL' | 'EFFECTIVE' = 'EFFECTIVE'
+): Promise<{
+  points: Array<{ latitude: number; longitude: number; timestamp: number }>
+  pointCount: number
+  startTime: string
+  endTime: string
+}> {
+  const res = await request<any>({
+    url: '/trajectory/playback',
+    method: 'GET',
+    query: { type, trajectoryId },
+    raw: true,
+    timeout: 30000
+  })
+  const data = res.data || {}
+  const tracks: any[] = data.tracks || []
+  const allRawPoints: any[] = []
+  for (const track of tracks) {
+    const segments: any[] = Array.isArray(track.segments) ? track.segments : []
+    for (const seg of segments) {
+      if (Array.isArray(seg)) allRawPoints.push(...seg)
+    }
+  }
+  const points = allRawPoints.map((p, idx) => ({
+    latitude: Number(p.latitude ?? p.lat ?? p.y ?? 0),
+    longitude: Number(p.longitude ?? p.lng ?? p.x ?? 0),
+    timestamp: parseTime(p.time) || Date.now() + idx
+  }))
+  return {
+    points,
+    pointCount: Number(data.pointCount ?? allRawPoints.length),
+    startTime: fmtTime(data.startTime),
+    endTime: fmtTime(data.endTime)
+  }
+}
+
+/**
+ * 面积核算（只读重算）：GET /trajectory/accounting?trajectoryId=WO-xxx
+ * 返回 Result：{ trajectoryId, widthCm, calculation: CoverageBreakdown, recordedAreaMu, ... }
+ * CoverageBreakdown 字段：travelLengthMetres / grossAreaSquareMetres / uniqueAreaSquareMetres /
+ *   inBoundaryAreaSquareMetres / overlapDeductionSquareMetres / outsideDeductionSquareMetres /
+ *   exclusionDeductionSquareMetres / effectiveAreaSquareMetres / effectiveAreaMu
+ *
+ * 额外：recordedAreaMu（归档面积，BigDecimal），differenceFromRecordedAreaMu（重算与归档差）
+ */
+export async function fetchTrajectoryAccounting(
+  trajectoryId: string
+): Promise<{
+  areaMu: number
+  widthCm: number
+  travelLengthMetres: number
+  recordedAreaMu: number
+  differenceMu: number
+  warnings: string[]
+}> {
+  try {
+    const res = await request<any>({
+      url: '/trajectory/accounting',
+      method: 'GET',
+      query: { trajectoryId },
+      raw: true,
+      timeout: 30000
+    })
+    const data = res.data || {}
+    const calc = data.calculation || {}
+    return {
+      areaMu: Number(calc.effectiveAreaMu ?? 0),
+      widthCm: Number(data.widthCm ?? 0),
+      travelLengthMetres: Number(calc.travelLengthMetres ?? 0),
+      recordedAreaMu: Number(data.recordedAreaMu ?? 0),
+      differenceMu: Number(data.differenceFromRecordedAreaMu ?? 0),
+      warnings: Array.isArray(data.warnings) ? data.warnings : []
+    }
+  } catch {
+    return { areaMu: 0, widthCm: 0, travelLengthMetres: 0, recordedAreaMu: 0, differenceMu: 0, warnings: [] }
+  }
+}
+
+/* =========================== 作业单主接口 =========================== */
+
+type PlotNameMap = Record<string, { plotName: string; address: string }>
+
+/** 把后端 trajectory_info 行转成前端 WorkOrder */
+function mapTrajectoryRow(
+  r: any,
+  plotMap: PlotNameMap,
+  workTypeMap: Record<string, string>
+): WorkOrder {
+  const points = Array.isArray(r.points) ? r.points : []
+  const plotIdKey = String(r.plotId ?? '')
+  const plotInfo = plotMap[plotIdKey] || { plotName: '--', address: r.location || '--' }
+  const workTypeCode = String(r.workType ?? '').trim()
+  const workTypeName = workTypeMap[workTypeCode] || workTypeCode || '--'
+
+  // 后端 trajectory_info.status：0=进行中 1=已完成；startTime/endTime 由轨迹链路决定
+  const status = mapRealStatus(r.status ?? (r.endTime ? 3 : 1))
+
+  return {
+    trajectoryInfoId: String(r.trajectoryInfoId ?? ''),
+    taskId: '',
+    plotId: Number(r.plotId ?? 0),
+    plotName: plotInfo.plotName,
+    address: plotInfo.address,
+    workType: workTypeCode,
+    workTypeName,
+    phoneNumber: r.phoneNumber || '',
+    status,
+    startTime: fmtTime(r.startTime),
+    endTime: fmtTime(r.endTime),
+    area: Number(r.area ?? 0),
+    width: r.width ? Number((Number(r.width) / 100).toFixed(2)) : 0, // 后端为厘米，前端展示米
+    totalPoints: points.length,
+    pendingPoints: 0,
+    trajectory: points.map((p: any, idx: number) => ({
+      latitude: Number(p.latitude ?? p.lat ?? p.y ?? 0),
+      longitude: Number(p.longitude ?? p.lng ?? p.x ?? 0),
+      timestamp: parseTime(p.time ?? p.timeStamp) || Date.now() + idx
+    }))
+  }
+}
+
+/**
+ * 当前进行中作业单：
+ * 后端没有「查询进行中作业」的独立 REST，这里从 POST /effectiveTrajectory 的第一页里
+ * 找 status=0 / 没有结束时间的记录（trajectory_info 里进行中的单也会有记录）。
+ */
+export async function fetchCurrentWork(): Promise<WorkOrder | null> {
+  if (isMockEnabled()) return mockWork.fetchCurrentWork()
+
+  try {
+    const res = await request<AjaxResult>({
+      url: '/effectiveTrajectory',
+      method: 'POST',
+      query: { pageNum: 1, pageSize: 20 },
+      data: {}
+    })
+    const rows: any[] = asRows(res)
+    if (!rows.length) return null
+
+    const hasNoEnd = (r: any) => {
+      const end = fmtTime(r.endTime)
+      return !end || end.startsWith('1970') || end.startsWith('0000')
+    }
+    const active =
+      rows.find((r) => r.status !== null && r.status !== undefined && Number(r.status) === 0) ||
+      rows.find((r) => hasNoEnd(r) && mapRealStatus(r.status) !== 3)
+    if (!active) return null
+
+    const plotId = Number(active.plotId ?? 0)
+    const [plotMap, workTypeMap] = await Promise.all([
+      plotId > 0 ? resolvePlotNames([plotId]) : Promise.resolve({} as PlotNameMap),
+      resolveWorkTypeNames()
+    ])
+    return mapTrajectoryRow(active, plotMap, workTypeMap)
+  } catch {
+    // 查询失败不影响页面其它数据，当作没有进行中作业
+    return null
+  }
+}
+
+/**
+ * 历史作业单：POST /effectiveTrajectory
+ * 后端 Trajectory VO 字段：
+ *   trajectoryInfoId / phoneNumber / workType(编码) / width / plotId / area /
+ *   startTime / endTime / points / location(crop location)
+ * 缺失 plotName、workTypeName、address——这里批量回填。
+ */
 export async function fetchWorkHistory(): Promise<WorkOrder[]> {
   if (isMockEnabled()) return mockWork.fetchWorkHistory()
+
   const res = await request<AjaxResult>({
     url: '/effectiveTrajectory',
     method: 'POST',
     query: { pageNum: 1, pageSize: 50 },
     data: {}
   })
-  const rows = asRows(res)
-  return rows.map((r) => {
-    const points = Array.isArray(r.points) ? r.points : []
-    return {
-      trajectoryInfoId: String(r.trajectoryInfoId ?? r.id ?? ''),
-      taskId: '',
-      plotId: Number(r.plotId ?? 0),
-      plotName: r.plotName || '--',
-      address: r.address || r.location || '--',
-      workType: String(r.workType ?? ''),
-      // 后端只返回作业类型编码，无名称字段
-      workTypeName: r.workTypeName || '--',
-      phoneNumber: r.phoneNumber || '',
-      // 有效轨迹均为已结束的作业记录
-      status: mapRealStatus(r.status ?? (r.endTime ? 3 : 1)),
-      startTime: r.startTime || '--',
-      endTime: r.endTime,
-      area: Number(r.area ?? 0),
-      width: Number(r.width ?? 0),
-      totalPoints: points.length,
-      pendingPoints: 0,
-      trajectory: points.map((p: any, idx: number) => ({
-        latitude: Number(p.latitude ?? p.y ?? 0),
-        longitude: Number(p.longitude ?? p.x ?? 0),
-        timestamp: parseTime(p.time) || Date.now() + idx
-      })),
-      unitPrice: Number(r.unitPrice ?? 0)
-    }
-  })
+  const rows: any[] = asRows(res)
+  if (!rows.length) return []
+
+  // 收集 plotId / workTypeId
+  const plotIds: number[] = rows
+    .map((r) => Number(r.plotId ?? 0))
+    .filter((id) => id > 0)
+  const workTypeIds = rows
+    .map((r) => String(r.workType ?? '').trim())
+    .filter(Boolean)
+    .map((t) => String(t))
+
+  const [plotMap, workTypeMap] = await Promise.all([
+    resolvePlotNames(plotIds),
+    resolveWorkTypeNames(),
+    // 额外兜底：如果 workTypeIds 是纯数字，resolveWorkTypeNames 已经返回了 name，
+    // 但原始后端 workType 字段存的就是数字编码
+    Promise.resolve({} as Record<string, string>)
+  ])
+
+  // workTypeMap key 统一为字符串
+  const finalWorkTypeMap = workTypeMap
+
+  return rows.map((r) => mapTrajectoryRow(r, plotMap, finalWorkTypeMap))
 }
 
-export async function startWork(taskId: string): Promise<WorkOrder> {
-  if (isMockEnabled()) return mockWork.startWork(taskId)
-  throw new NotSupportedError(REAL_UNSUPPORTED)
+/**
+ * 作业单详情（真实模式）：
+ *   1. 轨迹回放 EFFECTIVE → 轨迹点 + 起止时间
+ *   2. 面积核算 → 面积 + 幅宽 + 轨迹总长
+ *   3. 批量回填 plotName / workTypeName / address
+ *
+ * 后端无独立查询 trajectory_info 的 REST（仅有 /trajectoryInfo POST 上传 / GET create 生成），
+ * 因此详情数据完全由 playback + accounting 两条链路组装。
+ */
+export async function fetchWorkDetail(trajectoryInfoId: string): Promise<WorkOrder> {
+  if (isMockEnabled()) return mockWork.fetchWorkDetail(trajectoryInfoId)
+
+  const [playback, accounting] = await Promise.all([
+    fetchTrajectoryPlayback(trajectoryInfoId, 'EFFECTIVE').catch(() => ({
+      points: [],
+      pointCount: 0,
+      startTime: '',
+      endTime: ''
+    })),
+    fetchTrajectoryAccounting(trajectoryInfoId).catch(() => ({
+      areaMu: 0,
+      widthCm: 0,
+      travelLengthMetres: 0,
+      recordedAreaMu: 0,
+      differenceMu: 0,
+      warnings: []
+    }))
+  ])
+
+  // 回填地块名 / 作业类型名
+  let plotName = '--'
+  let address = '--'
+  let workTypeName = '--'
+
+  // 尝试从 playback.tracks 取 plotId
+  try {
+    const res = await request<any>({
+      url: '/trajectory/playback',
+      method: 'GET',
+      query: { type: 'EFFECTIVE', trajectoryId: trajectoryInfoId },
+      raw: true,
+      timeout: 30000
+    })
+    const track: any = (res.data?.tracks || [])[0]
+    if (track?.plotId) {
+      const plotMap = await resolvePlotNames([Number(track.plotId)])
+      const info = plotMap[String(track.plotId)]
+      if (info) {
+        plotName = info.plotName
+        address = info.address
+      }
+    }
+  } catch {
+    // 忽略
+  }
+
+  const workTypeMap = await resolveWorkTypeNames()
+  // workTypeCode 从 trajectoryInfoController 拿不到，先返回占位 --
+  // 历史列表 fetchWorkHistory 里会从 effectiveTrajectory 取 workType，但详情接口无此字段
+  // 让前端传过来更合理，这里保持 workTypeName 为占位
+  void workTypeMap
+
+  const endTime = playback.endTime || ''
+  const startTime = playback.startTime || ''
+  const status: WorkStatus = endTime ? 3 : 1 // 有结束时间即已完成
+
+  return {
+    trajectoryInfoId,
+    taskId: '',
+    plotId: 0, // 详情接口暂拿不到
+    plotName,
+    address,
+    workType: '',
+    workTypeName,
+    phoneNumber: '',
+    status,
+    startTime,
+    endTime,
+    area: accounting.recordedAreaMu || accounting.areaMu,
+    // 后端 width 单位：厘米；前端 detail.vue 展示为 "X m"，这里转米
+    width: accounting.widthCm ? Number((accounting.widthCm / 100).toFixed(2)) : 0,
+    totalPoints: playback.pointCount || playback.points.length,
+    pendingPoints: 0,
+    trajectory: playback.points
+  }
+}
+
+/* =========================== 开工 / 完工 / 结算 =========================== */
+
+export interface StartWorkInput {
+  /** 任务/农活编号（可选，仅用于页面上下文） */
+  taskId?: string
+  plotId: number
+  plotName?: string
+  /** 作业类型编号 4001-4006 */
+  workTypeId?: string
+  workTypeName?: string
+  /** 作业幅宽（厘米） */
+  widthCm?: number
+}
+
+function nowText(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(
+    d.getMinutes()
+  )}:${p(d.getSeconds())}`
+}
+
+/**
+ * 走智能体链路执行写操作：
+ * 1. /llm/route 让后端识别并生成待确认令牌（NEED_CONFIRM）
+ * 2. /llm/tool/confirm 凭令牌执行，返回 reply / receiptNo
+ * 页面弹窗已做二次确认，这里直接提交后端确认令牌，不再重复弹窗。
+ */
+async function runAgentWrite(message: string): Promise<any> {
+  const routed = await request<any>({
+    url: '/llm/route',
+    method: 'GET',
+    query: { message, side: 'ag' },
+    raw: true,
+    timeout: 90000
+  })
+  const routeData = routed.data || {}
+  if (routeData.status !== 'NEED_CONFIRM' || !routeData.confirmToken) {
+    throw new Error(
+      String(routeData.answer || '').trim() ||
+        '助手未能生成开工/完工确认，请在「作业助手」里用自然语言操作'
+    )
+  }
+  const confirmed = await request<any>({
+    url: '/llm/tool/confirm',
+    method: 'GET',
+    query: { token: routeData.confirmToken },
+    raw: true,
+    timeout: 90000
+  })
+  return confirmed.data || {}
+}
+
+/** 从返回话术里取业务作业单号 WO-yyyyMMdd-XXXXXX */
+function pickWorkOrderNo(text: string): string {
+  const hit = String(text || '').match(/\bWO-\d{8}-[A-Za-z0-9]{6}\b/)
+  return hit ? hit[0] : ''
+}
+
+/** 作业类型名称 → 后端编号（field_work 4001-4006），任务里没给编号时兜底推断 */
+const WORK_TYPE_BY_NAME: Array<[RegExp, string]> = [
+  [/秸秆|还田/, '4006'],
+  [/收割|收获/, '4005'],
+  [/植保|飞防|喷药|打药/, '4004'],
+  [/播种|精量|直播/, '4003'],
+  [/旋耕/, '4002'],
+  [/耕地|翻耕|犁地/, '4001']
+]
+
+/**
+ * 作业类型 → 标准编号 4001-4006。
+ * 注意：任务列表里的 workTypeId 可能是旧编码（如 2002），不能直接透传给开工工具，
+ * 只有落在 4001-4006 内才认为有效，否则按名称推断。
+ */
+function resolveWorkTypeId(input: StartWorkInput): string {
+  const raw = String(input.workTypeId || '').trim()
+  const num = Number(raw)
+  if (Number.isInteger(num) && num >= 4001 && num <= 4006) return raw
+  const name = String(input.workTypeName || '')
+  for (const [pattern, id] of WORK_TYPE_BY_NAME) {
+    if (pattern.test(name)) return id
+  }
+  return ''
+}
+
+/** 调 /llm/route，返回后端路由结果（可能 NEED_CONFIRM / NEED_PARAMS / REPLY） */
+async function routeMessage(message: string, conversationId?: string): Promise<any> {
+  const res = await request<any>({
+    url: '/llm/route',
+    method: 'GET',
+    query: { message, side: 'ag', conversationId },
+    raw: true,
+    timeout: 90000
+  })
+  return res.data || {}
+}
+
+/** 凭确认令牌执行写操作 */
+async function confirmByToken(token: string): Promise<any> {
+  const res = await request<any>({
+    url: '/llm/tool/confirm',
+    method: 'GET',
+    query: { token },
+    raw: true,
+    timeout: 90000
+  })
+  return res.data || {}
+}
+
+export async function startWork(
+  taskIdOrInput: string | StartWorkInput
+): Promise<WorkOrder> {
+  const input: StartWorkInput =
+    typeof taskIdOrInput === 'string' ? { taskId: taskIdOrInput, plotId: 0 } : taskIdOrInput
+
+  if (isMockEnabled()) return mockWork.startWork(input.taskId || '')
+
+  if (!input.plotId) {
+    throw new Error(REAL_UNSUPPORTED)
+  }
+  const workTypeId = resolveWorkTypeId(input)
+  const typeName = input.workTypeName && input.workTypeName !== '--' ? input.workTypeName : ''
+  if (!workTypeId && !typeName) {
+    throw new Error('该任务没有可识别的作业类型，请在作业助手中说明作业类型后再开工')
+  }
+
+  const widthPart = input.widthCm ? `，作业幅宽 ${input.widthCm} 厘米` : ''
+  // 优先用作业名称（后端提示词里已有 旋耕→4002 的映射），避免旧编码被当成参数
+  const message = typeName
+    ? `在地块编号 ${input.plotId} 开始${typeName}${widthPart}`
+    : `在地块编号 ${input.plotId} 开始作业，作业类型编号 ${workTypeId}${widthPart}`
+
+  let route = await routeMessage(message)
+  if (route.status !== 'NEED_CONFIRM' || !route.confirmToken) {
+    // 后端追问（参数不合规/需要确认）时，带同一会话再确认一次
+    const conversationId = route.conversationId ? String(route.conversationId) : undefined
+    const retryMessage = typeName
+      ? `确认，就按${typeName}在地块 ${input.plotId} 开始作业`
+      : `确认在地块 ${input.plotId} 开始作业`
+    const retry = await routeMessage(retryMessage, conversationId)
+    if (retry.status === 'NEED_CONFIRM' && retry.confirmToken) {
+      route = retry
+    } else {
+      throw new Error(
+        String(retry.answer || route.answer || '').trim() ||
+          '开工未成功，请在「作业助手」里用自然语言说明地块和作业类型'
+      )
+    }
+  }
+
+  const data = await confirmByToken(String(route.confirmToken))
+  const replyText = String(data.reply || '')
+  const workOrderNo = pickWorkOrderNo(replyText)
+  if (!workOrderNo) {
+    throw new Error(replyText || '开工失败，未返回作业单号')
+  }
+
+  return {
+    trajectoryInfoId: workOrderNo,
+    taskId: input.taskId || '',
+    plotId: input.plotId,
+    plotName: input.plotName || '--',
+    address: '',
+    workType: workTypeId,
+    workTypeName: input.workTypeName || '--',
+    phoneNumber: '',
+    status: 1,
+    startTime: nowText(),
+    width: input.widthCm ? Number((input.widthCm / 100).toFixed(2)) : 0,
+    totalPoints: 0,
+    pendingPoints: 0,
+    trajectory: [],
+    receiptNo: data.receiptNo || undefined
+  }
 }
 
 export async function finishWork(trajectoryInfoId: string): Promise<WorkOrder> {
   if (isMockEnabled()) return mockWork.finishWork(trajectoryInfoId)
-  throw new NotSupportedError(REAL_UNSUPPORTED)
+  if (!trajectoryInfoId) throw new Error('缺少作业单号，无法完工')
+
+  const data = await runAgentWrite(`结束作业单 ${trajectoryInfoId}`)
+
+  // 后端已结束该单；再拉一次轨迹详情补全地块/面积等字段
+  try {
+    const detail = await fetchWorkDetail(trajectoryInfoId)
+    return {
+      ...detail,
+      status: 2, // 待核算
+      endTime: detail.endTime || nowText(),
+      receiptNo: data.receiptNo || detail.receiptNo
+    }
+  } catch {
+    return {
+      trajectoryInfoId,
+      taskId: '',
+      plotId: 0,
+      plotName: '--',
+      address: '--',
+      workType: '',
+      workTypeName: '--',
+      phoneNumber: '',
+      status: 2,
+      startTime: '',
+      endTime: nowText(),
+      width: 0,
+      totalPoints: 0,
+      pendingPoints: 0,
+      trajectory: [],
+      receiptNo: data.receiptNo || undefined
+    }
+  }
 }
 
 export async function confirmSettlement(trajectoryInfoId: string): Promise<WorkOrder> {
   if (isMockEnabled()) return mockWork.confirmSettlement(trajectoryInfoId)
-  throw new NotSupportedError(REAL_UNSUPPORTED)
+  // 真实模式下：作业结束后面积已由后台轨迹核算自动回填，
+  // 结算列表由 SettlementController 提供（api/settlement.ts 已接好），
+  // 无需前端再调 confirmSettlement。这里返回一条刷新后的轨迹回放数据即可。
+  return fetchWorkDetail(trajectoryInfoId)
 }
 
 export async function syncPendingPoints(trajectoryInfoId: string): Promise<number> {
   if (isMockEnabled()) return mockWork.syncPendingPoints(trajectoryInfoId)
+  // 真实模式下 GPS 定位由终端直接上报至服务器轨迹通道，不经过前端手动补传。
+  // 这里返回 0 表示已同步（无可补传）。
+  void trajectoryInfoId
   return 0
 }
 
 export async function fetchWorkStats(): Promise<mockWork.WorkStats> {
   if (isMockEnabled()) return mockWork.fetchWorkStats()
+  // 后端暂缺"当日作业统计"接口，返回 0；概览页真实数据已由 fetchOverviewStats 从结算列表聚合。
   return { todayArea: 0, todayOrders: 0, monthArea: 0 }
 }

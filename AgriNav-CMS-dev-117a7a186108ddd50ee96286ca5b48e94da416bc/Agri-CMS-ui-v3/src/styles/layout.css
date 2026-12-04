@@ -95,29 +95,29 @@
   display: none;
 }
 .nav-group-label {
-  font-size: 10.5px;
+  font-size: 14.5px;
   font-weight: 600;
-  letter-spacing: 1.1px;
-  color: rgba(214, 238, 226, 0.4);
-  padding: 14px 12px 7px;
+  letter-spacing: 0.5px;
+  color: rgba(226, 245, 236, 0.85);
+  padding: 12px 12px;
   white-space: nowrap;
 }
 .is-collapsed .nav-group-label {
   text-align: center;
-  font-size: 9px;
-  padding: 12px 0 6px;
+  font-size: 12px;
+  padding: 10px 0;
   overflow: hidden;
 }
 .nav-item {
   display: flex;
   align-items: center;
   gap: 11px;
-  height: 40px;
+  height: 44px;
   padding: 0 12px;
   margin-bottom: 2px;
   border-radius: 9px;
-  color: rgba(224, 243, 233, 0.72);
-  font-size: 13.5px;
+  color: rgba(224, 243, 233, 0.78);
+  font-size: 15px;
   white-space: nowrap;
   position: relative;
   cursor: pointer;
@@ -136,8 +136,8 @@
   content: "";
   position: absolute;
   left: -12px;
-  top: 9px;
-  bottom: 9px;
+  top: 11px;
+  bottom: 11px;
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: #4cc78b;

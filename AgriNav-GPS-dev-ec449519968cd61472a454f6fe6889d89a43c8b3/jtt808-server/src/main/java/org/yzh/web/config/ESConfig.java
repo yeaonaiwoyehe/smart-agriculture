@@ -13,8 +13,8 @@ import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.http.client.CredentialsProvider;
 import org.apache.http.impl.client.BasicCredentialsProvider;
 import org.elasticsearch.client.RestClient;
-import org.elasticsearch.client.RestClientBuilder;
 import org.elasticsearch.client.RestHighLevelClient;
+import org.elasticsearch.client.RestHighLevelClientBuilder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -73,12 +73,15 @@ public class ESConfig {
         credentialsProvider.setCredentials(AuthScope.ANY,
                 new UsernamePasswordCredentials(username, password));
 
-        RestClientBuilder builder = RestClient.builder(
+        RestClient restClient = RestClient.builder(
                         new HttpHost(host, port, scheme))
                 .setHttpClientConfigCallback(httpClientBuilder ->
-                        httpClientBuilder.setDefaultCredentialsProvider(credentialsProvider)
-                );
+                        httpClientBuilder.setDefaultCredentialsProvider(credentialsProvider))
+                .build();
 
-        return new RestHighLevelClient(builder);
+        // GPS uses the 7.17 client against the Elasticsearch 8.x deployment.
+        return new RestHighLevelClientBuilder(restClient)
+                .setApiCompatibilityMode(true)
+                .build();
     }
 }

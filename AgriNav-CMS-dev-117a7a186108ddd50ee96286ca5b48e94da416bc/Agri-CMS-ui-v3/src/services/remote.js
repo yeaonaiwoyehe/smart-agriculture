@@ -16,6 +16,9 @@ import * as api from '@/api'
  */
 export const remoteLandList = ({ pageNum = 1, pageSize = 1000, ...rest } = {}) =>
   get('/landPlot', { current: pageNum, size: pageSize, ...rest })
+export const remoteLandLedger = ({ pageNum, pageSize, keyword, district }) =>
+  get('/landPlot/ledger', { current: pageNum, size: pageSize, keyword, district })
+export const remoteLandLedgerSummary = () => get('/landPlot/ledger/summary')
 export const remoteLandQuery = ({ pageNum = 1, pageSize = 1000, ...rest } = {}) =>
   api.getLandPlotQuery({ current: pageNum, size: pageSize, ...rest })
 export const remoteLandGet = (id) => api.getLandPlotById(id)

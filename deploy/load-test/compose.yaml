@@ -1,0 +1,81 @@
+services:
+  mysql:
+    image: mysql:8.4
+    cpuset: "0-3"
+    mem_limit: 800m
+    command: ["--innodb-buffer-pool-size=128M", "--max-connections=120"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${B16_MYSQL}
+      MYSQL_DATABASE: ry-vue
+  postgres:
+    image: postgis/postgis:17-3.5
+    cpuset: "0-3"
+    mem_limit: 640m
+    environment:
+      POSTGRES_PASSWORD: ${B16_PG}
+      POSTGRES_DB: AgriNav
+  redis:
+    image: redis:7.4-alpine
+    cpuset: "0-3"
+    mem_limit: 192m
+    command: ["redis-server", "--requirepass", "${B16_REDIS}", "--maxmemory", "128mb"]
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.11
+    cpuset: "0-3"
+    mem_limit: 1050m
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms384m -Xmx384m"
+    ports:
+      - "127.0.0.1:19216:9200"
+  cms:
+    image: eclipse-temurin:21-jre
+    cpuset: "0-3"
+    mem_limit: 768m
+    command: ["java", "-XX:ActiveProcessorCount=4", "-Xmx420m", "-jar", "/b16/app.jar"]
+    environment:
+      SPRING_PROFILES_ACTIVE: pro
+      TZ: Asia/Shanghai
+      MYSQL_HOST: mysql
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${B16_MYSQL}
+      PG_HOST: postgres
+      PG_PASSWORD: ${B16_PG}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${B16_REDIS}
+      ES_HOST: elasticsearch
+      TOKEN_SECRET: ${B16_TOKEN}
+      SMS_MOCK_ENABLED: "true"
+      WX_MOBILE_CLIENT_ID: b16-unused
+      WX_MOBILE_CLIENT_SECRET: b16-unused
+      WX_WEB_CLIENT_ID: b16-unused
+      WX_WEB_CLIENT_SECRET: b16-unused
+      AGRI_PROFILE: /tmp/agrinav
+    volumes:
+      - type: bind
+        source: ${B16_CMS_JAR}
+        target: /b16/app.jar
+        read_only: true
+    ports:
+      - "127.0.0.1:18016:8088"
+  gps:
+    image: eclipse-temurin:21-jre
+    cpuset: "0-3"
+    mem_limit: 640m
+    command: ["java", "-XX:ActiveProcessorCount=4", "-Xmx352m", "-jar", "/b16/app.jar"]
+    environment:
+      SPRING_PROFILES_ACTIVE: pro
+      TZ: Asia/Shanghai
+      PG_HOST: postgres
+      PG_PASSWORD: ${B16_PG}
+      ES_HOST: elasticsearch
+      CMS_HOST: cms
+    volumes:
+      - type: bind
+        source: ${B16_GPS_JAR}
+        target: /b16/app.jar
+        read_only: true
+    ports:
+      - "127.0.0.1:17160:7100"
+      - "127.0.0.1:18116:8100"

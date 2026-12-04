@@ -1,5 +1,5 @@
 <template>
-  <div class="page" v-loading="loading">
+  <div class="page">
     <PageHeader
       title="地块管理"
       code="MP-01"
@@ -13,74 +13,84 @@
       </template>
     </PageHeader>
 
-    <el-alert v-if="loadError" type="error" :closable="false" show-icon class="mt-3" :title="loadError.message">
+    <el-alert v-if="loadError || summaryError" type="error" :closable="false" show-icon class="mt-3" :title="loadError || summaryError">
       <template #default><el-button size="small" type="primary" @click="loadLands">重试</el-button></template>
     </el-alert>
-    <el-alert v-if="!loadError && landTruncated" type="warning" :closable="false" show-icon class="mt-3"
-      title="地块数据未完整加载，列表与统计仅基于已加载部分"
-      :description="`后端总数 ${landTotal} 块，已加载 ${lands.length} 块`" />
+
+    <el-alert v-if="summary?.demoCount" type="info" :closable="false" show-icon class="mt-3"
+      :title="`当前账号含 ${summary.demoCount.toLocaleString('zh-CN')} 块模拟地块，作物、等级、单价和状态用于演示。`" />
 
     <div class="grid cols-4">
-      <StatCard label="地块总数" :value="loadError ? '—' : landTotal" unit="块" icon="MapLocation" foot="当前账号可见地块数" />
-      <StatCard label="总面积" :value="totalArea" unit="亩" icon="DataLine" foot="矢量边界核算面积" />
-      <StatCard label="一地一码覆盖率" :value="codeRate" unit="%" icon="CircleCheck" :foot="codeFoot" />
-      <StatCard label="待作业地块" :value="pendingValue" unit="块" icon="Warning" tone="amber" :foot="pendingFoot" />
+      <StatCard label="地块总数" :value="summary?.total ?? '—'" unit="块" icon="MapLocation" foot="当前账号可见地块" />
+      <StatCard label="总面积" :value="summary?.area.toFixed(1) ?? '—'" unit="亩" icon="DataLine" foot="当前账号可见地块" />
+      <StatCard label="一地一码覆盖率"
+        :value="summary?.total ? (summary.codedCount / summary.total * 100).toFixed(2) : '—'"
+        unit="%" icon="CircleCheck" foot="当前账号可见地块" />
+      <StatCard label="待作业地块" :value="summary?.demoCount ? summary.pendingCount : '—'"
+        unit="块" icon="Warning" tone="amber" :foot="summary?.demoCount ? '按模拟作业状态统计' : '暂无地块作业状态'" />
     </div>
 
     <div class="filter-bar mt-3">
-      <el-input v-model="keyword" placeholder="搜索名称 / 编码 / 地址" clearable style="width: 210px" />
-      <el-tooltip content="后端未提供按分组过滤地块的查询接口，暂不支持按分组筛选" placement="bottom">
-        <el-input disabled placeholder="分组筛选暂不支持" style="width: 148px" />
-      </el-tooltip>
-      <el-select v-model="status" placeholder="状态" style="width: 108px">
-        <el-option v-for="s in statusOptions" :key="s" :label="s" :value="s" />
+      <el-input v-model="keyword" placeholder="搜索名称 / 编码 / 地址" clearable style="width: 242px" />
+      <el-select v-model="district" placeholder="片区" style="width: 118px">
+        <el-option label="全部" value="" />
+        <el-option v-for="d in summary?.districts ?? []" :key="d" :label="d" :value="d" />
       </el-select>
       <div class="grow" />
     </div>
 
     <div class="land-grid">
-      <PanelCard title="地块分布" sub="点击地块可聚焦边界，右侧台账同步高亮">
-        <template #extra><span class="tag green">{{ filtered.length }} 块</span></template>
+      <PanelCard title="地块分布" sub="显示当前页地块，点击可聚焦边界">
+        <template #extra><span class="tag green">{{ lands.length }} 块</span></template>
         <FarmMap
-          :lands="filtered"
+          :lands="lands"
+          fit-lands
           :selected-land="selectedLandId"
           :height="430"
           @select-land="onMapSelect"
         />
       </PanelCard>
 
-      <PanelCard title="地块台账" :sub="`共 ${filtered.length} 块 · 面积与版本可追溯`" tight>
+      <PanelCard v-loading="loading" title="地块台账" :sub="`共 ${landPageTotal} 块`" tight>
         <el-table
-          :data="pagedLands"
+          :data="lands"
           size="small"
           row-key="id"
           highlight-current-row
           style="width: 100%"
           @row-click="onRowClick"
         >
-          <el-table-column label="编码" width="52">
+          <el-table-column type="selection" width="30" />
+          <el-table-column label="编码" width="94" show-overflow-tooltip>
             <template #default="{ row }">
-              <span class="code-cell" :title="row.code">{{ (row.code || '—').replace('YD-2026-', 'YD-') }}</span>
+              <span class="code-cell">{{ row.code || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="名称" min-width="72" show-overflow-tooltip>
+          <el-table-column label="名称" min-width="108" show-overflow-tooltip>
             <template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template>
+          </el-table-column>
+          <el-table-column label="村/片区" min-width="98">
+            <template #default="{ row }">
+              <div v-if="row.village" class="name-cell">{{ row.village }}</div>
+              <div class="sub-cell">{{ row.district }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="crop" label="作物" width="62" />
+          <el-table-column label="面积（亩）" width="77" align="right">
+            <template #default="{ row }"><span class="num ledger-number">{{ row.area === null ? '—' : row.area.toFixed(3) }}</span></template>
           </el-table-column>
           <el-table-column label="分组" min-width="76" show-overflow-tooltip>
             <template #default="{ row }">
               <div class="sub-cell">{{ groupLabel(row) }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="面积" width="44" align="right">
-            <template #default="{ row }"><span class="num">{{ row.area === null ? '—' : row.area }}</span></template>
-          </el-table-column>
-          <el-table-column label="等级" width="36">
+          <el-table-column label="等级" width="48">
             <template #default="{ row }"><span :class="row.grade ? '' : 'hint'">{{ row.grade || '—' }}</span></template>
           </el-table-column>
-          <el-table-column label="单价" width="42" align="right">
-            <template #default="{ row }"><span class="num">{{ row.price === null ? '—' : row.price }}</span></template>
+          <el-table-column label="单价（元/亩）" width="91" align="right">
+            <template #default="{ row }"><span class="num ledger-number">{{ row.price === null ? '—' : row.price.toFixed(2) }}</span></template>
           </el-table-column>
-          <el-table-column label="状态" width="72">
+          <el-table-column label="状态" width="74">
             <template #default="{ row }">
               <StatusTag v-if="row.status" :status="row.status" />
               <span v-else class="hint">—</span>
@@ -98,7 +108,7 @@
         <el-pagination
           v-model:current-page="page"
           :page-size="pageSize"
-          :total="filtered.length"
+          :total="landPageTotal"
           layout="total, prev, pager, next"
           small
           background
@@ -172,23 +182,26 @@
             <div class="detail-title">{{ detail.name }}</div>
             <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.address || '地址未填写' }} · 当前版本 {{ detail.version || '—' }}</div>
           </div>
-          <StatusTag :status="detail.status" />
+          <StatusTag v-if="detail.status" :status="detail.status" />
+          <span v-if="detail.demo" class="tag">模拟地块</span>
           <el-button size="small" :icon="CopyDocument" class="copy-btn" @click="copyCode">复制一地一码</el-button>
         </div>
 
         <div class="detail-grid">
-          <div class="detail-field"><div class="detail-label">权属</div><div class="detail-value">{{ detail.owner }}</div></div>
-          <div class="detail-field"><div class="detail-label">土壤类型</div><div class="detail-value">{{ detail.soil === '' || detail.soil == null ? '暂无数据' : detail.soil }}</div></div>
-          <div class="detail-field"><div class="detail-label">坡度</div><div class="detail-value">{{ detail.slope === '' || detail.slope == null ? '暂无数据' : detail.slope }}</div></div>
-          <div class="detail-field"><div class="detail-label">标准幅宽</div><div class="detail-value">{{ detail.width == null ? '暂无数据' : detail.width + ' 米' }}</div></div>
-          <div class="detail-field"><div class="detail-label">质量要求</div><div class="detail-value">{{ detail.quality === '' || detail.quality == null ? '暂无数据' : detail.quality }}</div></div>
-          <div class="detail-field"><div class="detail-label">更新时间</div><div class="detail-value">{{ detail.updatedAt }}</div></div>
-          <div class="detail-field"><div class="detail-label">核算面积</div><div class="detail-value">{{ detail.area === null ? '—' : detail.area + ' 亩' }}</div></div>
-          <div class="detail-field"><div class="detail-label">作业单价</div><div class="detail-value">{{ detail.price == null ? '暂无数据' : '¥ ' + detail.price + ' / 亩' }}</div></div>
+          <div v-if="detail.raw.address" class="detail-field"><div class="detail-label">地址</div><div class="detail-value">{{ detail.raw.address }}</div></div>
+          <div v-if="detail.owner" class="detail-field"><div class="detail-label">权属</div><div class="detail-value">{{ detail.owner }}</div></div>
+          <div v-if="detail.soil" class="detail-field"><div class="detail-label">土壤类型</div><div class="detail-value">{{ detail.soil }}</div></div>
+          <div v-if="detail.slope" class="detail-field"><div class="detail-label">坡度</div><div class="detail-value">{{ detail.slope }}</div></div>
+          <div v-if="detail.width !== null" class="detail-field"><div class="detail-label">标准幅宽</div><div class="detail-value">{{ detail.width }} 米</div></div>
+          <div v-if="detail.quality" class="detail-field"><div class="detail-label">质量要求</div><div class="detail-value">{{ detail.quality }}</div></div>
+          <div v-if="detail.updatedAt" class="detail-field"><div class="detail-label">更新时间</div><div class="detail-value">{{ detail.updatedAt }}</div></div>
+          <div class="detail-field"><div class="detail-label">核算面积</div><div class="detail-value">{{ detail.area === null ? '—' : detail.area.toFixed(3) + ' 亩' }}</div></div>
+          <div class="detail-field"><div class="detail-label">作业单价</div><div class="detail-value">{{ detail.price === null ? '—' : detail.price.toFixed(2) + ' 元/亩' }}</div></div>
+          <div class="detail-field"><div class="detail-label">作物</div><div class="detail-value">{{ detail.crop }}</div></div>
           <div class="detail-field"><div class="detail-label">分组归属</div><div class="detail-value">{{ detailGroupText }}</div></div>
         </div>
 
-        <div v-if="detail.image" class="detail-photo mt-3">
+        <div v-if="detail.image && (!detail.demo || detail.raw.image)" class="detail-photo mt-3">
           <el-image
             :src="detail.image"
             :preview-src-list="[detail.image]"
@@ -205,6 +218,7 @@
 
         <FarmMap
           :lands="[detail]"
+          fit-lands
           :selected-land="detail.id"
           :height="220"
           :show-labels="false"
@@ -331,12 +345,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, InfoFilled, MagicStick, Picture, Plus, Upload } from '@element-plus/icons-vue'
 import AddressCascade from '@/components/AddressCascade.vue'
 import {
-  listLands,
+  getLandLedgerPage,
+  getLandLedgerSummary,
   getLand,
   listWorkorders,
   importLands,
@@ -357,13 +372,17 @@ import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const lands = ref([])
 const loading = ref(false)
-const loadError = ref(null)
-const landTotal = ref(0)
-const landTruncated = ref(false)
+const loadError = ref('')
+const summaryError = ref('')
+const summary = ref(null)
+const landPageTotal = ref(0)
 const keyword = ref('')
-const status = ref('全部')
+const district = ref('')
 const page = ref(1)
-const pageSize = ref(8)
+const pageSize = 8
+let pageRequest = 0
+let summaryRequest = 0
+let filterTimer
 const selectedLandId = ref('')
 
 const detailVisible = ref(false)
@@ -580,32 +599,6 @@ async function removeLandRow(row) {
   }
 }
 
-const totalArea = computed(() => lands.value.reduce((s, l) => s + (l.area || 0), 0).toFixed(1))
-// 编码/状态均来自后端真实字段：后端未返回时不做 100% 或“待作业”的假统计
-const hasCode = computed(() => lands.value.some((l) => l.code))
-const codeRate = computed(() => {
-  if (!lands.value.length || !hasCode.value) return '—'
-  const coded = lands.value.filter((l) => l.code).length
-  return Math.round((coded / lands.value.length) * 100)
-})
-const codeFoot = computed(() => (hasCode.value ? '有编码地块占比' : '后端未返回地块编码字段'))
-const hasStatus = computed(() => lands.value.some((l) => l.status))
-const pendingValue = computed(() => (hasStatus.value ? lands.value.filter((l) => l.status === '待作业').length : '—'))
-const pendingFoot = computed(() => (hasStatus.value ? '需纳入下一轮派单' : '后端未提供作业状态字段'))
-
-
-// 状态筛选只提供后端真实出现过的状态，避免出现永远筛选不到结果的固定枚举
-const statusOptions = computed(() => ['全部', ...new Set(lands.value.map((l) => l.status).filter(Boolean))])
-const filtered = computed(() => {
-  const k = keyword.value.trim()
-  return lands.value.filter((l) => {
-    const hitKey = !k || l.name.includes(k) || l.code.includes(k) || (l.address || '').includes(k)
-    return hitKey
-      && (status.value === '全部' || l.status === status.value)
-  })
-})
-const pagedLands = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
-
 /* 列表分组列：仅对当前页地块（pageSize=8，远小于后端 1000 上限）批量查真实归属。
  * GET /landPlot/groups/assignments 只返回已归组记录，未返回即“未分组”；失败显示“—”并提示，不推测。 */
 const groupNameById = ref(new Map())
@@ -639,7 +632,7 @@ async function loadPageGroupNames(rows) {
   }
 }
 
-watch(pagedLands, (rows) => { loadPageGroupNames(rows) }, { immediate: true })
+watch(lands, (rows) => { loadPageGroupNames(rows) }, { immediate: true })
 
 function groupLabel(row) {
   if (groupMapLoading.value) return '…'
@@ -647,29 +640,76 @@ function groupLabel(row) {
   return groupNameById.value.get(String(row.id)) || '未分组'
 }
 
-async function loadLands() {
+async function loadLandPage() {
   loading.value = true
-  loadError.value = null
+  loadError.value = ''
   try {
-    const rows = await listLands()
+    const { rows, total } = await getLandLedgerPage({
+      pageNum: page.value,
+      pageSize,
+      keyword: keyword.value.trim(),
+      district: district.value
+    })
+    if (request !== pageRequest) return
+    const lastPage = Math.max(1, Math.ceil(total / pageSize))
+    if (page.value > lastPage) {
+      page.value = lastPage
+      return
+    }
     lands.value = rows
-    landTotal.value = rows.__total ?? rows.length
-    landTruncated.value = !!rows.__truncated
+    landPageTotal.value = total
   } catch (e) {
+    if (request !== pageRequest) return
     lands.value = []
-    landTotal.value = 0
-    landTruncated.value = false
-    loadError.value = { message: `地块列表加载失败：${e.message}` }
+    landPageTotal.value = 0
+    loadError.value = `地块列表加载失败：${e.message}`
   } finally {
-    loading.value = false
+    if (request === pageRequest) loading.value = false
   }
 }
+
+async function loadLandSummary() {
+  const request = ++summaryRequest
+  summaryError.value = ''
+  try {
+    const result = await getLandLedgerSummary()
+    if (request === summaryRequest) summary.value = result
+  } catch (e) {
+    if (request !== summaryRequest) return
+    summary.value = null
+    summaryError.value = `地块统计加载失败：${e.message}`
+  }
+}
+
+function loadLands() {
+  return Promise.all([loadLandPage(), loadLandSummary()])
+}
+
 onMounted(() => {
   loadLands()
   loadGroups()
 })
 
-watch([keyword, status], () => { page.value = 1 })
+watch([keyword, district], () => {
+  clearTimeout(filterTimer)
+  pageRequest++
+  loading.value = true
+  filterTimer = setTimeout(() => {
+    filterTimer = undefined
+    if (page.value === 1) loadLandPage()
+    else page.value = 1
+  }, 250)
+}, { flush: 'sync' })
+
+watch(page, () => {
+  if (!filterTimer) loadLandPage()
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(filterTimer)
+  pageRequest++
+  summaryRequest++
+})
 
 function onMapSelect(land) {
   selectedLandId.value = land.id
@@ -685,7 +725,17 @@ async function openDetail(row) {
   detailVisible.value = true
   detailLoading.value = true
   try {
-    detail.value = await getLand(row.id)
+    const loaded = await getLand(row.id)
+    detail.value = {
+      ...loaded,
+      code: row.code || loaded.code,
+      village: row.village || loaded.village,
+      crop: row.demo ? row.crop : loaded.crop,
+      grade: row.grade || loaded.grade,
+      price: row.price ?? loaded.price,
+      status: row.status || loaded.status,
+      demo: row.demo
+    }
   } catch (e) {
     detail.value = null
     landOrders.value = []
@@ -786,7 +836,7 @@ async function confirmImport() {
 <style scoped>
 .land-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
   gap: 14px;
   align-items: start;
 }
@@ -801,6 +851,9 @@ async function confirmImport() {
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-2);
+}
+.ledger-number {
+  white-space: nowrap;
 }
 .name-cell {
   font-size: 12px;
