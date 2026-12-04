@@ -71,6 +71,25 @@ public class LandPlotController extends BaseController {
         return success(landPlotService.getLandPlotByCreatorName(userId, current, size));
     }
 
+    @GetMapping("/ledger")
+    @Operation(summary = "分页查询当前用户的地块台账")
+    public AjaxResult ledger(@RequestParam(defaultValue = "1") long current,
+                             @RequestParam(defaultValue = "8") long size,
+                             @RequestParam(defaultValue = "") String keyword,
+                             @RequestParam(required = false) String district) {
+        if (current < 1 || size < 1 || size > 100 || current > Long.MAX_VALUE / size) {
+            return AjaxResult.error("分页参数超出范围");
+        }
+        var page = landPlotService.getLedgerPage(getUserId(), current, size, keyword.trim(), district);
+        return success(page.getRecords()).put("total", page.getTotal());
+    }
+
+    @GetMapping("/ledger/summary")
+    @Operation(summary = "汇总当前用户的地块数量和面积")
+    public AjaxResult ledgerSummary() {
+        return success(landPlotService.summarizeLedger(getUserId()));
+    }
+
 
     // 首页/地块查询类接口登录即可访问，放开权限（原 field:square:check 权限在 sys_menu 中缺失）
     // @PreAuthorize("@ss.hasPermi('field:square:check')")

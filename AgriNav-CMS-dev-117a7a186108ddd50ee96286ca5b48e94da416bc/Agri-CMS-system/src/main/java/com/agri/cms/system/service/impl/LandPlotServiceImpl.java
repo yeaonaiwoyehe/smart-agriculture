@@ -17,8 +17,11 @@ import com.agri.cms.system.domain.LandPlot;
 import com.agri.cms.system.domain.dto.LandPlotQueryDTO;
 import com.agri.cms.system.domain.record.LandPlotRecord;
 import com.agri.cms.system.domain.vo.HeatmapDataVO;
+import com.agri.cms.system.domain.vo.LandLedgerDistrict;
+import com.agri.cms.system.domain.vo.LandLedgerRow;
 import com.agri.cms.system.domain.vo.LandPlotVO;
 import com.agri.cms.system.mapper.LandPlotMapper;
+import com.agri.cms.system.mapper.GeoJsonLandPlotImportMapper;
 import com.agri.cms.system.mapper.EffectivePointBufferMapper;
 import com.agri.cms.system.service.ILandAddressService;
 import com.agri.cms.system.service.ILandPlotExcludeService;
@@ -69,6 +72,9 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     private RedisCache redisCache;
     @Resource
     private LandPlotMapper landPlotMapper;
+
+    @Resource
+    private GeoJsonLandPlotImportMapper importMapper;
     @Resource
     private ILandAddressService landAddressService;
     @Resource
@@ -94,6 +100,18 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
         // 降序
         plotQueryWrapper.orderByDesc(LandPlot::getCreateTime);
         return list(new Page<>(current, size), plotQueryWrapper);
+    }
+
+    @Override
+    public IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district) {
+        return landPlotMapper.selectLedgerPage(new Page<>(current, size), userId.toString(), keyword, district,
+                importMapper.hasCodeTable(), landPlotMapper.hasDemoProfiles());
+    }
+
+    @Override
+    public List<LandLedgerDistrict> summarizeLedger(Long userId) {
+        return landPlotMapper.summarizeLedger(userId.toString(), importMapper.hasCodeTable(),
+                landPlotMapper.hasDemoProfiles());
     }
 
     @Override

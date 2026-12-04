@@ -2,12 +2,15 @@ package com.agri.cms.system.mapper;
 
 import com.agri.cms.system.domain.LandPlot;
 import com.agri.cms.system.domain.vo.HeatmapDataVO;
+import com.agri.cms.system.domain.vo.LandLedgerDistrict;
+import com.agri.cms.system.domain.vo.LandLedgerRow;
 import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.annotations.MapKey;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 
@@ -21,6 +24,16 @@ import java.util.Map;
 @Mapper
 @DS("pg")
 public interface LandPlotMapper extends BaseMapper<LandPlot> {
+
+    @Select("SELECT to_regclass('public.land_plot_demo_profile') IS NOT NULL")
+    boolean hasDemoProfiles();
+
+    IPage<LandLedgerRow> selectLedgerPage(Page<LandLedgerRow> page, @Param("creator") String creator,
+                                         @Param("keyword") String keyword, @Param("district") String district,
+                                         @Param("codes") boolean codes, @Param("profiles") boolean profiles);
+
+    List<LandLedgerDistrict> summarizeLedger(@Param("creator") String creator,
+                                              @Param("codes") boolean codes, @Param("profiles") boolean profiles);
 
     List<LandPlot> queryByConditions(Map<String, Object> conditions);
 
