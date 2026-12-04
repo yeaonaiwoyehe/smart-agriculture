@@ -13,6 +13,23 @@ export function login(phoneNumber, captcha) {
   })
 }
 
+// 手机号密码登录（图形验证码）
+export function loginByPassword(phoneNumber, password, code, uuid) {
+  return request({
+    url: '/loginByPassword',
+    headers: {
+      isToken: false
+    },
+    method: 'post',
+    params: {
+      phoneNumber,
+      password,
+      code,
+      uuid
+    }
+  })
+}
+
 // 注册方法
 export function register(data) {
   return request({
