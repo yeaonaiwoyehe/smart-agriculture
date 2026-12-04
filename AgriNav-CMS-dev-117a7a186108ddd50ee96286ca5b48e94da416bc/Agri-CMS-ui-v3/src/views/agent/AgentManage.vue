@@ -14,12 +14,12 @@
       </template>
     </PageHeader>
 
-    <el-alert type="warning" :closable="false" show-icon class="mt-3"
-      title="后端暂未提供 Agent 配置接口"
-      description="本页不再展示预设 Agent / 工具配置；配置保存、启停、运行记录均待后端接口补充后开放，当前无真实配置数据。" />
+    <el-alert type="info" :closable="false" show-icon class="mt-3"
+      title="Agent 配置来自前端内置注册表"
+      description="当前展示 5 个管理端智能体，可查看模型、提示词与工具配置；在线新增、保存、启停与运行记录待后端配置接口开放。" />
 
     <div class="grid cols-4">
-      <StatCard label="Agent 配置" :value="list.length" unit="个" icon="Cpu" foot="后端未提供配置接口，当前无真实数据" />
+      <StatCard label="Agent 配置" :value="list.length" unit="个" icon="Cpu" foot="前端内置注册表，共 5 个智能体" />
       <StatCard label="运行中" value="—" unit="" icon="VideoPlay" tone="blue" foot="后端无 Agent 运行状态接口" />
       <StatCard label="累计调用" value="—" unit="" icon="DataLine" foot="后端无调用统计接口" />
       <StatCard label="平均成功率" value="—" unit="" icon="CircleCheck" tone="amber" foot="后端无调用统计接口" />
