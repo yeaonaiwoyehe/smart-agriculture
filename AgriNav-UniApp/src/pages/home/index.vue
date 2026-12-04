@@ -141,7 +141,13 @@ async function handleStart() {
   showLoading('开工中')
   try {
     await app.requestGps()
-    const order = await work.start(task.id)
+    const order = await work.start({
+      taskId: task.id,
+      plotId: task.plot.plotId,
+      plotName: task.plot.plotName,
+      workTypeId: task.workTypeId,
+      workTypeName: task.workTypeName
+    })
     hideLoading()
     toast('开工成功')
     uni.showModal({

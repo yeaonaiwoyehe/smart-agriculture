@@ -96,7 +96,13 @@ async function handleStart() {
   if (!ok) return
   showLoading('开工中')
   try {
-    const order = await workStore.start(task.value.id)
+    const order = await workStore.start({
+      taskId: task.value.id,
+      plotId: task.value.plot.plotId,
+      plotName: task.value.plot.plotName,
+      workTypeId: task.value.workTypeId,
+      workTypeName: task.value.workTypeName
+    })
     hideLoading()
     uni.showModal({
       title: '开工成功',

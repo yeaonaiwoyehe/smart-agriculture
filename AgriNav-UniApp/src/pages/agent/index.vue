@@ -1208,18 +1208,24 @@ function toolStatusColor(status: string) {
   bottom: 0;
   z-index: 90;
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 0;
   background: rgba(8, 24, 18, 0.34);
   backdrop-filter: blur(10rpx);
 }
 
 .voice-sheet {
   position: relative;
-  width: 100%;
-  padding: 16rpx 48rpx calc(30rpx + env(safe-area-inset-bottom, 0px));
-  border-radius: 40rpx 40rpx 0 0;
+  box-sizing: border-box;
+  width: calc(100% - 44rpx);
+  max-width: 740rpx;
+  margin-bottom: calc(20rpx + env(safe-area-inset-bottom, 0px));
+  padding: 16rpx 48rpx 28rpx;
+  border-radius: 40rpx;
   background: #ffffff;
-  box-shadow: 0 -12rpx 48rpx rgba(8, 40, 28, 0.16);
+  box-shadow: 0 12rpx 48rpx rgba(8, 40, 28, 0.22);
   display: flex;
   flex-direction: column;
   align-items: center;
