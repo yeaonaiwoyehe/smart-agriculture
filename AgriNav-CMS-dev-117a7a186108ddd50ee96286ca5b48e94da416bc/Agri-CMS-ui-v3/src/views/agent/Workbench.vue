@@ -12,12 +12,12 @@
       </template>
     </PageHeader>
 
-    <el-alert type="warning" :closable="false" show-icon class="mt-3"
-      title="后端暂未提供 Agent / 工具配置接口"
-      description="本页不再展示预设 Agent 与工具；智能体列表为空时以默认身份对话，配置与会话统计待后端接口补充后开放。" />
+    <el-alert type="info" :closable="false" show-icon class="mt-3"
+      title="Agent / 工具配置来自前端内置注册表"
+      description="当前展示 5 个管理端智能体与 10 个业务工具，可直接对话；在线新增、编辑、启停与统计待后端配置接口开放。" />
 
     <div class="grid cols-4">
-      <StatCard label="Agent 配置" :value="agents.length" unit="个" icon="Cpu" foot="后端未提供配置接口，当前无真实数据" />
+      <StatCard label="Agent 配置" :value="agents.length" unit="个" icon="Cpu" foot="前端内置注册表，共 5 个智能体" />
       <StatCard label="今日会话" value="—" unit="" icon="ChatDotRound" foot="暂无会话统计接口" />
       <StatCard label="工具调用" value="—" unit="" icon="Tools" tone="blue" foot="暂无工具调用统计接口" />
       <StatCard label="待人工确认" value="—" unit="" icon="Warning" tone="amber" foot="暂无统计接口" />

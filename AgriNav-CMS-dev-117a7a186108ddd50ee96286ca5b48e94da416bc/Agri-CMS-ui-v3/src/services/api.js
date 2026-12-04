@@ -1437,7 +1437,61 @@ export async function getTrajectoryAnomalies({ trajectoryId, type = 'EFFECTIVE',
   }
 }
 
-export async function getAgents() { return [] }export async function getTools() { return [] }
+/* ================= 管理端 Agent / 工具配置（前端只读注册表） =================
+ * 后端暂未提供 Agent / 工具配置的 CRUD 接口，这里依据 agentEngine.js 已落地的
+ * MA-01 ~ MA-05 与 T01 ~ T10 维护一份只读注册表，供工作台 / 管理页 / 工具页展示。
+ * 实际对话与工具调用仍走 /llm/route 及各业务接口；在线增删改（saveAgent 等）仍未开放。
+ * 返回深拷贝，避免调用方修改污染注册表。
+ */
+const TOOL_REGISTRY = [
+  { id: 'T01', name: '查询地块', module: '地块管理', method: 'GET', endpoint: '/landPlot/list', params: 'pageNum / pageSize / plotName', scope: '本片区' },
+  { id: 'T02', name: '查询农机信息', module: '农机管理', method: 'GET', endpoint: '/agriculturalMachinery/list', params: 'pageNum / pageSize / machineryName', scope: '本片区' },
+  { id: 'T03', name: '查询待作业任务', module: '农活管理', method: 'GET', endpoint: '/farmWork/list', params: 'pageNum / pageSize / status', scope: '本片区' },
+  { id: 'T04', name: '查询历史作业效率', module: '统计分析', method: 'GET', endpoint: '/analysis/trajectory', params: 'phoneNumber / startTime / endTime', scope: '本片区' },
+  { id: 'T05', name: '创建调度建议', module: '调度管理', method: 'POST', endpoint: '/dispatch', params: 'workId / machineryId / operatorPhone', scope: '本片区' },
+  { id: 'T06', name: '查询作业单', module: '轨迹核算', method: 'GET', endpoint: '/effectiveTrajectory/list', params: 'pageNum / pageSize / phoneNumber', scope: '本片区' },
+  { id: 'T07', name: '查询异常记录', module: '轨迹核算', method: 'GET', endpoint: '/trajectory/playback/anomalies', params: 'trajectoryId / phoneNumber / startTime', scope: '本片区' },
+  { id: 'T08', name: '查询结算单', module: '结算管理', method: 'GET', endpoint: '/settlement/list', params: 'pageNum / pageSize / status', scope: '结算范围' },
+  { id: 'T09', name: '查询统计报表', module: '统计报表', method: 'GET', endpoint: '/report', params: 'dimension / range / filters', scope: '报表范围' },
+  { id: 'T10', name: '检索制度知识库', module: '知识库', method: 'GET', endpoint: '/knowledge/search', params: 'question / topK', scope: '知识域' }
+]
+
+const AGENT_REGISTRY = [
+  {
+    id: 'MA-01', name: '调度建议 Agent', type: '业务决策辅助', status: '运行中',
+    desc: '列出可接单作业需求，结合农机与机手信息给出调度建议；农机实时位置、历史效率等后端接口待补充，不伪造匹配方案。',
+    tools: ['T02', 'T03'], model: 'GLM-4.5', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 6,
+    prompt: '你是调度建议 Agent，面向调度与管理人员。仅基于业务库真实数据回答可接单作业需求，派单需人工确认；后端未提供的农机位置、效率等信息不得臆造。'
+  },
+  {
+    id: 'MA-02', name: '异常研判 Agent', type: '风险研判', status: '运行中',
+    desc: '基于轨迹点位、边界与核算结果解释异常，对比 GPS 面积与有效作业面积；不估算面积、不直接修改复核状态。',
+    tools: ['T06', 'T07'], model: 'GLM-4.5', scope: '本片区 / 全公司', temperature: 0.2, maxTurns: 6,
+    prompt: '你是异常研判 Agent。仅依据轨迹点、地块边界与后端异常判定结果进行可追溯说明，不直接修改任何业务数据，复核操作由用户在业务页面完成。'
+  },
+  {
+    id: 'MA-03', name: '制度与口径问答 Agent', type: '知识问答', status: '运行中',
+    desc: '围绕制度与口径问答，制度切片检索由后端 /knowledge/search 提供；回答可追溯至制度条款，不自动调用模型生成。',
+    tools: ['T10'], model: 'Qwen2.5-32B', scope: '按知识域权限过滤', temperature: 0.1, maxTurns: 4,
+    prompt: '你是制度与口径问答 Agent。回答必须基于知识库检索到的制度切片，引用可追溯来源；检索不到时明确说明，不编造制度条款。'
+  },
+  {
+    id: 'MA-04', name: '数据分析 Agent', type: '数据分析', status: '运行中',
+    desc: '展示后端统计接口真实返回的作业面积、完成率、活跃率等指标；片区排行、7 日趋势等未提供维度明确标注暂不可用。',
+    tools: ['T09'], model: 'GLM-4.5-Air', scope: '全公司（按用户角色收敛）', temperature: 0.3, maxTurns: 6,
+    prompt: '你是数据分析 Agent。只展示后端统计接口真实返回的指标，不估算、不补全；后端未提供的维度需明确标注暂不可用。'
+  },
+  {
+    id: 'MA-05', name: '综合运营 Agent', type: '多工具编排', status: '运行中',
+    desc: '汇总有效轨迹、复核申请与结算待确认项，协同编排多个工具；异常与待复核判定以后端为准，不估算。',
+    tools: ['T06', 'T07', 'T08'], model: 'GLM-4.5', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 8,
+    prompt: '你是综合运营 Agent，负责编排多个业务工具汇总待办。所有结论以业务库为准，写操作与结算确认必须由人工完成，不伪造异常或待复核判定。'
+  }
+]
+
+const clone = (v) => JSON.parse(JSON.stringify(v))
+export async function getAgents() { return clone(AGENT_REGISTRY) }
+export async function getTools() { return clone(TOOL_REGISTRY) }
 export async function getWorkflows() { return [] }
 export async function saveAgent() { throw unsupported('保存 Agent 配置') }
 export async function testTool() { throw unsupported('工具调用测试') }
