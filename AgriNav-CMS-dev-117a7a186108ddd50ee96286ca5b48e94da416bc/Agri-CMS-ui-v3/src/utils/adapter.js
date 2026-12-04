@@ -133,7 +133,6 @@ export function landFromBackend(row = {}, index = 0) {
   const id = str(row.id)
   return {
     id,
-    // 后端 LandPlot 实体无 landCode / plotCode 字段：不再拼接 YD-{id} 占位编码，留空由页面显示“—”
     code: row.landCode || row.plotCode || '',
     name: row.landName || '未命名地块',
     district: row.district || inferDistrict(row.address),
@@ -153,6 +152,7 @@ export function landFromBackend(row = {}, index = 0) {
     owner: row.ownerName || '',
     soil: row.soil || '',
     slope: row.slope || '',
+    demo: row.demo === true,
     points,
     center,
     // 真实经纬度单独保留，供高德地图使用

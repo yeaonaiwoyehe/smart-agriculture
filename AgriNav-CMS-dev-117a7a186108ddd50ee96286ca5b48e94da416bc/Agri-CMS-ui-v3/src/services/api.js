@@ -182,7 +182,27 @@ export async function listLands(params = {}) {
 }
 
 export async function getLand(id) {
-  return landFromBackend(await remote.remoteLandGet(id), 0)
+  const land = unwrapData(await remote.remoteLandGet(id))
+  if (land?.id == null) throw new Error('未找到该地块')
+  return landFromBackend(land, 0)
+}
+
+export async function getLandLedgerPage(params) {
+  const { list, total } = pageOf(await remote.remoteLandLedger(params))
+  if (!Number.isSafeInteger(total) || total < 0) throw new Error('地块台账接口缺少有效的分页总数')
+  return { rows: list.map(landFromBackend), total }
+}
+
+export async function getLandLedgerSummary() {
+  const districts = rowsOf(await remote.remoteLandLedgerSummary())
+  return {
+    districts: districts.map(row => row.district),
+    total: districts.reduce((sum, row) => sum + Number(row.plotCount), 0),
+    area: districts.reduce((sum, row) => sum + Number(row.area), 0),
+    codedCount: districts.reduce((sum, row) => sum + Number(row.codedCount ?? 0), 0),
+    demoCount: districts.reduce((sum, row) => sum + Number(row.demoCount ?? 0), 0),
+    pendingCount: districts.reduce((sum, row) => sum + Number(row.pendingCount ?? 0), 0)
+  }
 }
 
 /* ================= 地块边界与分组（S14.3A） =================
