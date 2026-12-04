@@ -41,18 +41,7 @@ export function logout() {
   })
 }
 
-// 获取验证码
-export function getCodeImg() {
-  return request({
-    url: '/captchaImage',
-    headers: {
-      isToken: false
-    },
-    method: 'get',
-    timeout: 20000
-  })
-}
-
+// 获取验证码（真实接口为 GET /captcha 手机验证码，见 getCaptcha）
 export function getCaptcha(phoneNumber) {
   return request({
     url: '/captcha',

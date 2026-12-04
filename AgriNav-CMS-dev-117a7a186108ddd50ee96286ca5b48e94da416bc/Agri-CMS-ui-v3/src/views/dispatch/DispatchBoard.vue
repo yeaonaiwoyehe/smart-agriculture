@@ -14,7 +14,7 @@
       <template #title>
         真实数据源：<b>POST /farmWork/list</b>（作业需求，status: 0=可接单 / 1=已结束）。
         「派单调度」页签对接后端 <b>/dispatch</b>（10 个真实端点）；派单、批量派单、取消、刷新超时、调度建议仅管理员可用，
-        机手仅能查看分配给自己的派单并接单/完成。后端未提供的字段（如派单的作业类型）显示“—”，不做推算。
+        机手仅能查看分配给自己的派单并接单/完成。后端未提供的字段显示“—”；派单的作业类型若后端存的是编码（如实测的 4002）则原样展示，不做推算。
       </template>
     </el-alert>
 
@@ -122,6 +122,14 @@
       </el-tab-pane>
 
       <el-tab-pane label="派单调度" name="dispatch" lazy>
+        <el-alert
+          v-if="admin && statsError"
+          type="error"
+          :closable="false"
+          show-icon
+          class="mt-3"
+          :title="`派单统计加载失败：${statsError}（下方统计数字为占位，不可作为真实数据）`"
+        />
         <div v-if="admin" class="grid cols-4 mt-3">
           <StatCard label="总派单数" :value="stats.total" unit="单" icon="Tickets" foot="GET /dispatch/stats" />
           <StatCard label="待接单" :value="stats.dispatched" unit="单" icon="Promotion" tone="amber" foot="DISPATCHED" />
@@ -187,6 +195,10 @@
               </template>
             </el-table-column>
           </el-table>
+
+          <div v-if="!dispatchServerPaginated" class="hint" style="padding: 6px 0">
+            后端 /dispatch/list 未按 pageNum/pageSize 分页（实测返回全量 {{ dispatchRows.length }} 条），当前翻页为已返回数据的本地切片，不会重复请求该接口。
+          </div>
 
           <div class="pager-wrap" v-if="admin ? dispatchTotal !== null : true">
             <el-pagination
@@ -411,7 +423,7 @@
             <div class="detail-field" style="grid-column: 1 / -1"><div class="detail-label">备注</div><div class="detail-value">{{ dispatchDetail.remark || '—' }}</div></div>
           </div>
           <el-alert type="info" :closable="false" show-icon style="margin-top: 10px">
-            <template #title>详情来自 GET /dispatch/{id}；作业类型后端暂未写入，显示“—”；状态与各时间点均由后端返回，页面不做推算。</template>
+            <template #title>详情来自 GET /dispatch/{id}；作业类型是后端存储的原始编码（字典 /workType/list 当前不可用，无法翻译为名称）；状态与各时间点均由后端返回，页面不做推算。</template>
           </el-alert>
         </template>
         <el-empty v-else-if="!dispatchDetailLoading" description="后端未返回派单详情" />
@@ -538,6 +550,9 @@ function fmtTime(value) {
 /* ---------------- 数据加载 ---------------- */
 async function load() {
   await Promise.all([loadTasks(), loadLands(), loadWorkTypes(), loadCrops()])
+  // 页头“刷新”需要同时刷新当前可见的派单页签；未加载过或不在该页签时不额外触发
+  // /dispatch/list（该 GET 会触发后端 markTimeout 写库）
+  if (dispatchLoaded.value && activeTab.value === 'dispatch') await loadDispatchTab()
 }
 
 async function loadTasks() {
@@ -769,6 +784,8 @@ const currentUserId = computed(() => toStringId(userStore.userId ?? userStore.us
 const activeTab = ref('tasks')
 const dispatchLoaded = ref(false)
 const dispatches = ref([])
+const dispatchRows = ref([])
+const dispatchServerPaginated = ref(true)
 const dispatchTotal = ref(null)
 const dispatchPage = ref(1)
 const dispatchPageSize = ref(10)
@@ -776,6 +793,7 @@ const dispatchStatus = ref('')
 const dispatchLoading = ref(false)
 const timeoutLoading = ref(false)
 const stats = ref(emptyStats())
+const statsError = ref('')
 const suggestions = ref(null)
 const suggestionsLoading = ref(false)
 
@@ -829,10 +847,22 @@ async function loadDispatches() {
       pageSize: dispatchPageSize.value,
       status: dispatchStatus.value
     })
-    dispatches.value = res.list
     // 后端未返回 total 时保持 null，不用列表长度冒充
     dispatchTotal.value = res.total
+    // 实测 GET /dispatch/list 未应用 pageNum/pageSize（一次返回全量行），
+    // 以“返回行数 > 请求页大小”识别，改为前端对已返回数据切片，
+    // 避免每次翻页重复请求这个会触发后端 markTimeout 写库的 GET。
+    const ignoredPaging = res.list.length > dispatchPageSize.value
+    dispatchServerPaginated.value = !ignoredPaging
+    dispatchRows.value = res.list
+    if (ignoredPaging) {
+      dispatchTotal.value = res.list.length
+      applyLocalPage()
+    } else {
+      dispatches.value = res.list
+    }
   } catch (error) {
+    dispatchRows.value = []
     dispatches.value = []
     dispatchTotal.value = null
     ElMessage.error('查询派单失败：' + errText(error))
@@ -840,12 +870,19 @@ async function loadDispatches() {
     dispatchLoading.value = false
   }
 }
+function applyLocalPage() {
+  const start = (dispatchPage.value - 1) * dispatchPageSize.value
+  dispatches.value = dispatchRows.value.slice(start, start + dispatchPageSize.value)
+}
 async function loadStats() {
   try {
     stats.value = await getDispatchStats()
+    statsError.value = ''
   } catch (error) {
+    // 失败时不能把 0 当成真实统计展示，单独标记并在页面上持久提示
     stats.value = emptyStats()
-    ElMessage.error('派单统计加载失败：' + errText(error))
+    statsError.value = errText(error)
+    ElMessage.error('派单统计加载失败：' + statsError.value)
   }
 }
 async function loadSuggestions() {
@@ -866,12 +903,14 @@ function handleDispatchQuery() {
 }
 function handleDispatchPage(page) {
   dispatchPage.value = Number(page)
-  loadDispatches()
+  if (dispatchServerPaginated.value) loadDispatches()
+  else applyLocalPage()
 }
 function handleDispatchSize(size) {
   dispatchPageSize.value = Number(size)
   dispatchPage.value = 1
-  loadDispatches()
+  if (dispatchServerPaginated.value) loadDispatches()
+  else applyLocalPage()
 }
 
 /* 按钮显隐只做交互层过滤，权限仍由后端 @PreAuthorize 与本人校验决定 */
@@ -884,8 +923,9 @@ function canAccept(row) {
 function canComplete(row) {
   return !admin.value && row.status === 'ACCEPTED' && isMine(row)
 }
+/* 后端 cancel 仅拒绝 COMPLETED / CANCELLED，TIMEOUT 仍可取消，按钮范围与后端保持一致 */
 function canCancel(row) {
-  return admin.value && (row.status === 'DISPATCHED' || row.status === 'ACCEPTED')
+  return admin.value && ['DISPATCHED', 'ACCEPTED', 'TIMEOUT'].includes(row.status)
 }
 
 async function confirmAction(text) {

@@ -24,9 +24,6 @@ export const menuGroups = [
     label: 'AI 智能体',
     items: [
       { key: 'workbench', title: 'Agent 工作台', path: '/agent/workbench', icon: 'ChatDotRound' },
-      { key: 'agentManage', title: 'Agent 管理', path: '/agent/manage', icon: 'Cpu' },
-      { key: 'agentTools', title: '工具管理', path: '/agent/tools', icon: 'Tools' },
-      { key: 'agentWorkflow', title: '工作流编排', path: '/agent/workflow', icon: 'Share' },
       { key: 'agentKnowledge', title: '知识库管理', path: '/agent/knowledge', icon: 'Collection' },
       { key: 'agentMonitor', title: '运行监控', path: '/agent/monitor', icon: 'Monitor' }
     ]
@@ -118,24 +115,6 @@ export const businessRoutes = [
     name: 'agent-workbench',
     component: () => import('@/views/agent/Workbench.vue'),
     meta: { title: 'Agent 工作台', code: 'AI-CENTER', group: 'AI 智能体', menuKey: 'workbench' }
-  },
-  {
-    path: 'agent/manage',
-    name: 'agent-manage',
-    component: () => import('@/views/agent/AgentManage.vue'),
-    meta: { title: 'Agent 管理', code: 'AI-CENTER', group: 'AI 智能体', menuKey: 'agentManage' }
-  },
-  {
-    path: 'agent/tools',
-    name: 'agent-tools',
-    component: () => import('@/views/agent/ToolManage.vue'),
-    meta: { title: '工具管理', code: 'AI-CENTER', group: 'AI 智能体', menuKey: 'agentTools' }
-  },
-  {
-    path: 'agent/workflow',
-    name: 'agent-workflow',
-    component: () => import('@/views/agent/WorkflowDesigner.vue'),
-    meta: { title: '工作流编排', code: 'AI-CENTER', group: 'AI 智能体', menuKey: 'agentWorkflow' }
   },
   {
     path: 'agent/knowledge',

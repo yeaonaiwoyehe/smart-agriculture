@@ -20,7 +20,22 @@ export const remoteLandQuery = ({ pageNum = 1, pageSize = 1000, ...rest } = {}) 
   api.getLandPlotQuery({ current: pageNum, size: pageSize, ...rest })
 export const remoteLandGet = (id) => api.getLandPlotById(id)
 export const remoteLandHeatmap = () => api.getLandPlotHeatmap()
-export const remoteLandArea = (address) => api.getLandPlotArea({ address })
+/* GET /landPlot/area —— 参数 addressCode(Long，默认 0) + level(1省/2市/3区县/4乡镇/5村，默认 1)
+ * 响应 data = Map<地址名, AddressAreaDTO{ code, name, level, pcode, category, area }>，area 单位与地块 landArea 一致（亩）
+ * 暂未接入页面：地块仅保存 address 文本、无行政区划编码；且后端按 address LIKE 名称聚合、无数据归属过滤，
+ * 无法保证统计准确性，故仅修正封装签名，不发起调用。
+ */
+export const remoteLandArea = (addressCode = 0, level = 1) =>
+  api.getLandPlotArea({ addressCode, level })
+/* 行政区划五级（只读，权限 field:address:check）：
+ * 响应为 AjaxResult.data = LandAddress[] { code, name, level, pcode, category }
+ * getCity/getDistrict/getVillage/getHamlet 均以 { code: 上级编码 } 作为请求体
+ */
+export const remoteProvinceList = () => api.getLandAddressGetProvince()
+export const remoteCityList = (provinceCode) => api.postLandAddressGetCity({ code: provinceCode })
+export const remoteDistrictList = (cityCode) => api.postLandAddressGetDistrict({ code: cityCode })
+export const remoteVillageList = (districtCode) => api.postLandAddressGetVillage({ code: districtCode })
+export const remoteHamletList = (villageCode) => api.postLandAddressGetHamlet({ code: villageCode })
 /* 地块维护（写，页面暂无入口）：
  * POST /landPlot、PUT /landPlot 均为 multipart/form-data，
  * 必填字段为 landPlot（LandPlotVO 的 JSON 字符串）与 file（MultipartFile，源码未声明 required=false）。
@@ -95,13 +110,6 @@ export const remoteTrajectoryAnomalies = (params) => get('/trajectory/playback/a
 /* ---------- 农机 / 机手 ---------- */
 export const remoteMachineList = (data = {}, pageNum = 1, pageSize = 1000) =>
   post('/agriculturalMachinery/list', data, { pageNum, pageSize })
-/**
- * 【不可用，已废弃】AgriculturalMachineryController 中没有任何 @GetMapping，
- * 后端不存在 GET /agriculturalMachinery/{id}，调用必然 404。
- * 农机详情已改为复用 /agriculturalMachinery/list 结果按 id 匹配（见 services/api.js getMachine）。
- * 保留导出仅为避免破坏既有 import，请勿在新代码中调用。
- */
-export const remoteMachineGet = (id) => get(`/agriculturalMachinery/${encodeURIComponent(id)}`)
 export const remoteMachineTypeList = () => api.getAgriculturalMachineryTypeList()
 export const remoteFarmWorkList = (query = {}) => {
   const { pageNum = 1, pageSize = 1000, ...rest } = query
@@ -247,3 +255,85 @@ export const remoteReportStatistics = (params = {}) => get('/report/statistics',
 /* ---------- 登录 ---------- */
 export const remoteLogin = (username, password, code, uuid) =>
   post('/login', { username, password, code, uuid })
+
+/* ---------- 系统字典（只读，S14.11A） ----------
+ * GET /system/dict/type/list?pageNum&pageSize&dictName&dictType&status  TableDataInfo
+ *   —— 实测返回 total=10，pageNum/pageSize 生效；字段 dictId/dictName/dictType/status/remark。
+ * GET /system/dict/data/list?dictType&pageNum&pageSize                  TableDataInfo
+ *   —— 实测 dictType 过滤与分页均生效（pageNum=2&pageSize=1 返回第二行且 total=2）。
+ * 两者权限均为 system:dict:list，且都是只读列表。
+ * 这里直接复用 src/api/10-system.js 既有封装，不重复定义路径；
+ * 新增/编辑/删除/refreshCache（DELETE，清缓存副作用）本轮不封装。
+ */
+export const remoteSysDictTypeList = (params) => api.getSystemDictTypeList(params)
+export const remoteSysDictDataList = (params) => api.getSystemDictDataList(params)
+
+/* ---------- 部门（只读，S14.11B） ----------
+ * GET /system/dept/list?deptName&status&deptId&parentId
+ *   —— 实测 AjaxResult.data = SysDept[]（扁平数组，children 恒为 []、parentName 恒为 null），
+ *      SQL 排序为 parent_id, order_num；权限 system:dept:list；
+ *      Service 层有 @DataScope(deptAlias = "d")，非管理员按角色数据范围收窄
+ *      （「仅本人」范围因缺少 userAlias 会拼 dept_id = 0，属于 fail-closed，返回空）。
+ * 只读封装；新增/修改/删除本轮不接入。
+ */
+export const remoteSysDeptList = (params) => api.getSystemDeptList(params)
+
+/* ---------- 岗位（只读，S14.11C） ----------
+ * GET /system/post/list?pageNum&pageSize&postCode&postName&status   TableDataInfo（Controller 调用 startPage，实测分页生效）
+ *   —— 权限 system:post:list；
+ *      Service 层 selectPostList 无 @DataScope，且 SysPostMapper.xml 的 selectPostVo
+ *      只查 post_id/post_code/post_name/post_sort/status/create_by/create_time/remark，
+ *      sys_post 表不存在部门列，数据范围过滤在物理上不适用；
+ *      返回字段不含手机号等个人敏感信息。
+ * GET /system/post/optionselect —— Controller 无 @PreAuthorize，任意登录用户即可读取全量岗位，
+ *   存在越权读取面，本轮不接入（仅记录为后端待办）。
+ * 只读封装；新增/修改/删除/启停不接入。
+ */
+export const remoteSysPostList = (params) => api.getSystemPostList(params)
+
+/* ---------- 通知公告（只读，S14.11D） ----------
+ * GET /system/notice/list?pageNum&pageSize&noticeTitle&noticeType&createBy   TableDataInfo
+ *   —— 权限 system:notice:list；Controller 调用 startPage，实测分页生效（total=2）。
+ *      注意：SysNoticeMapper.xml 的 selectNoticeList 只实现了 noticeTitle/noticeType/createBy
+ *      三个条件，**status 参数会被静默忽略**（实测 status=1 仍返回 total=2），因此前端不提供状态筛选。
+ * GET /system/notice/{noticeId}   AjaxResult，权限 system:notice:query，用于查看正文。
+ * 与 /system/notification/**（SpEL 500）完全无关，不接入。
+ * 只读封装；新增/修改/删除不接入。
+ */
+export const remoteSysNoticeList = (params) => api.getSystemNoticeList(params)
+export const remoteSysNoticeGet = (id) => api.getSystemNoticeByNoticeId(id)
+
+/* ---------- 个人中心（只读，S14.11E） ----------
+ * GET /system/user/profile
+ *   —— 无权限注解，仅要求登录；响应为 AjaxResult + 顶层 roleGroup/postGroup/departmentName，
+ *      data 是完整 SysUser（实测含 password/delFlag/admin 等内部字段），必须白名单适配。
+ * 未接入（本轮只审计，不开放写操作）：
+ *   PUT /system/user/profile            修改昵称/邮箱/手机号/性别，userId 取自登录态，含唯一性校验与缓存刷新；
+ *   PUT /system/user/profile/updatePwd  旧密码校验 + BCrypt 加密，更新缓存，不强制其他会话失效；
+ *   POST /system/user/profile/avatar    multipart avatarfile → MinIO，写库并更新缓存，返回 imgUrl；
+ *   PUT /system/user/profile/phoneNumber 需短信验证码，会删除当前 token 并以新手机号重新登录，
+ *                                       且默认密码取手机号后 N 位（高风险副作用）。
+ */
+export const remoteSysProfile = () => api.getSystemUserProfile()
+
+/* ---------- 用户详情 / 部门筛选树（只读，S14.11F） ----------
+ * GET /system/user/{userId}   AjaxResult：data=完整 SysUser，另有顶层 roles/posts（全量候选）
+ *                            与 roleIds/postIds（该用户已分配），已分配关系按 ID 精确匹配。
+ *                             权限 system:user:query + checkUserDataScope，非管理员越权访问他人会报错。
+ * GET /system/user/deptTree   部门筛选树 [{ id, label, children }]，权限 system:user:list。
+ * 只读封装；新增/修改/删除/重置密码/授权角色等写接口不接入。
+ */
+export const remoteSysUserGet = (id) => api.getSystemUserByUserId(id)
+export const remoteSysUserDeptTree = () => api.getSystemUserDeptTree()
+
+/* ---------- 角色详情 / 已分配用户（只读，S14.11G） ----------
+ * GET /system/role/{roleId}               权限 system:role:query + checkRoleDataScope；
+ *   data 含 menuIds/deptIds/permissions 等，前端仅取展示字段。
+ * GET /system/role/authUser/allocatedList 权限 system:role:list + @DataScope；
+ *   返回 TableDataInfo，rows 为完整 SysUser（含 password），必须复用 sysUserFromBackend 白名单。
+ * 未接入：unallocatedList（授权前置，展示价值低且易与写操作混淆）、
+ *        deptTree/{roleId}（自定义数据权限的写前置）、optionselect（与列表重复）、
+ *        POST/PUT/DELETE、dataScope、changeStatus、authUser/cancel|cancelAll|selectAll（写）。
+ */
+export const remoteSysRoleGet = (id) => api.getSystemRoleByRoleId(id)
+export const remoteSysRoleAllocatedUsers = (params) => api.getSystemRoleAuthUserAllocatedList(params)

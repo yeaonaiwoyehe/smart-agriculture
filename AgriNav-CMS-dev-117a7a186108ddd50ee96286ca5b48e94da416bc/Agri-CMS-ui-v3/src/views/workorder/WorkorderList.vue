@@ -17,14 +17,14 @@
       :description="`后端总数 ${trajectoryTotal} 条，已加载 ${allRows.length} 条`" />
 
     <div class="grid cols-4">
-      <StatCard label="有效轨迹总数" :value="loadError ? '—' : stats.total" unit="条" icon="Tickets" :foot="`来自有效轨迹接口，非作业单 · ${displayDistrictCount} 个片区`" />
+      <StatCard label="有效轨迹总数" :value="loadError ? '—' : stats.total" unit="条" icon="Tickets" foot="来自有效轨迹接口，非作业单" />
       <StatCard label="未终审轨迹" :value="loadError || reviewError ? '—' : stats.pending" unit="单" icon="DataLine" tone="amber" foot="无终审结果的有效轨迹数" />
       <StatCard label="待队长初核" :value="loadError || reviewError ? '—' : stats.review" unit="单" icon="View" tone="blue" foot="含待初核与已通过初核的复核申请" />
       <StatCard label="已驳回复核" :value="loadError || reviewError ? '—' : stats.abnormal" unit="单" icon="Warning" tone="red" foot="含初核驳回与终审驳回" />
     </div>
 
     <div class="card compact-stats mt-3">
-      <div class="cs-item"><span class="l">轨迹面积合计</span><b class="num">{{ loadError ? '—' : stats.effective }} <small>亩</small></b></div>
+      <div class="cs-item"><span class="l">有效面积合计</span><b class="num">{{ loadError ? '—' : stats.effective }} <small>亩</small></b></div>
       <div class="cs-item"><span class="l">作业时长合计</span><b class="num">{{ loadError ? '—' : formatTotalDuration }} <small>h</small></b></div>
       <div class="cs-item"><span class="l">复核覆盖率</span><b class="num">{{ loadError || reviewError ? '—' : reviewCoverage }}</b></div>
     </div>
@@ -33,16 +33,15 @@
       <el-select v-model="statusFilter" size="small" style="width: 122px">
         <el-option v-for="s in statusOptions" :key="s" :label="s === '全部' ? '全部状态' : s" :value="s" />
       </el-select>
-      <el-select v-model="districtFilter" size="small" style="width: 122px">
-        <el-option label="全部片区" value="全部" />
-        <el-option v-for="d in districtOptions" :key="d" :label="d" :value="d" />
-      </el-select>
-      <el-input v-model="keyword" size="small" clearable placeholder="作业单号 / 地块 / 机手" style="width: 208px"><template #prefix><el-icon><Search /></el-icon></template></el-input>
+      <el-tooltip content="后端工单无片区字段，也未提供按片区过滤的查询接口，暂不支持" placement="bottom">
+        <el-input :model-value="districtHint" size="small" disabled style="width: 122px" />
+      </el-tooltip>
+      <el-input v-model="keyword" size="small" clearable placeholder="作业单号 / 作业地点" style="width: 208px"><template #prefix><el-icon><Search /></el-icon></template></el-input>
       <span class="filter-hint grow">共 {{ filtered.length }} 单 · 已驳回复核 {{ filtered.filter((w) => reviewFor(w.id)?.status === 2 || reviewFor(w.id)?.status === 4).length }} 单 · 面积来自后端有效轨迹</span>
     </div>
 
     <PanelCard title="作业单核算列表" sub="差异率 =（GPS 面积 − 有效面积）/ GPS 面积 · 点击单号查看轨迹回放">
-      <template #extra><span class="tag no-dot gray">按开始时间倒序</span></template>
+      <template #extra><span class="tag no-dot gray">按记录创建时间倒序</span></template>
       <div v-if="loadError" class="list-state">
         <el-empty :description="loadError.message">
           <el-button type="primary" @click="reload">重新加载</el-button>
@@ -50,8 +49,7 @@
       </div>
       <el-table v-show="!loadError" :data="paged" size="small" row-key="id" style="width: 100%" :row-class-name="rowClassName" empty-text="暂无有效轨迹数据">
         <el-table-column label="作业单号" width="138"><template #default="{ row }"><span class="table-link mono" style="font-size: 10.5px" @click="openDetail(row)">{{ row.id }}</span></template></el-table-column>
-        <el-table-column label="地块" min-width="112"><template #default="{ row }"><div class="cell-main">{{ row.landName }}</div><div class="cell-sub">{{ row.district }} · {{ row.crop }}</div></template></el-table-column>
-        <el-table-column label="机手" width="68"><template #default="{ row }"><span class="cell-main">{{ row.operatorName }}</span></template></el-table-column>
+        <el-table-column label="作业地点" min-width="112"><template #default="{ row }"><div class="cell-main">{{ row.location || '未填写' }}</div><div class="cell-sub">{{ row.crop || '作物未填写' }}</div></template></el-table-column>
         <el-table-column label="类型" width="58"><template #default="{ row }">{{ row.type }}</template></el-table-column>
         <el-table-column label="开始时间" width="118"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.startAt }}</span></template></el-table-column>
         <el-table-column label="时长" width="70" align="right"><template #default="{ row }"><span class="num">{{ durationText(row) }}</span></template></el-table-column>
@@ -75,7 +73,7 @@
         <div class="detail-head">
           <div style="min-width: 0">
             <div class="detail-title mono">{{ detail.id }}</div>
-            <div class="detail-sub">{{ detail.landName }} · {{ detail.district }} · {{ detail.operatorName }} · {{ detail.type }} · {{ detail.startAt }}</div>
+            <div class="detail-sub">{{ detail.location || '作业地点未填写' }} · {{ detail.type }} · {{ detail.startAt }}</div>
           </div>
           <div style="margin-left: auto; display: flex; gap: 6px; align-items: center">
             <span v-if="(detail.anomalies || []).length" class="tag red">{{ detail.anomalies.length }} 项异常</span>
@@ -92,7 +90,7 @@
 
         <div class="wo-body">
           <div v-if="displayTrack.length" class="wo-left">
-            <FarmMap :lands="landShape" :active-track="mapTrack" :break-before="detail.breakBefore" :play-index="playIndex" :anomalies="displayAnomalies" :selected-land="detail.landId" :height="352" :show-legend="false" live="轨迹回放" />
+            <FarmMap :lands="landShape" :active-track="displayTrack" :break-before="displayBreakBefore" :bounds="mapBounds" :play-index="playIndex" :anomalies="displayAnomalies" :selected-land="detail.landId" :height="352" :show-legend="false" live="轨迹回放" />
             <div class="play-bar">
               <el-button :icon="playing ? VideoPause : VideoPlay" type="primary" circle size="small" @click="togglePlay" />
               <div class="seg">
@@ -176,13 +174,14 @@
                 </div>
               </el-tab-pane>
 
-              <el-tab-pane label="操作日志" name="logs">
-                <el-timeline style="padding-left: 2px; margin-top: 4px">
-                  <el-timeline-item v-for="(l, i) in detail.logs" :key="i" :timestamp="l.at">
+              <el-tab-pane label="复核流转记录" name="logs">
+                <el-timeline v-if="reviewTimeline.length" style="padding-left: 2px; margin-top: 4px">
+                  <el-timeline-item v-for="(l, i) in reviewTimeline" :key="i" :timestamp="l.at">
                     <div class="strong" style="font-size: 12px">{{ l.action }}</div>
-                    <div class="hint" style="font-size: 11px">{{ l.user }}</div>
+                    <div class="hint" style="font-size: 11px">{{ l.user || '—' }}</div>
                   </el-timeline-item>
                 </el-timeline>
+                <div v-else class="empty">后端未提供作业单操作日志；该作业单暂无复核申请记录</div>
               </el-tab-pane>
 
               <el-tab-pane label="AI 研判" name="ai">
@@ -204,7 +203,7 @@
     </el-drawer>
 
     <el-dialog v-model="correctVisible" title="人工修正有效面积" width="480px">
-      <div class="hint-line" style="margin-bottom: 12px"><el-icon :size="13"><Warning /></el-icon><span>后端当前未提供人工修正接口，本面板仅用于查看。面积异议需通过复核申请驳回后重新核算。</span></div>
+      <div class="hint-line" style="margin-bottom: 12px"><el-icon :size="13"><Warning /></el-icon><span>后端没有直接修正有效面积的接口；轨迹点级修正接口（POST /trajectory/playback/corrections，需 agri:reviewRequest:review 权限）只记录点位标记、剔除与恢复，不会改写已归档面积。面积异议请驳回后重新核算，本面板仅用于查看。</span></div>
       <el-form label-width="82px">
         <el-form-item label="作业单"><span class="mono">{{ detail?.id }}</span></el-form-item>
         <el-form-item label="修正面积"><el-input-number v-model="correct.area" :min="0" :precision="1" :step="0.1" style="width: 100%" /></el-form-item>
@@ -219,7 +218,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, MagicStick, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, getTrajectoryAnomalies, getTrajectoryPlayback } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, getTrajectoryAnomalies, getTrajectoryPlayback, getLand } from '@/services/api'
 import { isAdminUser } from '@/stores/permission'
 import { optionalNum } from '@/utils/adapter'
 import PageHeader from '@/components/PageHeader.vue'
@@ -237,7 +236,7 @@ const reviewError = ref(null)
 const trajectoryTotal = ref(0)
 const trajectoryTruncated = ref(false)
 const statusFilter = ref('全部')
-const districtFilter = ref('全部')
+const districtHint = '片区筛选暂不支持'
 const keyword = ref('')
 const page = ref(1)
 const pageSize = 8
@@ -274,13 +273,6 @@ const reload = () => load()
 const alertType = computed(() => (loadError.value?.kind === 'forbidden' ? 'warning' : 'error'))
 load()
 
-const districtOptions = computed(() => {
-  const set = new Set()
-  for (const w of allRows.value) if (w.district) set.add(w.district)
-  return [...set]
-})
-const displayDistrictCount = computed(() => districtOptions.value.length)
-
 function reviewFor(trajectoryInfoId) {
   return reviewRequests.value.find((r) => r.trajectoryInfoId === trajectoryInfoId) || null
 }
@@ -299,6 +291,36 @@ function webStatus(w) {
   return '待核算'
 }
 
+/** 复核流转时间线：全部取自 ReviewRequest 真实字段，后端没有作业单操作日志 */
+const reviewTimeline = computed(() => {
+  const d = detail.value
+  const r = d ? reviewFor(d.id) : null
+  if (!r) return []
+  const items = []
+  if (r.createTime) {
+    items.push({
+      at: r.createTime,
+      action: `提交复核申请${r.reviewNo ? `（${r.reviewNo}）` : ''}${r.reason ? `：${r.reason}` : ''}`,
+      user: r.createBy
+    })
+  }
+  if (r.initialTime) {
+    items.push({
+      at: r.initialTime,
+      action: `队长初核${r.status === 2 ? '驳回' : '通过'}${r.initialComment ? `：${r.initialComment}` : ''}`,
+      user: r.initialReviewer
+    })
+  }
+  if (r.finalTime) {
+    items.push({
+      at: r.finalTime,
+      action: `管理员终审${r.status === 4 ? '驳回' : '通过'}${r.finalComment ? `：${r.finalComment}` : ''}`,
+      user: r.finalReviewer
+    })
+  }
+  return items
+})
+
 const stats = computed(() => {
   const list = allRows.value
   const gps = list.reduce((s, w) => s + (Number.isFinite(w.gpsArea) ? w.gpsArea : 0), 0)
@@ -306,11 +328,15 @@ const stats = computed(() => {
   const diffs = list
     .map((w) => Number.isFinite(w.diffRate) ? w.diffRate : null)
     .filter((v) => v !== null)
-  const reviewPending = reviewRequests.value.filter((r) => r.status === 0 || r.status === 1).length
-  const reviewRejected = reviewRequests.value.filter((r) => r.status === 2 || r.status === 4).length
+  // 复核申请接口返回的是全量数据，卡片统计必须按当前已加载作业单逐条匹配，
+  // 否则会把其他轨迹的复核单算进本页，甚至出现“未终审”为负值。
+  const reviewStatus = (w) => reviewFor(w.id)?.status
+  const reviewPending = list.filter((w) => reviewStatus(w) === 0 || reviewStatus(w) === 1).length
+  const reviewRejected = list.filter((w) => reviewStatus(w) === 2 || reviewStatus(w) === 4).length
+  const notFinal = list.filter((w) => reviewStatus(w) !== 3 && reviewStatus(w) !== 4).length
   return {
     total: trajectoryTotal.value || list.length,
-    pending: list.length - reviewRequests.value.filter((r) => r.status === 3 || r.status === 4).length,
+    pending: notFinal,
     review: reviewPending,
     abnormal: reviewRejected,
     gps: +gps.toFixed(1),
@@ -332,11 +358,10 @@ const filtered = computed(() => {
   const k = keyword.value.trim()
   return allRows.value.filter((w) =>
     (statusFilter.value === '全部' || webStatus(w) === statusFilter.value) &&
-    (districtFilter.value === '全部' || w.district === districtFilter.value) &&
-    (!k || w.id.includes(k) || w.landName.includes(k) || w.operatorName.includes(k)))
+    (!k || w.id.includes(k) || (w.location || '').includes(k)))
 })
 const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-watch([statusFilter, districtFilter, keyword], () => { page.value = 1 })
+watch([statusFilter, keyword], () => { page.value = 1 })
 
 const rowClassName = ({ row }) => (row.anomalies && row.anomalies.length ? 'row-abnormal' : '')
 function durationText(w) {
@@ -356,9 +381,9 @@ const fmtDiffRate = (v) => {
 }
 
 function exportCsv() {
-  const head = ['作业单号', '地块', '片区', '机手', '作业类型', '开始时间', '时长(分钟)', 'GPS面积(亩)', '有效面积(亩)', '差异率(%)', '异常数', '状态']
+  const head = ['作业单号', '作业地点', '作业类型', '开始时间', '时长(分钟)', 'GPS面积(亩)', '有效面积(亩)', '差异率(%)', '异常数', '状态']
   const rows = filtered.value.map((w) => [
-    w.id, w.landName, w.district, w.operatorName, w.type, w.startAt,
+    w.id, w.location || '', w.type, w.startAt,
     Number.isFinite(w.duration) ? Math.round(w.duration) : '',
     fmtArea(w.gpsArea), fmtArea(w.effectiveArea), fmtDiffRate(w.diffRate),
     (w.anomalies || []).length, webStatus(w)
@@ -387,21 +412,13 @@ const displayTrack = computed(() => {
   const track = detail.value?.track || []
   return filterOn.value ? track.filter((_, i) => i % 2 === 0) : track
 })
-const mapProjection = computed(() => {
-  const points = [...(detail.value?.landPoints || []), ...(detail.value?.track || [])]
-  if (!points.length) return ([x, y]) => [x, y]
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-  for (const [x, y] of points) {
-    minX = Math.min(minX, x); minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x); maxY = Math.max(maxY, y)
-  }
-  const centreX = (minX + maxX) / 2, centreY = (minY + maxY) / 2
-  const longitudeScale = Math.abs(centreY) < 85 ? Math.cos(centreY * Math.PI / 180) : 1
-  const scale = Math.min(780 / Math.max((maxX - minX) * longitudeScale, 0.00001),
-    290 / Math.max(maxY - minY, 0.00001))
-  return ([x, y]) => [500 + (x - centreX) * longitudeScale * scale, 310 - (y - centreY) * scale]
+// 滤波后轨迹下标减半，断点索引需同步重映射，否则分段会被画错
+const displayBreakBefore = computed(() => {
+  const breaks = detail.value?.breakBefore || []
+  return filterOn.value ? breaks.map((i) => Math.floor(i / 2)) : breaks
 })
-const mapTrack = computed(() => displayTrack.value.map(mapProjection.value))
+// 投影范围取未滤波的原始地块/轨迹，避免滤波开关改变整图比例（由 FarmMap 统一归一化）
+const mapBounds = computed(() => [...(detail.value?.landPoints || []), ...(detail.value?.track || [])])
 const displayTrackTimes = computed(() => {
   const times = detail.value?.trackTimes || []
   return filterOn.value ? times.filter((_, i) => i % 2 === 0) : times
@@ -414,7 +431,8 @@ const maxIndex = computed(() => Math.max(displayTrack.value.length - 1, 0))
 const reviewLocked = computed(() => {
   const r = detail.value ? reviewFor(detail.value.id) : null
   if (!r) return false
-  return r.status === 3 || r.status === 4 // 终审通过/驳回为终态
+  // 后端只允许 status=0 的复核单初核；终态与已初核的单据再次提交会被后端拒绝
+  return r.status !== 0
 })
 // 终审：后端权限 agri:reviewRequest:review，仅管理员角色显示入口（后端仍强制校验）
 const reviewerIsAdmin = isAdminUser()
@@ -503,12 +521,19 @@ async function loadEffectiveReplay() {
   replayLoading.value = true
   try {
     const res = await getTrajectoryPlayback({ type: 'EFFECTIVE', trajectoryId: d.id })
+    // FarmMap 的 active-track 只接受 [lng, lat] 顶点；api 层返回的是 { lng, lat, time }，必须转换后再赋值
     const pts = []
+    const times = []
     const breaks = []
     for (const t of res.tracks) {
       for (const seg of t.segments) {
+        const valid = (seg || []).filter((p) => Number.isFinite(p.lng) && Number.isFinite(p.lat))
+        if (!valid.length) continue
         if (pts.length) breaks.push(pts.length)
-        for (const p of seg) pts.push(p)
+        for (const p of valid) {
+          pts.push([p.lng, p.lat])
+          times.push(p.time || '')
+        }
       }
     }
     if (!pts.length) {
@@ -516,8 +541,11 @@ async function loadEffectiveReplay() {
       return
     }
     stopPlay()
-    mapTrack.value = pts
-    d.breakBefore = breaks
+    // 有效轨迹回放：直接替换详情中的原始轨迹，投影仍由 FarmMap 统一完成
+    d.track = pts
+    d.trackTimes = times
+    d.breakBefore = breaks.filter((n) => n > 0 && n < pts.length)
+    d.pointCount = pts.length
     filterOn.value = false
     ElMessage.success(`已切换为有效轨迹回放（${pts.length} 点，去重 ${res.removedDuplicates}，跳过无效 ${res.skippedInvalid}）`)
   } catch (e) {
@@ -543,11 +571,14 @@ const calcRows = computed(() => {
 })
 const landShape = computed(() => {
   const d = detail.value
-  if (!d) return []
-  const pts = (d.landPoints || []).map(mapProjection.value)
-  if (!pts.length) return []
-  const center = [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length]
-  return [{ id: d.landId, name: d.landName, points: pts, center, area: fmtArea(d.landArea), status: '' }]
+  const points = d?.landPoints || []
+  if (!points.length) return []
+  // 传原始 WGS84 顶点，投影统一由 FarmMap 完成，页面不再预投影
+  const center = [
+    points.reduce((s, p) => s + p[0], 0) / points.length,
+    points.reduce((s, p) => s + p[1], 0) / points.length
+  ]
+  return [{ id: d.landId, name: d.location || '作业地点', points, center, area: fmtArea(d.landArea), status: '' }]
 })
 const pointTime = computed(() => {
   const t = displayTrackTimes.value[playIndex.value]
@@ -563,12 +594,34 @@ async function openDetail(row, defaultTab = 'calc') {
   const data = await getWorkorder(row.id, allRows.value)
   if (!data) return ElMessage.warning('作业单不存在')
   showDetail(data, defaultTab)
+  loadDetailLand(data)
+}
+/**
+ * 工单与地块关联：后端 Trajectory 只返回 plotId，不含地块边界与面积。
+ * 这里用真实地块接口 GET /landPlot/{id} 补齐地图边界与地块面积；失败时保持空白，不伪造。
+ */
+async function loadDetailLand(d) {
+  if (!d?.landId) return
+  try {
+    const land = await getLand(d.landId)
+    if (!land || detail.value !== d) return
+    if (Array.isArray(land.points) && land.points.length) d.landPoints = land.points
+    if (land.area !== null && land.area !== undefined) d.landArea = land.area
+  } catch {
+    // 地块已删除/无访问权限时不影响作业单详情展示
+  }
 }
 function showDetail(data, defaultTab) {
   detail.value = data
   tab.value = defaultTab
   filterOn.value = false
   playIndex.value = 0
+  // 幅宽试算默认使用作业单记录的幅宽（厘米）；后端无记录（-1）时才用界面默认值
+  acctWidth.value = data.width > 0 ? data.width : 300
+  acctResult.value = null
+  acctError.value = ''
+  anomalyData.value = null
+  anomalyError.value = ''
   stopPlay()
   detailVisible.value = true
 }
@@ -612,6 +665,12 @@ onBeforeUnmount(stopPlay)
 async function doReview(action) {
   const d = detail.value
   if (!d) return
+  // 已有复核单但不在“待初核”时，后端会直接拒绝，前端先拦下并说明原因
+  const existing = reviewFor(d.id)
+  if (existing && existing.status !== 0) {
+    ElMessage.warning('该作业单的复核单已处理（非待初核状态），请刷新列表查看最新状态')
+    return
+  }
   let note = '复核通过，面积在允许误差范围内'
   if (action === 'reject') {
     try {

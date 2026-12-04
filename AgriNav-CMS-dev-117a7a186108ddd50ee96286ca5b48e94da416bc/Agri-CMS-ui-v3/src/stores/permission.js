@@ -21,9 +21,6 @@ const ROUTE_ALIASES = {
   settlement: ['/settlement', '结算'],
   reports: ['/reports', 'report', '报表', '统计'],
   workbench: ['/agent/workbench', 'agent-workbench', '工作台'],
-  agentManage: ['/agent/manage', 'agent-manage', 'agent管理'],
-  agentTools: ['/agent/tools', '工具管理'],
-  agentWorkflow: ['/agent/workflow', '工作流'],
   agentKnowledge: ['/agent/knowledge', '知识库'],
   agentMonitor: ['/agent/monitor', 'agent监控']
 }

@@ -42,7 +42,7 @@ export function trajectoryPointsFromBackend(points) {
   return { track, trackTimes }
 }
 
-const num = (v, d = 0) => {
+export const num = (v, d = 0) => {
   const n = Number(v)
   return Number.isFinite(n) ? n : d
 }
@@ -108,18 +108,8 @@ export function machineImage(row = {}, index = 0) {
   return `/images/M${String(((n - 1) % 8) + 1).padStart(3, '0')}_1.jpg`
 }
 
-/** 依据地址字符串推断片区（backend addressPrefix/address -> web district） */
-export function inferDistrict(address) {
-  if (!address) return ''
-  const text = String(address)
-  const districts = ['河东片区', '河西片区', '南滩片区', '北塬片区']
-  const hit = districts.find((d) => text.includes(d)) ||
-    (text.includes('河东') ? '河东片区' :
-     text.includes('河西') ? '河西片区' :
-     text.includes('南滩') ? '南滩片区' :
-     text.includes('北塬') ? '北塬片区' : '')
-  return hit || text.split(/[市县区镇乡村]/)[0] || ''
-}
+/** 注意：后端不存在片区字段，禁止用地址文本推断片区；地块/农机的真实分组由分组接口提供。 */
+
 
 /** 后端 LandPlot -> web 地块视图模型 */
 export function landFromBackend(row = {}, index = 0) {
@@ -136,12 +126,13 @@ export function landFromBackend(row = {}, index = 0) {
     // 后端 LandPlot 实体无 landCode / plotCode 字段：不再拼接 YD-{id} 占位编码，留空由页面显示“—”
     code: row.landCode || row.plotCode || '',
     name: row.landName || '未命名地块',
-    district: row.district || inferDistrict(row.address),
-    village: row.village || '',
+    // 后端 LandPlot 无分组字段，禁止用地址推断片区；真实归属由 /landPlot/groups/assignments 提供
+    district: '',
+    // 后端 LandPlotVO 只有 address 文本，无 village 字段；禁止从地址文本拆分推断行政村
+    address: row.address || '',
     // 后端 landType 是地块性质分类（"插花地" / "新增"），不是作物，不能映射到 crop
     landType: row.landType || '',
-    // 后端 LandPlot 实体无作物字段，作物需由 crop_work / FarmWorkCrop 关联得出，此处不臆造
-    crop: row.crop || '—',
+    // 后端 LandPlotVO 无 crop / cropId 字段；作物属于农机与工单的业务字段，地块不得复制或臆造
     area: optionalNum(row.landArea),
     // 后端无作业状态字段：不再默认“待作业”，留空由页面显示“—”
     status: row.status || '',
@@ -164,7 +155,6 @@ export function landFromBackend(row = {}, index = 0) {
     lastWork: row.lastWork || '',
     workCount: optionalNum(row.workCount),
     quality: row.quality || '',
-    history: row.history || [],
     boundaryWkt: row.boundary || '',
     image: landImage(row, index),
     raw: row
@@ -196,10 +186,16 @@ function parseOnlineFlag(raw) {
 
 export function machineFromBackend(row = {}, index = 0) {
   const id = str(row.id)
-  const backendImage = imageUrl(row.image || row.machineImage)
+  // 后端 AgriculturalMachineryVO.image 是 List<String>，旧实现按字符串传给 imageUrl 会恒为空，
+  // 导致有真实档案图片时仍回退本地示意图。这里统一按列表解析，保留全部图片 URL。
+  const backendImages = (Array.isArray(row.image) ? row.image : (row.image ? [row.image] : []))
+    .map((v) => imageUrl(v))
+    .filter(Boolean)
+  const backendImage = backendImages[0] || imageUrl(row.machineImage)
   const status = num(row.status, 0)
   const available = status === 0
-  const pos = row.pos || [40 + ((index * 137) % 900), 40 + ((index * 89) % 520)]
+  // 后端无农机定位字段：仅接受后端真实返回的像素位（当前不存在），绝不按索引生成假坐标
+  const pos = Array.isArray(row.pos) && row.pos.length >= 2 ? row.pos : null
   const lng = num(row.longitude ?? row.lng, NaN)
   const lat = num(row.latitude ?? row.lat, NaN)
   // 后端农机实体只有上架/下架（status），没有真实在线字段。
@@ -208,14 +204,17 @@ export function machineFromBackend(row = {}, index = 0) {
   const hasOnlineStatus = onlineValue !== null
   return {
     id,
-    code: row.code || id,
-    // 后端 name 是“农机找活名称”，只有名称，无型号/编号字段
-    model: row.name || row.model || '未命名',
+    // 后端 name 是「农机找活名称」，不是型号；型号由 typeName（农机类型字典）表达
+    name: row.name || '未命名',
+    // 后端无农机编号字段；id 是数据库主键，页面只能标注为「记录ID」
     type: row.typeName || row.type || '农机',
-    district: row.district || inferDistrict(row.addressPrefix),
-    operatorId: str(row.operatorId),
-    // 后端无农机手表，phoneNumber 是发布人联系方式，不能当作机手姓名
-    operatorName: row.operatorName || '',
+    // 后端农机实体只有 addressPrefix（地址前缀），无片区/分组字段，禁止按地址文本推断片区
+    district: '',
+    address: row.addressPrefix || '',
+    // 后端 location 是真实「作业区域」字段（List<String>），用于表单预设与回显
+    location: Array.isArray(row.location) ? row.location : [],
+    // 后端无农机-机手关联表，不提供 operatorId/operatorName，页面不得展示“关联机手”
+    // phoneNumber 是后端「联系方式」字段，不能当作机手电话或机手姓名
     phone: row.phoneNumber || '',
     // 在线状态：仅后端明确字段可用，否则为 null（页面显示“暂无在线状态数据”）
     online: onlineValue,
@@ -224,21 +223,24 @@ export function machineFromBackend(row = {}, index = 0) {
     available,
     // 后端无真实作业态来源时保持 null，页面显示“暂无作业状态”，不做推算
     workStatus: row.workStatus || null,
-    totalArea: num(row.totalArea),
-    efficiency: num(row.efficiency),
-    todayArea: num(row.todayArea),
-    speed: num(row.speed),
-    fuel: num(row.fuel),
+    // 后端无作业统计字段：缺失即为 null，禁止用 num() 兜底成 0
+    totalArea: optionalNum(row.totalArea),
+    efficiency: optionalNum(row.efficiency),
+    todayArea: optionalNum(row.todayArea),
+    speed: optionalNum(row.speed),
+    fuel: optionalNum(row.fuel),
     pos,
     lnglat: Number.isFinite(lng) && Number.isFinite(lat) ? [lng, lat] : null,
     landId: str(row.landId),
-    landName: row.landName || '',
-    lastActive: row.endTime || row.updateTime || '',
+    // 后端农机无地块/名称字段，不臆造 landName
+    // endTime 是截止日期（有效期至），不得当作最后上报时间
     endTime: row.endTime || '',
     havingGrainCarrier: !!row.havingGrainCarrier,
     purchase: row.purchase || '',
     maintainAt: row.maintainAt || '',
     image: backendImage || machineImage(row, index),
+    // 后端返回的全部图片 URL（后端无图片时为空数组，页面按示意图标注处理）
+    images: backendImages,
     imageSource: backendImage ? 'backend' : 'local',
     raw: row
   }
@@ -254,7 +256,7 @@ export function machineFromBackend(row = {}, index = 0) {
  *   cropName / workTypeName / landPlotName / landPlotImage / landAddress（后 5 个为 List<String>）
  *
  * 后端【不存在】的字段一律不得伪造：
- *   machineId / machineName / operatorId / operatorName / progress / priority / distance / efficiency / score
+ *   machineId / machineName / landName / operatorId / operatorName / progress / priority / distance / efficiency / score
  * 页面据此展示“未分配”或显式空态，而不是给出看似真实的假值。
  *
  * status 语义（Constants：AVAILABLE=0、NO_LONGER_AVAILABLE=1；FarmWorkServiceImpl.DELETE=2 已被 list 排除）：
@@ -347,13 +349,19 @@ export function workorderFromBackend(row = {}) {
   return {
     id,
     taskId: toStringId(row.taskId),
-    landId: toStringId(row.plotId ?? row.landId),
-    landName: row.landName || row.location || '',
-    district: row.district || inferDistrict(row.location),
+    // 后端 Trajectory.checkNull 在无地块时把 plotId 置为 -1（缺省 long 还可能为 0），
+    // 这些都不是真实地块主键，必须归一为空，避免详情高亮/幅宽试算提交非法 plotId。
+    landId: (() => {
+      const value = toStringId(row.plotId ?? row.landId)
+      return /^\d+$/.test(value) && Number(value) > 0 ? value : ''
+    })(),
+    // location 是作业地点/地址，不是地块名称；后端 Trajectory 没有 landName 字段
+    location: row.location || '',
+    // 后端 Trajectory 无片区字段（仅有 location 地址与 plotId），禁止按地址文本推断片区
+    district: '',
     crop: row.crop || '',
     machineId: toStringId(row.machineId),
-    operatorId: toStringId(row.operatorId),
-    operatorName: row.operatorName || '',
+    // 后端 Trajectory 没有 operatorId / operatorName，不提供机手姓名或机手 ID
     phoneNumber: row.phoneNumber || '',
     type: row.workType || row.type || '',
     width: num(row.width),
@@ -394,10 +402,12 @@ export function workorderFromBackend(row = {}) {
  * 后端不存在的字段（前端不得伪造）：operatorName / operatorId / district / deduction / operator。
  */
 export function statementFromBackend(row = {}) {
+  // 业务单号 settlementNo 与数据库主键 id 是两套标识：id 仅用于页面展示，接口一律用 settlementId
   const id = str(row.settlementNo ?? row.id)
   const statusMap = { 0: '已生成', 1: '已确认', 2: '已付款' }
   return {
     id,
+    settlementId: str(row.id),
     // 周期：前后端都没有"半月"概念，后端只有 periodType(1/2) + periodStart/periodEnd
     periodType: optionalNum(row.periodType),
     periodStart: row.periodStart || '',
@@ -405,8 +415,7 @@ export function statementFromBackend(row = {}) {
     period: row.periodStart && row.periodEnd ? `${row.periodStart} ~ ${row.periodEnd}` : '',
     cycle: '', // 后端无"半月/自然月"展示字段，前端不伪造
     phoneNumber: row.phoneNumber || '',
-    operatorId: row.phoneNumber || '',
-    operatorName: row.phoneNumber || '',
+    // 后端 Settlement 只有 phoneNumber（联系方式），没有操作人姓名/ID；不得把手机号当姓名或用户 ID
     district: '', // 后端无片区
     area: optionalNum(row.totalArea),
     amount: optionalNum(row.totalAmount),
@@ -509,8 +518,9 @@ export function knowledgeFaqFromBackend(row = {}) {
  * 约定：
  *   - 所有 ID 一律字符串化，页面禁止对 ID 做数值运算；
  *   - status 为后端字符串枚举，中文文案只做展示映射，不改写原值；
- *   - workType 目前后端 doDispatch 未赋值，恒为 null，这里保留空串，页面显示“—”；
- *   - 后端不存在的字段不补造。
+ *   - workType 是后端 work_dispatch.work_type 的原始值：新派单（doDispatch）未赋值，
+ *     历史/导入数据中可能是作业类型编码（如实测的 "4002"），前端原样展示，
+ *     不猜测名称；作业类型字典接口 /workType/list 当前返回 500，无法翻译成名称；
  */
 const DISPATCH_STATUS_LABEL = {
   DISPATCHED: '待接单',
@@ -644,6 +654,294 @@ export function sysRoleFromBackend(row = {}) {
     dataScopeLabel: dataScopeLabel(source.dataScope),
     status: str(source.status),
     statusLabel: sysStatusLabel(source.status)
+  }
+}
+
+/**
+ * 后端 SysDictType -> 系统字典类型视图模型（S14.11A，只读）
+ *
+ * 真实字段：dictId / dictName / dictType / status / remark / createTime
+ * 后端该接口不返回字典数据明细，也不返回 dictType 的用途描述，禁止补造。
+ */
+export function sysDictTypeFromBackend(row = {}) {
+  const source = asObject(row)
+  return {
+    id: toStringId(source.dictId),
+    dictName: str(source.dictName),
+    dictType: str(source.dictType),
+    status: str(source.status),
+    statusLabel: sysStatusLabel(source.status),
+    remark: str(source.remark),
+    createTime: str(source.createTime)
+  }
+}
+
+/**
+ * 后端 SysDictData -> 系统字典数据视图模型（S14.11A，只读）
+ *
+ * 真实字段：dictCode / dictSort / dictLabel / dictValue / dictType /
+ *          cssClass / listClass / isDefault / status / remark / createTime
+ * isDefault 为后端原始 'Y'/'N'，由页面决定展示文案，不在适配层臆断。
+ */
+export function sysDictDataFromBackend(row = {}) {
+  const source = asObject(row)
+  return {
+    id: toStringId(source.dictCode),
+    dictSort: optionalNum(source.dictSort),
+    dictLabel: str(source.dictLabel),
+    dictValue: str(source.dictValue),
+    dictType: str(source.dictType),
+    cssClass: str(source.cssClass),
+    listClass: str(source.listClass),
+    isDefault: str(source.isDefault),
+    status: str(source.status),
+    statusLabel: sysStatusLabel(source.status),
+    remark: str(source.remark),
+    createTime: str(source.createTime)
+  }
+}
+
+/* ---------------- 系统参数配置（S14.16A，只读） ---------------- */
+
+/** 敏感配置键关键词（大小写不敏感）：键名命中即整体脱敏，不看值的内容。 */
+const SYS_CONFIG_SENSITIVE_KEY = /password|passwd|pwd|token|secret|accesskey|privatekey|credential|apikey|appkey|authkey|signature/i
+
+/** 常见凭据值形态：JWT、云厂商 AK/SK 前缀、Bearer、长 base64/hex、带凭据的连接串。 */
+const SYS_CONFIG_SENSITIVE_VALUE = [
+  /^(eyJ|AKIA|LTAI|sk-|ghp_|github_pat_|xox[bap]-)/,
+  /^bearer\s+\S+/i,
+  /^[A-Za-z0-9+/_=-]{40,}$/,
+  /(jdbc|mongodb|redis|mysql):\/\/[^\s/@]+:[^\s/@]+@/i
+]
+
+/**
+ * 经后端源码与业务语义确认、可明文展示的配置键（精确匹配，非种子数据推断）：
+ * - sys.account.captchaEnabled：SysConfigServiceImpl#selectCaptchaEnabled 以 Convert.toBool 读为布尔开关；
+ * - sys.account.registerUser：SysRegisterController 以 "true".equals(...) 读为布尔开关。
+ * 两键值域均为 true/false，不含凭据。其余键（含 skinName/sideTheme 等无源码引用佐证者）不在白名单。
+ */
+const SYS_CONFIG_PLAIN_KEYS = new Set([
+  'sys.account.captchaEnabled',
+  'sys.account.registerUser'
+])
+
+/**
+ * 系统参数值脱敏（fail-closed，S14.16B/S14.16B-1）：
+ * 1. 默认所有配置值一律脱敏；
+ * 2. 仅当配置键精确命中源码确认的布尔白名单，且值 trim 后严格为 true/false（大小写不敏感）时，
+ *    才允许展示该值（返回 trim 后的布尔字面量）；null、空串、数字、任意文本等一律脱敏；
+ * 3. 敏感关键词（键名）或凭据形态（值）命中时强制脱敏，优先级最高，不可被白名单覆盖；
+ * 4. 原始值在适配层即被丢弃，不进入页面、日志、错误提示或调试输出。
+ */
+export function maskSysConfigValue(configKey, configValue) {
+  const key = String(configKey || '').trim()
+  const value = str(configValue)
+  if (SYS_CONFIG_SENSITIVE_KEY.test(key)) return '******'
+  if (value && SYS_CONFIG_SENSITIVE_VALUE.some((re) => re.test(value))) return '******'
+  if (SYS_CONFIG_PLAIN_KEYS.has(key) && /^(true|false)$/i.test(value.trim())) return value.trim()
+  return '******'
+}
+
+/**
+ * 后端 SysConfig -> 系统参数配置视图模型（S14.16A，只读）
+ *
+ * 真实字段：configId / configName / configKey / configValue / configType /
+ *          createBy / createTime / updateBy / updateTime / remark
+ * 白名单剔除 createBy/updateBy（页面不需要）；configValue 经 maskSysConfigValue 脱敏，
+ * valueMasked 标记该行值是否被脱敏，供页面展示"已脱敏"角标。
+ */
+export function sysConfigFromBackend(row = {}) {
+  const source = asObject(row)
+  const configKey = str(source.configKey)
+  const configValue = str(source.configValue)
+  const maskedValue = maskSysConfigValue(configKey, configValue)
+  return {
+    id: toStringId(source.configId),
+    configName: str(source.configName),
+    configKey,
+    configType: str(source.configType),
+    configValue: maskedValue,
+    valueMasked: maskedValue === '******',
+    remark: str(source.remark),
+    createTime: str(source.createTime)
+  }
+}
+
+/**
+ * 后端 SysDept -> 部门视图模型（S14.11B，只读）
+ *
+ * 真实字段：deptId / parentId / ancestors / deptName / orderNum / leader / phone / email / status
+ * /system/dept/list 返回的是扁平数组：children 恒为空数组、parentName 恒为 null，
+ * 因此这里不输出 children/parentName，层级关系由页面依据真实 parentId 组装，不做名称猜测。
+ */
+export function sysDeptFromBackend(row = {}) {
+  const source = asObject(row)
+  return {
+    id: toStringId(source.deptId),
+    parentId: toStringId(source.parentId),
+    ancestors: str(source.ancestors),
+    deptName: str(source.deptName),
+    orderNum: optionalNum(source.orderNum),
+    leader: str(source.leader),
+    phone: str(source.phone),
+    email: str(source.email),
+    status: str(source.status),
+    statusLabel: sysStatusLabel(source.status)
+  }
+}
+
+/**
+ * 后端 SysPost -> 岗位视图模型（S14.11C，只读）
+ *
+ * 真实字段：postId / postCode / postName / postSort / status / createBy / createTime / remark
+ * sys_post 表没有部门字段，后端也不返回所属部门，禁止按岗位名称推断部门归属。
+ */
+export function sysPostFromBackend(row = {}) {
+  const source = asObject(row)
+  return {
+    id: toStringId(source.postId),
+    postCode: str(source.postCode),
+    postName: str(source.postName),
+    postSort: optionalNum(source.postSort),
+    status: str(source.status),
+    statusLabel: sysStatusLabel(source.status),
+    remark: str(source.remark),
+    createTime: str(source.createTime)
+  }
+}
+
+/**
+ * 后端 SysNotice -> 通知公告视图模型（S14.11D，只读）
+ *
+ * 真实字段：noticeId / noticeTitle / noticeType / noticeContent / status /
+ *          createBy / createTime / updateBy / updateTime / remark
+ * noticeType/status 的语义来自后端 SysNotice 注释：1通知 2公告；0正常 1关闭。
+ * noticeContent 后端按 cast(... as char) 返回，可能是纯文本也可能是 HTML，
+ * 因此前端一律以纯文本渲染，绝不做 v-html 注入。
+ */
+export function sysNoticeFromBackend(row = {}) {
+  const source = asObject(row)
+  const type = str(source.noticeType)
+  return {
+    id: toStringId(source.noticeId),
+    noticeTitle: str(source.noticeTitle),
+    noticeType: type,
+    noticeTypeLabel: type === '1' ? '通知' : type === '2' ? '公告' : (type ? `未知(${type})` : '—'),
+    noticeContent: str(source.noticeContent),
+    status: str(source.status),
+    statusLabel: sysStatusLabel(source.status),
+    createBy: str(source.createBy),
+    createTime: str(source.createTime),
+    updateBy: str(source.updateBy),
+    updateTime: str(source.updateTime),
+    remark: str(source.remark)
+  }
+}
+
+/**
+ * 后端 GET /system/user/{userId} -> 用户详情视图模型（S14.11F，只读）
+ *
+ * 实测响应：{ code, msg, data: SysUser, roles: 全部角色[], posts: 全部岗位[],
+ *            roleIds: 已分配角色ID[], postIds: 已分配岗位ID[] }
+ * roles/posts 是**全量候选**而不是该用户的已分配项，已分配关系只能由 roleIds/postIds 与 id 精确匹配，
+ * 不允许按名称推断。data 为完整 SysUser（含 password/delFlag），这里仅白名单输出。
+ */
+export function sysUserDetailFromBackend(payload = {}) {
+  const root = asObject(payload)
+  const user = asObject(root.data)
+  const roleIds = toStringIdList(root.roleIds)
+  const postIds = toStringIdList(root.postIds)
+  const roles = (Array.isArray(root.roles) ? root.roles : [])
+    .filter((item) => roleIds.includes(toStringId(item?.roleId)))
+    .map((item) => ({ id: toStringId(item.roleId), name: str(item.roleName), key: str(item.roleKey) }))
+  const posts = (Array.isArray(root.posts) ? root.posts : [])
+    .filter((item) => postIds.includes(toStringId(item?.postId)))
+    .map((item) => ({ id: toStringId(item.postId), name: str(item.postName), code: str(item.postCode) }))
+  const sex = str(user.sex)
+  return {
+    userId: toStringId(user.userId),
+    userName: str(user.userName),
+    nickName: str(user.nickName),
+    phone: str(user.phonenumber),
+    email: str(user.email),
+    sex,
+    sexLabel: sex === '0' ? '男' : sex === '1' ? '女' : sex === '2' ? '未知' : '—',
+    status: str(user.status),
+    statusLabel: sysStatusLabel(user.status),
+    deptId: toStringId(user.deptId),
+    deptName: str(user?.dept?.deptName),
+    createTime: str(user.createTime),
+    loginIp: str(user.loginIp),
+    remark: str(user.remark),
+    roles,
+    posts
+  }
+}
+
+/**
+ * 后端 GET /system/role/{roleId} -> 角色详情视图模型（S14.11G，只读）
+ *
+ * 实测 data 字段：roleId/roleName/roleKey/roleSort/dataScope/menuIds/deptIds/permissions/
+ *                menuCheckStrictly/deptCheckStrictly/status/delFlag/admin/remark/createTime
+ * 重要：实测该接口不回填 menuIds/deptIds（普通角色实际已授权 68 个菜单，此处仍返回 0），
+ *      因此**不能**用它们展示“授权数量”，菜单授权只能看 /system/menu/roleMenuTreeselect。
+ * delFlag、admin、permissions 属内部字段，这里只输出展示所需的白名单字段。
+ * dataScope 语义来自后端：1全部 2自定义 3本部门 4本部门及以下 5仅本人。
+ */
+const DATA_SCOPE_LABELS = {
+  1: '全部数据权限',
+  2: '自定义数据权限',
+  3: '本部门数据权限',
+  4: '本部门及以下',
+  5: '仅本人数据权限'
+}
+
+export function sysRoleDetailFromBackend(payload = {}) {
+  const role = asObject(asObject(payload).data)
+  const scope = str(role.dataScope)
+  return {
+    id: toStringId(role.roleId),
+    roleName: str(role.roleName),
+    roleKey: str(role.roleKey),
+    roleSort: optionalNum(role.roleSort),
+    status: str(role.status),
+    statusLabel: sysStatusLabel(role.status),
+    dataScope: scope,
+    dataScopeLabel: DATA_SCOPE_LABELS[scope] || (scope ? `未知(${scope})` : '—'),
+    remark: str(role.remark),
+    createTime: str(role.createTime)
+  }
+}
+
+/**
+ * 后端 GET /system/user/profile -> 个人中心视图模型（S14.11E，只读）
+ *
+ * 实测响应结构：{ code, msg, data: SysUser, roleGroup, postGroup, departmentName }
+ * 注意：data 是**完整 SysUser**，实测包含 password(BCrypt 60 位)、delFlag、admin、roles、dept，
+ * 全部属于后端内部字段。这里只做白名单映射，内部字段一律不进入视图模型，页面无从渲染。
+ * sex 语义来自 SysUser 注解：0=男 1=女 2=未知；缺失时返回 '—'，不猜测补齐。
+ */
+export function sysProfileFromBackend(payload = {}) {
+  const root = asObject(payload)
+  const user = asObject(root.data)
+  const sex = str(user.sex)
+  return {
+    userId: toStringId(user.userId),
+    userName: str(user.userName),
+    nickName: str(user.nickName),
+    phone: str(user.phonenumber),
+    email: str(user.email),
+    sex,
+    sexLabel: sex === '0' ? '男' : sex === '1' ? '女' : sex === '2' ? '未知' : '—',
+    status: str(user.status),
+    statusLabel: sysStatusLabel(user.status),
+    avatar: str(user.avatar),
+    deptId: toStringId(user.deptId),
+    departmentName: str(root.departmentName),
+    roleGroup: str(root.roleGroup),
+    postGroup: str(root.postGroup),
+    createTime: str(user.createTime),
+    loginIp: str(user.loginIp)
   }
 }
 

@@ -161,6 +161,143 @@
       </PanelCard>
     </div>
 
+    <!-- S14.18A 数据分析：轨迹分析 + 用户统计（7 条真实只读接口，S14.17.1 复核通过） -->
+    <div class="grid cols-2 mt-3">
+      <PanelCard title="轨迹分析（时间范围）" sub="GET /analysis/trajectory/overview（近30天）与 /time-range · 聚合统计">
+        <div class="traj-toolbar">
+          <el-date-picker
+            v-model="trajRange"
+            type="datetimerange"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            start-placeholder="开始时间"
+            end-placeholder="结束时间"
+            size="small"
+            style="width: 340px"
+          />
+          <el-button size="small" type="primary" :disabled="traj.loading || !trajRange" @click="loadTrajByRange">按时间查询</el-button>
+          <el-button size="small" :disabled="traj.loading" @click="loadTrajOverview">近30天概览</el-button>
+          <el-button size="small" circle :icon="Refresh" :disabled="traj.loading" aria-label="刷新轨迹分析" @click="traj.data ? loadTrajByRange() : loadTrajOverview()" />
+        </div>
+        <el-alert v-if="traj.error" type="error" :closable="false" show-icon :title="traj.error.title" :description="traj.error.message" class="mt-2" />
+        <template v-else>
+          <div v-if="traj.loading" v-loading="true" class="traj-loading" />
+          <template v-else-if="traj.data">
+            <div class="traj-summary">
+              统计区间 <b>{{ traj.data.startTime || '—' }}</b> ~ <b>{{ traj.data.endTime || '—' }}</b>
+              <span class="traj-sep">·</span>轨迹总数
+              <b>{{ traj.data.totalTrajectories == null ? '—' : num(traj.data.totalTrajectories) }}</b>
+            </div>
+            <el-table v-if="trajPlotRows.length" :data="trajPlotRows" size="small" max-height="220" style="width: 100%">
+              <el-table-column prop="plotId" label="地块ID" min-width="90" />
+              <el-table-column prop="total" label="轨迹数" width="80" align="right" />
+              <el-table-column prop="valid" label="有效" width="70" align="right" />
+              <el-table-column prop="invalid" label="无效" width="70" align="right" />
+              <el-table-column label="质量分" width="90" align="right">
+                <template #default="{ row }">{{ row.score == null ? '—' : row.score }}</template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-else description="所选范围内无地块轨迹质量数据" :image-size="60" />
+          </template>
+          <el-empty v-else description="点击「近30天概览」或选择时间范围后查询" :image-size="60" />
+        </template>
+      </PanelCard>
+
+      <PanelCard title="地块轨迹质量" sub="GET /analysis/trajectory/quality/{plotId} · 仅聚合统计，不含原始轨迹点">
+        <div class="traj-toolbar">
+          <el-select
+            v-model="plotQual.plotId"
+            filterable
+            clearable
+            placeholder="选择地块（首页 50 条）"
+            size="small"
+            style="width: 240px"
+            @visible-change="(v) => v && ensureLandOptions()"
+            @change="loadPlotQuality"
+          >
+            <el-option v-for="o in landOptions" :key="o.id" :label="`${o.name}（${o.id}）`" :value="o.id">
+              <span>{{ o.name }}</span>
+              <span class="opt-sub">{{ o.address || '无地址' }}</span>
+            </el-option>
+          </el-select>
+          <el-button size="small" circle :icon="Refresh" :disabled="plotQual.loading || !plotQual.plotId" aria-label="刷新地块质量" @click="loadPlotQuality" />
+          <span v-if="!landOptions.length && !plotQual.loading" class="tw-muted">地块列表加载失败或为空，可稍后下拉重试</span>
+        </div>
+        <el-alert v-if="plotQual.error" type="error" :closable="false" show-icon :title="plotQual.error.title" :description="plotQual.error.message" class="mt-2" />
+        <template v-else-if="plotQual.loading">
+          <div v-loading="true" class="traj-loading" />
+        </template>
+        <template v-else-if="plotQual.data">
+          <div class="traj-summary">
+            质量分 <b>{{ plotQual.data.qualityScore == null ? '—' : plotQual.data.qualityScore }}</b>
+            <span class="traj-sep">·</span>地块面积
+            <b>{{ plotQual.data.plotArea == null ? '—' : num(plotQual.data.plotArea) }} 亩</b>
+            <span class="traj-sep">·</span>最新轨迹
+            <b>{{ plotQual.data.latestTrajectoryTime || '—' }}</b>
+          </div>
+          <el-table :data="plotQualityDetailRows" size="small" style="width: 100%">
+            <el-table-column prop="label" label="指标" min-width="110" />
+            <el-table-column label="数值" min-width="160" align="right">
+              <template #default="{ row }">{{ row.value == null ? '—' : row.value }}</template>
+            </el-table-column>
+          </el-table>
+          <template v-if="workTypeRows.length">
+            <div class="wt-title">工作类型分布（轨迹数 / 平均作业面积）</div>
+            <el-table :data="workTypeRows" size="small" max-height="160" style="width: 100%">
+              <el-table-column prop="type" label="类型" min-width="110" />
+              <el-table-column prop="count" label="轨迹数" width="90" align="right" />
+              <el-table-column label="平均面积(亩)" width="120" align="right">
+                <template #default="{ row }">{{ row.area == null ? '—' : row.area }}</template>
+              </el-table-column>
+            </el-table>
+          </template>
+        </template>
+        <el-empty v-else description="选择地块后查看该地块的轨迹质量聚合" :image-size="60" />
+      </PanelCard>
+    </div>
+
+    <div class="grid cols-2 mt-3">
+      <PanelCard title="用户活跃统计" sub="GET /static/user/dau · lc · rc · 仅聚合数值，无个体信息">
+        <template #extra>
+          <el-button size="small" circle :icon="Refresh" :disabled="userStats.loading" aria-label="刷新用户统计" @click="loadUserStats" />
+        </template>
+        <el-alert
+          v-if="userStats.failed.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="部分统计加载失败"
+          :description="userStats.failed.join('；')"
+          class="mt-2"
+          style="margin-bottom: 10px"
+        />
+        <div v-loading="userStats.loading" class="us-grid">
+          <div class="us-item">
+            <div class="us-value">{{ userStats.dau == null ? '—' : num(userStats.dau) }}</div>
+            <div class="us-label">今日活跃用户（DAU）</div>
+          </div>
+          <div class="us-item">
+            <div class="us-value">{{ userStats.lc == null ? '—' : num(userStats.lc) }}</div>
+            <div class="us-label">登录次数（累计）</div>
+          </div>
+          <div class="us-item">
+            <div class="us-value">{{ userStats.rc == null ? '—' : num(userStats.rc) }}</div>
+            <div class="us-label">注册用户数（累计）</div>
+          </div>
+        </div>
+        <p class="ss-note">加载失败或后端未返回的指标显示为「—」，不显示为 0。</p>
+      </PanelCard>
+
+      <PanelCard title="用户位置分布" sub="GET /static/user/location · 仅聚合的地区访问次数与占比">
+        <template #extra>
+          <el-button size="small" circle :icon="Refresh" :disabled="locStats.loading" aria-label="刷新位置分布" @click="loadLocationStats" />
+        </template>
+        <el-alert v-if="locStats.error" type="error" :closable="false" show-icon title="位置分布加载失败" :description="locStats.error.message" />
+        <ChartPanel v-else-if="locStats.list.length" :option="locationOption" :height="240" />
+        <div v-else-if="locStats.loading" v-loading="true" class="traj-loading" />
+        <el-empty v-else description="后端暂无登录位置统计数据" :image-size="60" />
+      </PanelCard>
+    </div>
+
     <div class="grid mt-3 report-bottom">
       <PanelCard title="近期作业趋势" :sub="trendCutoff">
         <ChartPanel :option="trend7Option" :height="300" />
@@ -177,10 +314,15 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Download, MagicStick } from '@element-plus/icons-vue'
-import { getReport, getRegionStats, getProvinceDetailed } from '@/services/api'
+import { Download, MagicStick, Refresh } from '@element-plus/icons-vue'
+import {
+  getReport, getRegionStats, getProvinceDetailed, classifyApiError,
+  getTrajectoryAnalysisOverviewData, getTrajectoryAnalysisByTimeRange, getTrajectoryQualityByPlot,
+  getStaticUserDauCount, getStaticUserLoginCount, getStaticUserRegisterCount,
+  getStaticUserLocationStats, listLandOptions
+} from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -303,7 +445,191 @@ async function handleProvinceClick(provinceName) {
   }
 }
 
-onMounted(() => { load(); loadRegion() })
+/* ===== S14.18A 数据分析（轨迹分析 + 用户统计）：独立加载，不随主报表筛选联动 ===== */
+const analysisAlive = ref(true)
+onBeforeUnmount(() => { analysisAlive.value = false })
+
+function apiErrorOf(err, fallback) {
+  const c = classifyApiError(err, fallback)
+  return {
+    title: c.kind === 'forbidden' ? '当前账号没有该统计权限' : (c.kind === 'network' ? '网络或服务异常' : '加载失败'),
+    message: c.message
+  }
+}
+
+/* --- 轨迹分析：近30天概览 / 指定时间范围（后端格式 yyyy-MM-dd HH:mm:ss） --- */
+const trajRange = ref(null)
+const traj = reactive({ loading: false, error: null, data: null })
+let trajSeq = 0
+const trajPlotRows = computed(() => {
+  const map = traj.data?.plotQualityMap || {}
+  return Object.entries(map).map(([plotId, q]) => ({
+    plotId,
+    total: q?.totalTrajectories ?? 0,
+    valid: q?.validTrajectoryCount ?? 0,
+    invalid: q?.invalidTrajectoryCount ?? 0,
+    score: q?.qualityScore ?? null
+  }))
+})
+async function runTraj(task) {
+  const seq = ++trajSeq
+  traj.loading = true
+  traj.error = null
+  try {
+    const data = await task()
+    if (!analysisAlive.value || seq !== trajSeq) return
+    traj.data = data && typeof data === 'object' ? data : null
+    if (!traj.data) traj.error = { title: '后端未返回数据', message: '接口成功但响应为空，请稍后重试。' }
+  } catch (err) {
+    if (!analysisAlive.value || seq !== trajSeq) return
+    traj.data = null
+    traj.error = apiErrorOf(err, '轨迹分析加载失败。')
+  } finally {
+    if (analysisAlive.value && seq === trajSeq) traj.loading = false
+  }
+}
+const loadTrajOverview = () => runTraj(getTrajectoryAnalysisOverviewData)
+const loadTrajByRange = () => runTraj(() => getTrajectoryAnalysisByTimeRange({
+  startTime: trajRange.value?.[0], endTime: trajRange.value?.[1]
+}))
+
+/* --- 地块轨迹质量：选择地块后查询聚合，不含原始轨迹点 --- */
+const plotQual = reactive({ loading: false, error: null, data: null, plotId: '' })
+let plotSeq = 0
+const landOptions = ref([])
+let landOptionsRequested = false
+async function ensureLandOptions() {
+  if (landOptionsRequested) return
+  landOptionsRequested = true
+  try {
+    landOptions.value = await listLandOptions(50)
+  } catch {
+    // 保留空列表并在下拉旁提示；下次展开下拉时允许重试
+    landOptionsRequested = false
+  }
+}
+async function loadPlotQuality() {
+  const plotId = plotQual.plotId
+  if (!plotId) { plotQual.data = null; plotQual.error = null; return }
+  const seq = ++plotSeq
+  plotQual.loading = true
+  plotQual.error = null
+  try {
+    const data = await getTrajectoryQualityByPlot(plotId)
+    if (!analysisAlive.value || seq !== plotSeq) return
+    plotQual.data = data && typeof data === 'object' ? data : null
+    if (!plotQual.data) plotQual.error = { title: '后端未返回数据', message: '接口成功但响应为空。' }
+  } catch (err) {
+    if (!analysisAlive.value || seq !== plotSeq) return
+    plotQual.data = null
+    plotQual.error = apiErrorOf(err, '地块轨迹质量加载失败。')
+  } finally {
+    if (analysisAlive.value && seq === plotSeq) plotQual.loading = false
+  }
+}
+const plotQualityDetailRows = computed(() => {
+  const d = plotQual.data
+  if (!d) return []
+  return [
+    { label: '轨迹总数', value: d.totalTrajectories ?? null },
+    { label: '有效轨迹数', value: d.validTrajectoryCount ?? null },
+    { label: '无效轨迹数', value: d.invalidTrajectoryCount ?? null },
+    { label: '平均作业面积（亩）', value: d.averageWorkArea ?? null }
+  ]
+})
+const workTypeRows = computed(() => {
+  const counts = plotQual.data?.workTypeDistribution || {}
+  const areas = plotQual.data?.workTypeAreaDistribution || {}
+  return Object.keys(counts).map((type) => ({ type, count: counts[type], area: areas[type] ?? null }))
+})
+
+/* --- 用户活跃统计：三项独立请求，失败项显示「—」并在告警中列出原因 --- */
+const userStats = reactive({ loading: false, dau: null, lc: null, rc: null, failed: [] })
+let userSeq = 0
+async function loadUserStats() {
+  const seq = ++userSeq
+  userStats.loading = true
+  userStats.failed = []
+  const jobs = [
+    ['今日活跃（DAU）', getStaticUserDauCount, 'dau'],
+    ['登录次数（累计）', () => getStaticUserLoginCount(), 'lc'],
+    ['注册用户数（累计）', () => getStaticUserRegisterCount(), 'rc']
+  ]
+  await Promise.all(jobs.map(async ([label, fn, key]) => {
+    try {
+      const v = await fn()
+      if (!analysisAlive.value || seq !== userSeq) return
+      const n = v == null || v === '' ? null : Number(v)
+      userStats[key] = Number.isFinite(n) ? n : null
+      if (userStats[key] == null) userStats.failed.push(`${label}：后端未返回数据`)
+    } catch (err) {
+      if (!analysisAlive.value || seq !== userSeq) return
+      userStats[key] = null
+      userStats.failed.push(`${label}：${classifyApiError(err, '加载失败').message}`)
+    }
+  }))
+  if (analysisAlive.value && seq === userSeq) userStats.loading = false
+}
+
+/* --- 用户位置分布：聚合的地区访问次数与占比 --- */
+const locStats = reactive({ loading: false, error: null, list: [] })
+let locSeq = 0
+async function loadLocationStats() {
+  const seq = ++locSeq
+  locStats.loading = true
+  locStats.error = null
+  try {
+    const data = await getStaticUserLocationStats()
+    if (!analysisAlive.value || seq !== locSeq) return
+    locStats.list = (data || [])
+      .map((r) => ({ name: r?.location || '未知', value: Number(r?.visitCount) || 0, pct: r?.percentage || '' }))
+      .filter((r) => r.name)
+  } catch (err) {
+    if (!analysisAlive.value || seq !== locSeq) return
+    locStats.list = []
+    locStats.error = apiErrorOf(err, '位置分布加载失败。')
+  } finally {
+    if (analysisAlive.value && seq === locSeq) locStats.loading = false
+  }
+}
+const locationOption = computed(() => {
+  const list = [...locStats.list].sort((a, b) => b.value - a.value).slice(0, 10)
+  return {
+    grid: { left: 44, right: 36, top: 16, bottom: 40, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (params) => {
+        const p = params?.[0]
+        if (!p) return ''
+        const row = list[p.dataIndex]
+        return `${row.name}<br/>访问次数：${row.value}${row.pct ? `（${row.pct}）` : ''}`
+      }
+    },
+    xAxis: {
+      type: 'category',
+      data: list.map((d) => d.name),
+      axisTick: { show: false },
+      axisLabel: { fontSize: 9, interval: 0, rotate: 30 }
+    },
+    yAxis: { type: 'value', name: '次', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { lineStyle: { color: '#eef3f0' } } },
+    series: [{
+      name: '访问次数',
+      type: 'bar',
+      barWidth: 16,
+      data: list.map((d) => d.value),
+      itemStyle: { borderRadius: [3, 3, 0, 0], color: '#146b45' }
+    }]
+  }
+})
+
+function loadAnalysisAll() {
+  loadTrajOverview()
+  loadUserStats()
+  loadLocationStats()
+}
+
+onMounted(() => { load(); loadRegion(); loadAnalysisAll() })
 watch([timeDim, () => filters.range, () => filters.district, () => filters.workType, () => filters.operator], load)
 
 function selectPreset(dimension) {
@@ -588,6 +914,67 @@ function exportCsv() {
   text-align: center;
   color: var(--text-3, #93a19a);
   font-size: 12px;
+}
+/* S14.18A 数据分析样式 */
+.traj-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.traj-toolbar .opt-sub {
+  float: right;
+  margin-left: 12px;
+  font-size: 11px;
+  color: var(--text-3, #93a19a);
+}
+.traj-loading {
+  min-height: 140px;
+}
+.traj-summary {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--text-2);
+  margin-bottom: 10px;
+}
+.traj-summary b {
+  color: var(--brand-700);
+}
+.traj-sep {
+  margin: 0 6px;
+  color: var(--text-3, #93a19a);
+}
+.wt-title {
+  margin: 10px 0 6px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+.us-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.us-item {
+  padding: 14px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  text-align: center;
+}
+.us-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--brand-700);
+}
+.us-label {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-3, #93a19a);
 }
 @media (max-width: 1280px) {
   .report-bottom {

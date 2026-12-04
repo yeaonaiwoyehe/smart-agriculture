@@ -72,15 +72,6 @@ export function delLandPlot(id) {
   })
 }
 
-// 导出地块（如果需要的话）
-export function exportLandPlot(query) {
-  return request({
-    url: '/landPlot/export',
-    method: 'get',
-    params: query
-  })
-}
-
 // 热力图
 export function getHeatmapData() {
   return request({

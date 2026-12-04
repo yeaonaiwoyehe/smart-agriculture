@@ -39,7 +39,7 @@
         <PanelCard flush>
           <el-table :data="statements" size="small" style="width: 100%">
             <el-table-column label="结算单号" min-width="148"><template #default="{ row }"><span class="table-link mono" @click="openDetail(row)">{{ row.id }}</span></template></el-table-column>
-            <el-table-column label="机手手机号" min-width="110"><template #default="{ row }"><span class="cell-main">{{ row.phoneNumber || row.operatorName }}</span></template></el-table-column>
+            <el-table-column label="机手手机号" min-width="110"><template #default="{ row }"><span class="cell-main">{{ row.phoneNumber || '—' }}</span></template></el-table-column>
             <el-table-column label="周期" min-width="140"><template #default="{ row }"><div>{{ row.period }}</div></template></el-table-column>
             <el-table-column label="作业面积" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.area !== null && row.area !== undefined ? row.area : '—' }} 亩</span></template></el-table-column>
             <el-table-column label="结算金额" width="118" align="right"><template #default="{ row }"><b class="num">¥ {{ money(row.amount) }}</b></template></el-table-column>
@@ -175,7 +175,7 @@
         <div class="detail-head">
           <div><div class="detail-title">{{ detail.id }}</div><div class="detail-sub">{{ detail.phoneNumber }} · {{ detail.periodStart }} ~ {{ detail.periodEnd }}</div></div>
           <div style="margin-left: auto; display: flex; gap: 8px; align-items: center">
-            <el-button size="small" :icon="Download" :loading="exportingId === String(detail.raw?.id ?? detail.id)" @click="exportStatement(detail)">导出结算单</el-button>
+            <el-button size="small" :icon="Download" :loading="exportingId === String(detail.settlementId)" @click="exportStatement(detail)">导出结算单</el-button>
             <StatusTag :status="statusLabel(detail.statusRaw)" />
           </div>
         </div>
@@ -376,8 +376,9 @@ function resetFilters() {
   loadList()
 }
 async function openDetail(row) {
-  // 后端详情接口 GET /settlement/{id} 接收 Long 主键（字符串序列化）
-  const id = row.raw?.id ?? row.id
+  // 后端详情与明细接口都接收结算单 Long 主键；列表 VM 的 id 是业务单号 settlementNo
+  const id = row.settlementId || row.raw?.id
+  if (!id) return ElMessage.warning('缺少结算单记录ID，无法打开详情')
   detailOpen.value = true
   detailLoading.value = true
   detailError.value = null
@@ -402,7 +403,7 @@ async function openDetail(row) {
 async function reviewStatement(row) {
   try { await ElMessageBox.confirm(`确认结算单 ${row.id} 进入「已确认」状态？后端记录变更时间和操作人。`, '结算确认', { type: 'warning', confirmButtonText: '确认变更' }) } catch { return }
   try {
-    await confirmStatement(row.raw?.id ?? row.id, 1)
+    await confirmStatement(row.settlementId || row.raw?.id, 1)
     ElMessage.success(`结算单 ${row.id} 已标记为已确认`)
   } catch (error) {
     ElMessage.error('结算状态更新失败：' + (error?.payload?.msg || error?.message || '未知错误'))
@@ -414,7 +415,7 @@ async function reviewStatement(row) {
 async function payStatement(row) {
   try { await ElMessageBox.confirm(`确认结算单 ${row.id} 变更为「已付款」状态？后端无付款凭证回填字段，请勿视为实际到账。`, '标记已付款', { type: 'warning', confirmButtonText: '确认变更' }) } catch { return }
   try {
-    await confirmStatement(row.raw?.id ?? row.id, 2)
+    await confirmStatement(row.settlementId || row.raw?.id, 2)
     ElMessage.success(`结算单 ${row.id} 已标记为已付款`)
   } catch (error) {
     ElMessage.error('结算状态更新失败：' + (error?.payload?.msg || error?.message || '未知错误'))
@@ -548,8 +549,9 @@ async function removeRule(row) {
 }
 /** 导出后端结算单（Excel 流），文件名优先取 Content-Disposition */
 async function exportStatement(row) {
-  const id = row?.raw?.id ?? row?.id
-  if (!id) return ElMessage.warning('缺少结算单号')
+  // 导出接口按结算单 Long 主键定位，不能用业务单号 settlementNo
+  const id = row?.settlementId || row?.raw?.id
+  if (!id) return ElMessage.warning('缺少结算单记录ID')
   if (exportingId.value) return
   exportingId.value = String(id)
   try {
@@ -581,7 +583,7 @@ function downloadCsv(rows, filename) {
 function exportCsv() {
   const rows = [
     ['结算单号', '机手手机号', '周期', '作业面积(亩)', '结算金额(元)', '状态'],
-    ...statements.value.map((s) => [s.id, s.phoneNumber || s.operatorName, s.period, s.area !== null && s.area !== undefined ? s.area : '', s.amount !== null && s.amount !== undefined ? s.amount : '', statusLabel(s.statusRaw)])
+    ...statements.value.map((s) => [s.id, s.phoneNumber || '', s.period, s.area !== null && s.area !== undefined ? s.area : '', s.amount !== null && s.amount !== undefined ? s.amount : '', statusLabel(s.statusRaw)])
   ]
   downloadCsv(rows, `结算单_当前页_${new Date().toISOString().slice(0, 10)}.csv`)
   ElMessage.success(`已导出当前页 ${rows.length - 1} 条结算记录`)

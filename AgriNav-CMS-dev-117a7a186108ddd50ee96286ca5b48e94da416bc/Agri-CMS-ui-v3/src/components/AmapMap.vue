@@ -10,6 +10,7 @@
       <button type="button" title="路况图" @click="toggleRoadNet">路况</button>
     </div>
     <div v-if="error" class="amap-error">高德地图加载失败：{{ error }}</div>
+    <div v-else-if="empty" class="amap-empty">暂无坐标数据 · 已加载高德底图</div>
   </div>
 </template>
 
@@ -23,6 +24,8 @@ const props = defineProps({
   heat: { type: Array, default: () => [] },
   tracks: { type: Array, default: () => [] },
   activeTrack: { type: Array, default: () => [] },
+  // 断点索引：第 i 个点开始新分段，与 i-1 点不相连（与 FarmMap SVG 的 splitTrack 语义一致）
+  breakBefore: { type: Array, default: () => [] },
   playIndex: { type: Number, default: -1 },
   anomalies: { type: Array, default: () => [] },
   selectedLand: { type: String, default: '' },
@@ -35,16 +38,28 @@ const emit = defineEmits(['select-land', 'select-machine'])
 
 const mapEl = ref(null)
 const error = ref('')
+// 无任何可绘制坐标时仍显示底图，仅叠加空态提示（不切换渲染模式）
+const empty = ref(false)
 let AMap = null
 let map = null
 const overlays = []
 let markerMap = new Map()
+// 地块 id → Polygon，选中变化时只改样式，不重建覆盖物
+const landPolys = new Map()
+let anomalyOverlays = []
+let headMarker = null
+// 当前轨迹的原始坐标序列（保留原始下标，供异常点/播放头按索引取点）
+let activePath = []
 let satelliteLayer = null
 let roadNetLayer = null
 
 const clearOverlays = () => {
   overlays.splice(0).forEach((o) => { try { map?.remove(o) } catch (e) {} })
   markerMap.clear()
+  landPolys.clear()
+  anomalyOverlays = []
+  headMarker = null
+  activePath = []
 }
 
 const toLngLat = (p) => {
@@ -65,6 +80,7 @@ function draw() {
   addHeat(allPoints)
 
   if (allPoints.length) map.setFitView(null, false, [40, 40, 40, 40])
+  empty.value = allPoints.length === 0
 }
 
 function addLands(allPoints) {
@@ -82,6 +98,7 @@ function addLands(allPoints) {
     })
     polygon.on('click', () => emit('select-land', l))
     map.add(polygon); overlays.push(polygon)
+    landPolys.set(String(l.id), polygon)
 
     if (props.showLabels) {
       const c = toLngLat(l.centerLngLat || l.center) || pts[0]
@@ -96,32 +113,97 @@ function addLands(allPoints) {
 }
 
 function addTracks(allPoints) {
-  const addLine = (pts, color, weight, opacity) => {
-    const path = pts.map(toLngLat).filter(Boolean)
-    if (path.length < 2) return null
-    allPoints.push(...path.map((p) => new AMap.LngLat(p[0], p[1])))
-    const line = new AMap.Polyline({ path, strokeColor: color, strokeWeight: weight, strokeOpacity: opacity })
-    map.add(line); overlays.push(line)
-    return path
+  const collect = (seg) => {
+    const lls = seg.map((p) => new AMap.LngLat(p[0], p[1]))
+    allPoints.push(...lls)
+    return lls
+  }
+  const addSegments = (segments, color, weight, opacity) => {
+    segments.forEach((seg) => {
+      if (seg.length < 2) return
+      const line = new AMap.Polyline({ path: collect(seg), strokeColor: color, strokeWeight: weight, strokeOpacity: opacity })
+      map.add(line); overlays.push(line)
+    })
   }
 
-  props.tracks.forEach((t) => addLine(t, '#9fb6a8', 3, 0.6))
-  const path = addLine(props.activeTrack, '#0f5537', 5, 0.9)
-  if (path && props.playIndex >= 0 && path[props.playIndex]) {
-    const marker = new AMap.Marker({
-      position: path[props.playIndex],
-      content: '<div style="width:14px;height:14px;background:#fff;border:3px solid #0f5537;border-radius:50%"></div>'
-    })
-    map.add(marker); overlays.push(marker)
+  // 历史轨迹本身已按线分组，不含断点语义（与 SVG 一致）
+  props.tracks.forEach((t) => {
+    const path = (t || []).map(toLngLat).filter(Boolean)
+    if (path.length >= 2) addSegments([path], '#9fb6a8', 3, 0.6)
+  })
+
+  // 当前轨迹保留原始下标：异常点与播放位置仍按原轨迹索引取，不因拆段改变含义
+  const path = (props.activeTrack || []).map(toLngLat)
+  activePath = path
+  const breaks = new Set((props.breakBefore || [])
+    .map(Number)
+    .filter((n) => Number.isInteger(n) && n > 0 && n < path.length))
+  const segments = []
+  let current = []
+  const flush = () => {
+    if (current.length) segments.push(current)
+    current = []
   }
-  props.anomalies.forEach((a) => {
-    const p = path?.[a.point]
+  path.forEach((p, index) => {
+    // 断点或非法点处强制断开，禁止跨断点/断点空洞连线
+    if (index === 0 || breaks.has(index) || !p) flush()
+    if (p) current.push(p)
+  })
+  flush()
+  addSegments(segments, '#0f5537', 5, 0.9)
+  updateHead()
+  renderAnomalies()
+}
+
+// 播放头单独维护：playIndex 变化时只移动标记，不整图重绘
+function updateHead() {
+  if (!map || !AMap) return
+  if (headMarker) {
+    try { map.remove(headMarker) } catch (e) {}
+    const i = overlays.indexOf(headMarker)
+    if (i >= 0) overlays.splice(i, 1)
+    headMarker = null
+  }
+  const p = props.playIndex >= 0 ? activePath[props.playIndex] : null
+  if (!p) return
+  headMarker = new AMap.Marker({
+    position: p,
+    content: '<div style="width:14px;height:14px;background:#fff;border:3px solid #0f5537;border-radius:50%"></div>'
+  })
+  map.add(headMarker); overlays.push(headMarker)
+}
+
+// 异常点单独维护：先清理旧标记再按原始轨迹下标重建，避免残留/重复
+function renderAnomalies() {
+  if (!map || !AMap) return
+  anomalyOverlays.forEach((m) => {
+    try { map.remove(m) } catch (e) {}
+    const i = overlays.indexOf(m)
+    if (i >= 0) overlays.splice(i, 1)
+  })
+  anomalyOverlays = []
+  ;(props.anomalies || []).forEach((a) => {
+    const p = activePath[a.point]
     if (!p) return
     const marker = new AMap.Marker({
       position: p,
       content: `<div style="background:#e04b4b;color:#fff;font-size:10px;padding:2px 6px;border-radius:4px">${a.type || '异常'}</div>`
     })
-    map.add(marker); overlays.push(marker)
+    map.add(marker); overlays.push(marker); anomalyOverlays.push(marker)
+  })
+}
+
+// 选中地块只切换描边/填充样式，不重建覆盖物
+function applyLandSelection() {
+  if (!map || !AMap) return
+  const selected = String(props.selectedLand || '')
+  landPolys.forEach((polygon, id) => {
+    const on = id === selected
+    polygon.setOptions({
+      strokeColor: on ? '#0f5537' : '#3b8f66',
+      strokeWeight: on ? 3 : 1.5,
+      fillColor: on ? '#a8e3c1' : '#b7e6cb'
+    })
   })
 }
 
@@ -142,7 +224,7 @@ function addMachines(allPoints) {
       position: ll,
       icon,
       offset: new AMap.Pixel(-10, -10),
-      title: `${m.code || m.id} · ${onlineText}${m.workStatus ? ` · ${m.workStatus}` : ''}`
+      title: `${m.name || m.id} · ${onlineText}${m.workStatus ? ` · ${m.workStatus}` : ''}`
     })
     marker.on('click', () => emit('select-machine', m))
     map.add(marker); overlays.push(marker); markerMap.set(String(m.id), marker)
@@ -198,7 +280,10 @@ onMounted(async () => {
   }
 })
 
-watch(() => [props.lands, props.machines, props.tracks, props.activeTrack, props.heat, props.playIndex], draw, { deep: false })
+watch(() => [props.lands, props.machines, props.tracks, props.activeTrack, props.breakBefore, props.heat], draw, { deep: false })
+watch(() => props.selectedLand, applyLandSelection)
+watch(() => props.playIndex, updateHead)
+watch(() => props.anomalies, renderAnomalies)
 onBeforeUnmount(() => { clearOverlays(); try { map?.destroy() } catch (e) {} })
 </script>
 
@@ -231,4 +316,10 @@ onBeforeUnmount(() => { clearOverlays(); try { map?.destroy() } catch (e) {} })
   flex: 0 0 auto;
 }
 .amap-error { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(255,255,255,.9); color: #c53030; font-size: 13px; }
+.amap-empty {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  z-index: 2; pointer-events: none; padding: 6px 12px; border-radius: 7px;
+  background: rgba(255,255,255,.92); border: 1px solid var(--border);
+  font-size: 11px; color: var(--text-2);
+}
 </style>

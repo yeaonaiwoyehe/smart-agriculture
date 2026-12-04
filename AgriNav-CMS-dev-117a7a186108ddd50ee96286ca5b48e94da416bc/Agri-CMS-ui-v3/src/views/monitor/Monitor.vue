@@ -54,9 +54,9 @@
               <span class="m-dot" :class="!m.workStatus ? 'gray' : m.workStatus === '作业中' ? 'green' : 'blue'" />
               <div style="min-width: 0">
                 <div class="strong" style="font-size: 12px">
-                  {{ m.code }} <span class="hint" style="font-size: 10.5px">{{ m.operatorName }}</span>
+                  {{ m.name || m.id }}
                 </div>
-                <div class="hint" style="font-size: 10.5px">{{ m.landName || '未关联地块' }} · {{ m.pointCount }} 个轨迹点</div>
+                <div class="hint" style="font-size: 10.5px">{{ m.landName || m.location || '作业地点未填写' }} · {{ m.pointCount }} 个轨迹点</div>
               </div>
               <StatusTag v-if="m.workStatus" :status="m.workStatus" />
               <span v-else class="hint" style="font-size: 10.5px">状态暂无</span>
@@ -66,7 +66,7 @@
 
         <PanelCard title="作业详情" :sub="activeWorkorder ? `作业单 ${activeWorkorder.id}` : '当前农机暂无作业单'" tight>
           <div class="sel-head">
-            <span class="strong" style="font-size: 12.5px">{{ selected?.code || '—' }}</span>
+            <span class="strong" style="font-size: 12.5px">{{ selected?.name || selected?.id || '—' }}</span>
             <span class="hint" style="font-size: 11px">{{ currentLand }}</span>
             <span class="tag no-dot gray" style="margin-left: auto">{{ selected?.workStatus || '—' }}</span>
           </div>
@@ -116,7 +116,7 @@
           <div v-for="w in abnormalOrders" :key="w.id" class="alert-row" @click="focusOrder(w)">
             <span class="alert-dot amber" />
             <div style="min-width: 0">
-              <div class="strong" style="font-size: 11.5px">{{ w.landName }} · {{ machineLabel(w) }}</div>
+              <div class="strong" style="font-size: 11.5px">{{ w.landName || w.location || '作业地点未填写' }} · {{ machineLabel(w) }}</div>
               <div class="hint" style="font-size: 10.5px">{{ w.id }} · 差异 {{ w.diffRate }}%</div>
             </div>
           </div>
@@ -247,7 +247,8 @@ const monitoredMachines = computed(() => machines.value.map((m) => {
     speed: null,
     todayArea: null,
     landId: latest.landId,
-    landName: latest.landName,
+    landName: '',
+    location: latest.location,
     pointCount: latest.pointCount,
     lastActive: times[times.length - 1] || latest.endAt || latest.startAt || '',
     pos: lastPoint,
@@ -275,7 +276,8 @@ const areaCompletion = computed(() => {
   if (!Number.isFinite(landArea) || landArea <= 0 || !Number.isFinite(effectiveArea)) return null
   return Math.min(100, Math.max(0, Math.round((effectiveArea / landArea) * 100)))
 })
-const currentLand = computed(() => activeWorkorder.value?.landName || selected.value?.landName || '暂无作业地块')
+const currentLand = computed(() => activeWorkorder.value?.landName || activeWorkorder.value?.location
+  || selected.value?.landName || selected.value?.location || '暂无作业地点')
 const reportTime = computed(() => displayTime(selected.value?.lastActive))
 const workHours = computed(() => {
   const duration = activeWorkorder.value?.duration
@@ -296,7 +298,7 @@ const stats = computed(() => {
 })
 const boundaryAlerts = computed(() => workorders.value.flatMap((w) => (w.anomalies || [])
   .filter((a) => a.type.includes('超出地块边界'))
-  .map((a) => ({ key: `${w.id}-${a.point}`, landName: w.landName, machineId: w.machineId, phoneNumber: w.phoneNumber, workorderId: w.id, at: a.at, area: a.area, point: a.point }))))
+  .map((a) => ({ key: `${w.id}-${a.point}`, landName: w.landName || w.location, machineId: w.machineId, phoneNumber: w.phoneNumber, workorderId: w.id, at: a.at, area: a.area, point: a.point }))))
 
 function machineFor(workorder) {
   return machines.value.find((m) => workorder?.machineId && m.id === workorder.machineId)
@@ -304,7 +306,7 @@ function machineFor(workorder) {
     || null
 }
 function machineLabel(workorder) {
-  return machineFor(workorder)?.code || '未关联农机'
+  return machineFor(workorder)?.name || '未关联农机'
 }
 const abnormalOrders = computed(() => workorders.value.filter((w) => w.status === '异常' || (w.anomalies?.length || 0) > 1))
 
@@ -317,7 +319,7 @@ async function load(showTip = false, silent = false) {
     const rows = ws.map((w) => {
       const land = ls.find((item) => item.id === w.landId)
       return land
-        ? { ...w, landName: land.name || w.landName, district: land.district || w.district, landArea: land.area, landPoints: land.points || [] }
+        ? { ...w, landName: land.name || '', landArea: land.area, landPoints: land.points || [] }
         : w
     })
     machines.value = ms

@@ -27,9 +27,14 @@
             <el-option label="正常" value="0" />
             <el-option label="停用" value="1" />
           </el-select>
+          <!-- 部门筛选来自后端 /system/user/deptTree，按 deptId 过滤（含下级部门，由后端 SQL 决定） -->
+          <el-tree-select v-model="userFilters.deptId" :data="userDeptTree" node-key="id"
+            :props="{ label: 'label', children: 'children' }" check-strictly clearable
+            placeholder="所属部门" style="width: 190px" :loading="userDeptLoading" @change="apply('users')" />
           <el-button type="primary" @click="apply('users')">查询</el-button>
           <el-button @click="resetUsers">重置</el-button>
-          <span class="filter-hint grow">数据范围由角色决定；本页暂不开放用户写操作</span>
+          <span v-if="userDeptError" class="filter-hint">{{ userDeptError }}</span>
+          <span class="filter-hint grow">数据范围由角色决定；本页暂不开放用户写操作，仅提供只读详情</span>
         </div>
 
         <div v-if="state.users.error" class="state-block">
@@ -57,6 +62,11 @@
               <el-table-column label="登录IP" min-width="120">
                 <template #default="{ row }"><span class="mono">{{ row.loginIp || '—' }}</span></template>
               </el-table-column>
+              <el-table-column label="操作" width="80" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" size="small" @click="openUserDetail(row)">详情</el-button>
+                </template>
+              </el-table-column>
             </el-table>
             <el-empty v-else-if="!state.users.loading" description="暂无数据" />
           </div>
@@ -67,6 +77,59 @@
               @current-change="loadUsers" @size-change="onSize('users')" />
           </div>
         </PanelCard>
+
+        <!-- 用户详情：真实 /system/user/{userId}，角色/岗位按 roleIds/postIds 精确匹配 -->
+        <el-drawer v-model="userDetail.visible" title="用户详情" size="520px" destroy-on-close>
+          <div v-if="userDetail.error" class="state-block">
+            <el-alert :type="alertType(userDetail.error)" :closable="false" show-icon
+              :title="userDetail.error.message" />
+            <el-button v-if="userDetail.error.kind !== 'forbidden'" size="small"
+              @click="loadUserDetail(userDetail.userId)">重新加载</el-button>
+          </div>
+          <div v-else v-loading="userDetail.loading">
+            <el-descriptions :column="1" border size="small">
+              <el-descriptions-item label="用户账号">{{ userDetail.data.userName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="用户昵称">{{ userDetail.data.nickName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="用户ID">{{ userDetail.data.userId || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="所属部门">{{ userDetail.data.deptName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="手机号码">
+                <span class="mono">{{ userDetail.data.phone || '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="用户邮箱">{{ userDetail.data.email || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="用户性别">{{ userDetail.data.sexLabel || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="用户状态">
+                <StatusTag v-if="userDetail.data.statusLabel" :status="userDetail.data.statusLabel" />
+                <span v-else>—</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="创建时间">
+                <span class="mono">{{ userDetail.data.createTime || '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="最后登录IP">
+                <span class="mono">{{ userDetail.data.loginIp || '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="已分配角色">
+                <template v-if="userDetail.data.roles.length">
+                  <el-tag v-for="item in userDetail.data.roles" :key="item.id" size="small" class="mr-1">
+                    {{ item.name }}<span v-if="item.key" class="tag-key">（{{ item.key }}）</span>
+                  </el-tag>
+                </template>
+                <span v-else>后端未返回已分配角色</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="已分配岗位">
+                <template v-if="userDetail.data.posts.length">
+                  <el-tag v-for="item in userDetail.data.posts" :key="item.id" size="small" class="mr-1">
+                    {{ item.name }}<span v-if="item.code" class="tag-key">（{{ item.code }}）</span>
+                  </el-tag>
+                </template>
+                <span v-else>后端未返回已分配岗位</span>
+              </el-descriptions-item>
+            </el-descriptions>
+            <p class="drawer-tip">
+              角色/岗位取自 GET /system/user/{userId} 的 roleIds/postIds 与同响应中的角色、岗位列表精确匹配；
+              本页不推断关联关系，也不展示 password、delFlag 等内部字段。
+            </p>
+          </div>
+        </el-drawer>
       </el-tab-pane>
 
       <!-- ==================== 角色权限 ==================== -->
@@ -104,9 +167,11 @@
               <el-table-column label="状态" width="90" align="center">
                 <template #default="{ row }"><StatusTag :status="row.statusLabel" /></template>
               </el-table-column>
-              <el-table-column label="操作" width="110">
+              <el-table-column label="操作" width="210">
                 <template #default="{ row }">
                   <el-button link type="primary" size="small" @click="selectRole(row)">查看权限</el-button>
+                  <el-button link type="success" size="small" @click="openPermDialog(row)">配置权限</el-button>
+                  <el-button link type="primary" size="small" @click="openRoleDetail(row)">详情</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -121,31 +186,138 @@
         </PanelCard>
 
         <PanelCard class="mt-3" :title="selectedRole ? `权限矩阵 · ${selectedRole.roleName}` : '权限矩阵'"
-          sub="基于真实菜单树与角色已选菜单推导，仅作只读展示" flush>
+          :sub="isSuperAdminRole ? '超级管理员由后端通配授权，矩阵仅展示真实菜单树结构' : '基于真实菜单树与角色已选菜单推导，仅作只读展示'" flush>
           <div v-if="!selectedRole" class="pad-tip">请在角色列表中选择一个角色查看其菜单权限。</div>
           <div v-else-if="roleMenuError" class="state-block pad-tip">
             <el-alert :type="alertType(roleMenuError)" :closable="false" show-icon :title="roleMenuError.message" />
             <el-button v-if="roleMenuError.kind !== 'forbidden'" size="small" @click="selectRole(selectedRole)">重新加载</el-button>
           </div>
           <div v-else v-loading="roleMenuLoading || menuLoading" class="matrix-wrap">
+            <el-alert v-if="isSuperAdminRole && !menuError" class="mb-2" type="warning" :closable="false" show-icon
+              title="超级管理员：后端通配授权，不受普通菜单勾选限制"
+              description="该角色权限由后端通配机制直接放行，roleMenuTreeselect 返回空 checkedKeys 属预期行为，不代表未授权；此处不统计授权数量。" />
             <el-alert v-if="menuError" type="error" :closable="false" show-icon :title="menuError.message" />
             <el-table v-else-if="menuTree.length" :data="menuTree" size="small" style="width: 100%">
               <el-table-column prop="label" label="模块 / 菜单" min-width="240" />
               <el-table-column label="是否授权" width="120" align="center">
                 <template #default="{ row }">
-                  <span :class="isGranted(row) ? 'chk' : 'dash'">{{ isGranted(row) ? '✓' : '—' }}</span>
+                  <span v-if="isSuperAdminRole" class="wildcard">通配</span>
+                  <span v-else :class="isGranted(row) ? 'chk' : 'dash'">{{ isGranted(row) ? '✓' : '—' }}</span>
                 </template>
               </el-table-column>
             </el-table>
             <el-empty v-else-if="!roleMenuLoading && !menuLoading" description="菜单树为空" />
           </div>
         </PanelCard>
+        <!-- 角色详情：真实 /system/role/{roleId} + /system/role/authUser/allocatedList -->
+        <el-drawer v-model="roleDetail.visible" title="角色详情" size="640px" destroy-on-close>
+          <div v-if="roleDetail.error" class="state-block">
+            <el-alert :type="alertType(roleDetail.error)" :closable="false" show-icon
+              :title="roleDetail.error.message" />
+            <el-button v-if="roleDetail.error.kind !== 'forbidden'" size="small"
+              @click="loadRoleDetail(roleDetail.id)">重新加载</el-button>
+          </div>
+          <div v-else v-loading="roleDetail.loading">
+            <el-descriptions :column="2" border size="small">
+              <el-descriptions-item label="角色名称">{{ roleDetail.data.roleName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="权限字符">
+                <span class="mono">{{ roleDetail.data.roleKey || '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="角色ID">{{ roleDetail.data.id || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="显示顺序">{{ roleDetail.data.roleSort ?? '—' }}</el-descriptions-item>
+              <el-descriptions-item label="数据范围">{{ roleDetail.data.dataScopeLabel || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="状态">
+                <StatusTag v-if="roleDetail.data.statusLabel" :status="roleDetail.data.statusLabel" />
+                <span v-else>—</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="创建时间">
+                <span class="mono">{{ roleDetail.data.createTime || '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="备注">{{ roleDetail.data.remark || '—' }}</el-descriptions-item>
+            </el-descriptions>
+            <p class="drawer-tip">
+              菜单授权明细以「查看权限」矩阵为准（来源 /system/menu/roleMenuTreeselect）。
+              /system/role/{roleId} 的 menuIds、deptIds 在本环境恒为空，不作为授权数量展示；
+              超级管理员（admin）不受菜单限制。
+            </p>
+
+            <div class="drawer-sub-title">已分配用户（{{ roleDetail.users.total ?? 0 }}）</div>
+            <div v-if="roleDetail.users.error" class="state-block">
+              <el-alert :type="alertType(roleDetail.users.error)" :closable="false" show-icon
+                :title="roleDetail.users.error.message" />
+              <el-button size="small" @click="loadRoleUsers">重新加载</el-button>
+            </div>
+            <div v-else v-loading="roleDetail.users.loading">
+              <el-table v-if="roleDetail.users.list.length" :data="roleDetail.users.list" size="small"
+                style="width: 100%">
+                <el-table-column label="用户账号" min-width="120">
+                  <template #default="{ row }"><span class="mono">{{ row.userName || '—' }}</span></template>
+                </el-table-column>
+                <el-table-column label="用户昵称" min-width="100">
+                  <template #default="{ row }">{{ row.nickName || '—' }}</template>
+                </el-table-column>
+                <el-table-column label="部门" min-width="110">
+                  <template #default="{ row }">{{ row.deptName || '—' }}</template>
+                </el-table-column>
+                <el-table-column label="手机号" min-width="120">
+                  <template #default="{ row }"><span class="mono">{{ row.phone || '—' }}</span></template>
+                </el-table-column>
+                <el-table-column label="状态" width="80" align="center">
+                  <template #default="{ row }"><StatusTag :status="row.statusLabel" /></template>
+                </el-table-column>
+              </el-table>
+              <el-empty v-else-if="!roleDetail.users.loading" description="该角色暂无已分配用户" />
+            </div>
+            <div v-if="roleDetail.users.total !== null" class="panel-pager">
+              <el-pagination v-model:current-page="roleDetail.users.page" v-model:page-size="roleDetail.users.size"
+                :page-sizes="[10, 20, 50]" :total="roleDetail.users.total"
+                layout="total, sizes, prev, pager, next" small
+                @current-change="loadRoleUsers" @size-change="onRoleUserSize" />
+            </div>
+          </div>
+        </el-drawer>
       </el-tab-pane>
 
-      <!-- ==================== 业务字典（作物 / 作业项） ==================== -->
+      <!-- ==================== 部门管理（只读，S14.11B） ==================== -->
+      <el-tab-pane label="部门管理" name="dept">
+        <!-- 首次进入该页签才挂载，避免在其它页签时也发起部门请求 -->
+        <DeptPanel v-if="loaded.dept" ref="deptPanelRef" />
+      </el-tab-pane>
+
+      <!-- ==================== 岗位管理（只读，S14.11C） ==================== -->
+      <el-tab-pane label="岗位管理" name="post">
+        <!-- 首次进入该页签才挂载，避免在其它页签时也发起岗位请求 -->
+        <PostPanel v-if="loaded.post" ref="postPanelRef" />
+      </el-tab-pane>
+
+      <!-- ==================== 个人中心（只读，S14.11E） ==================== -->
+      <el-tab-pane label="个人中心" name="profile">
+        <!-- 首次进入该页签才挂载，避免在其它页签时也发起个人资料请求 -->
+        <ProfilePanel v-if="loaded.profile" ref="profilePanelRef" />
+      </el-tab-pane>
+
+      <!-- ==================== 通知公告（只读，S14.11D） ==================== -->
+      <el-tab-pane label="通知公告" name="notice">
+        <!-- 首次进入该页签才挂载，避免在其它页签时也发起公告请求 -->
+        <NoticePanel v-if="loaded.notice" ref="noticePanelRef" />
+      </el-tab-pane>
+
+      <!-- ==================== 系统字典（/system/dict，只读，S14.11A） ==================== -->
+      <el-tab-pane label="系统字典" name="sysdict">
+        <!-- 首次进入该页签才挂载，避免在其它页签时也发起字典请求 -->
+        <SystemDictPanel v-if="loaded.sysdict" ref="sysDictPanelRef" />
+      </el-tab-pane>
+
+      <!-- ==================== 业务字典（field 模块：作物 / 作业项） ==================== -->
       <el-tab-pane label="业务字典" name="dict">
         <!-- 首次进入该页签才挂载，避免在其它页签时也发起字典请求 -->
         <BusinessDictPanel v-if="loaded.dict" ref="dictPanelRef" />
+      </el-tab-pane>
+
+      <!-- ==================== 参数配置（S14.16A，只读） ==================== -->
+      <el-tab-pane label="参数配置" name="config">
+        <!-- 首次进入该页签才挂载，避免在其它页签时也发起参数请求 -->
+        <SystemConfigPanel v-if="loaded.config" ref="configPanelRef" />
       </el-tab-pane>
 
       <!-- ==================== 登录日志 ==================== -->
@@ -442,23 +614,54 @@
       </template>
       <el-empty v-else description="暂无数据" />
     </el-drawer>
+
+    <el-dialog v-model="permDialog.visible" :title="`配置菜单权限 · ${permDialog.roleName}`" width="640px"
+      append-to-body destroy-on-close>
+      <el-alert type="info" :closable="false" show-icon
+        title="勾选菜单与按钮，父菜单随子项自动联动；保存后该角色立即生效。" />
+      <div v-if="permDialog.loading" v-loading="true" class="perm-loading" />
+      <el-tree
+        v-else
+        ref="permTreeRef"
+        :data="permDialog.menus"
+        node-key="id"
+        show-checkbox
+        default-expand-all
+        :props="treeProps"
+        class="perm-tree mt-2"
+      />
+      <template #footer>
+        <el-button @click="permDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="permDialog.saving" @click="savePerm">保存</el-button>
+      </template>
+    </el-dialog>
     </template>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { isAdminUser } from '@/stores/permission'
 import {
   listSysUsers, listSysRoles, listLoginLogs, listOperationLogs,
-  getPermissionAuditSnapshot, listAgentAuditLogs
+  getPermissionAuditSnapshot, listAgentAuditLogs,
+  getSysUserDetail, listSysUserDeptTree, classifyApiError,
+  getSysRoleDetail, listRoleAllocatedUsers
 } from '@/services/api'
 import { roleMenuTreeselect, treeselect } from '@/api/system/menu'
+import { getRole, updateRole } from '@/api/system/role'
+import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import BusinessDictPanel from '@/views/system/BusinessDictPanel.vue'
+import SystemDictPanel from '@/views/system/SystemDictPanel.vue'
+import SystemConfigPanel from '@/views/system/SystemConfigPanel.vue'
+import DeptPanel from '@/views/system/DeptPanel.vue'
+import PostPanel from '@/views/system/PostPanel.vue'
+import NoticePanel from '@/views/system/NoticePanel.vue'
+import ProfilePanel from '@/views/system/ProfilePanel.vue'
 
 const BUSINESS_TYPES = [
   { value: 0, label: '其他' },
@@ -486,7 +689,59 @@ const state = reactive({
   audit: { loading: false, error: null, snapshot: null }
 })
 
-const userFilters = reactive({ userName: '', phonenumber: '', status: '' })
+const userFilters = reactive({ userName: '', phonenumber: '', status: '', deptId: '' })
+
+/* ---------------- 用户部门筛选树与详情（S14.11F，只读） ---------------- */
+const userDeptTree = ref([])
+const userDeptLoading = ref(false)
+const userDeptError = ref('')
+
+function emptyUserDetail() {
+  return {
+    userId: '', userName: '', nickName: '', phone: '', email: '', sex: '', sexLabel: '',
+    status: '', statusLabel: '', deptId: '', deptName: '', createTime: '', loginIp: '', remark: '',
+    roles: [], posts: []
+  }
+}
+const userDetail = reactive({
+  visible: false, loading: false, error: null, userId: '', data: emptyUserDetail()
+})
+
+async function loadUserDeptTree() {
+  if (userDeptTree.value.length) return
+  userDeptLoading.value = true
+  userDeptError.value = ''
+  try {
+    userDeptTree.value = await listSysUserDeptTree()
+  } catch (err) {
+    // 部门树失败不阻断用户列表，但必须显式提示，避免用户误以为没有部门数据
+    userDeptTree.value = []
+    userDeptError.value = classifyApiError(err, '部门树加载失败').message
+  } finally {
+    userDeptLoading.value = false
+  }
+}
+
+async function loadUserDetail(userId) {
+  userDetail.loading = true
+  userDetail.error = null
+  try {
+    userDetail.data = await getSysUserDetail(userId)
+  } catch (err) {
+    userDetail.data = emptyUserDetail()
+    userDetail.error = toError(err)
+  } finally {
+    userDetail.loading = false
+  }
+}
+
+function openUserDetail(row) {
+  userDetail.visible = true
+  userDetail.userId = row.id
+  userDetail.data = emptyUserDetail()
+  userDetail.error = null
+  loadUserDetail(row.id)
+}
 const roleFilters = reactive({ roleName: '', roleKey: '', status: '' })
 const loginFilters = reactive({ userName: '', ipaddr: '', status: '', dateRange: [] })
 const operFilters = reactive({ title: '', operName: '', businessType: '', status: '', dateRange: [] })
@@ -504,7 +759,77 @@ const checkedKeys = ref([])
 const roleMenuLoading = ref(false)
 const roleMenuError = ref(null)
 
+/* ---------------- 角色详情与已分配用户（S14.11G，只读） ---------------- */
+function emptyRoleDetail() {
+  return {
+    id: '', roleName: '', roleKey: '', roleSort: null, status: '', statusLabel: '',
+    dataScope: '', dataScopeLabel: '', remark: '', createTime: ''
+  }
+}
+const roleDetail = reactive({
+  visible: false, loading: false, error: null, id: '',
+  data: emptyRoleDetail(),
+  users: { loading: false, error: null, list: [], total: null, page: 1, size: 10 }
+})
+
+async function loadRoleDetail(id) {
+  roleDetail.loading = true
+  roleDetail.error = null
+  try {
+    roleDetail.data = await getSysRoleDetail(id)
+  } catch (err) {
+    roleDetail.data = emptyRoleDetail()
+    roleDetail.error = toError(err)
+  } finally {
+    roleDetail.loading = false
+  }
+}
+
+async function loadRoleUsers() {
+  if (!roleDetail.id) return
+  roleDetail.users.loading = true
+  roleDetail.users.error = null
+  try {
+    const { list, total } = await listRoleAllocatedUsers({
+      roleId: roleDetail.id,
+      pageNum: roleDetail.users.page,
+      pageSize: roleDetail.users.size
+    })
+    roleDetail.users.list = Array.isArray(list) ? list : []
+    roleDetail.users.total = total
+  } catch (err) {
+    roleDetail.users.list = []
+    roleDetail.users.total = null
+    roleDetail.users.error = toError(err)
+  } finally {
+    roleDetail.users.loading = false
+  }
+}
+
+function onRoleUserSize() {
+  roleDetail.users.page = 1
+  loadRoleUsers()
+}
+
+function openRoleDetail(row) {
+  roleDetail.visible = true
+  roleDetail.id = row.id
+  roleDetail.data = emptyRoleDetail()
+  roleDetail.error = null
+  Object.assign(roleDetail.users, { loading: false, error: null, list: [], total: null, page: 1 })
+  loadRoleDetail(row.id)
+  loadRoleUsers()
+}
+
 const checkedKeySet = computed(() => new Set((checkedKeys.value || []).map((k) => String(k))))
+
+/**
+ * 超级管理员判定：以角色列表接口返回的真实 roleKey === 'admin' 为准，不使用角色ID猜测。
+ * 后端对 admin 角色走通配权限，roleMenuTreeselect 的 checkedKeys 为空是预期结果，
+ * 因此不能用勾选状态表达其权限，只做语义说明，不统计授权数量。
+ */
+const isSuperAdminRole = computed(() => selectedRole.value?.roleKey === 'admin')
+
 function isGranted(node) {
   if (!node) return false
   if (checkedKeySet.value.has(String(node.id))) return true
@@ -636,8 +961,78 @@ async function selectRole(role) {
   }
 }
 
+/* ---------------- 角色菜单权限配置（可编辑） ---------------- */
+const permTreeRef = ref(null)
+const treeProps = { label: 'label', children: 'children' }
+const permDialog = reactive({
+  visible: false,
+  loading: false,
+  saving: false,
+  roleId: null,
+  roleName: '',
+  role: null,
+  menus: []
+})
+
+async function openPermDialog(row) {
+  if (!row) return
+  const roleId = row.id
+  permDialog.visible = true
+  permDialog.loading = true
+  permDialog.saving = false
+  permDialog.roleId = roleId
+  permDialog.roleName = row.roleName || ''
+  permDialog.role = null
+  permDialog.menus = []
+  try {
+    const [roleRes, treeRes] = await Promise.all([
+      getRole(roleId),
+      roleMenuTreeselect(roleId)
+    ])
+    permDialog.role = roleRes.data
+    permDialog.roleName = roleRes.data.roleName
+    permDialog.menus = Array.isArray(treeRes.menus) ? treeRes.menus : []
+    const checked = Array.isArray(treeRes.checkedKeys) ? treeRes.checkedKeys : []
+    await nextTick()
+    permTreeRef.value?.setCheckedKeys(checked)
+  } catch (err) {
+    ElMessage.error(err?.msg || err?.message || '加载角色信息失败')
+    permDialog.visible = false
+  } finally {
+    permDialog.loading = false
+  }
+}
+
+async function savePerm() {
+  const tree = permTreeRef.value
+  if (!tree || !permDialog.role) return
+  const checked = tree.getCheckedKeys()
+  const halfChecked = tree.getHalfCheckedKeys()
+  const menuIds = [...checked, ...halfChecked]
+  permDialog.saving = true
+  try {
+    await updateRole({ ...permDialog.role, menuIds })
+    ElMessage.success('权限已保存并立即生效')
+    permDialog.visible = false
+    loadRoles()
+    if (selectedRole.value && String(selectedRole.value.id) === String(permDialog.roleId)) {
+      selectRole(selectedRole.value)
+    }
+  } catch (err) {
+    ElMessage.error(err?.msg || err?.message || '保存失败，请稍后重试')
+  } finally {
+    permDialog.saving = false
+  }
+}
+
 /* ---------------- 按需加载 ---------------- */
 const dictPanelRef = ref(null)
+const sysDictPanelRef = ref(null)
+const configPanelRef = ref(null)
+const deptPanelRef = ref(null)
+const postPanelRef = ref(null)
+const noticePanelRef = ref(null)
+const profilePanelRef = ref(null)
 const loaders = {
   users: loadUsers,
   roles: loadRoles,
@@ -645,15 +1040,22 @@ const loaders = {
   oper: loadOper,
   audit: loadAudit,
   agent: loadAgent,
-  // 业务字典由子面板自身在挂载时加载，这里保持占位，避免 ensure 调用空函数报错。
-  dict: () => {}
+  // 部门、岗位、公告、个人中心、系统字典、业务字典与参数配置由子面板自身在挂载时加载，这里保持占位，避免 ensure 调用空函数报错。
+  dept: () => {},
+  post: () => {},
+  notice: () => {},
+  profile: () => {},
+  sysdict: () => {},
+  dict: () => {},
+  config: () => {}
 }
-const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false, dict: false })
+const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false, dept: false, post: false, notice: false, profile: false, sysdict: false, dict: false, config: false })
 
 function ensure(key) {
   // 非管理员不调用任何加载器，包括角色菜单树和审计辅助请求。
   if (!isAdminUser() || loaded[key]) return
   loaded[key] = true
+  if (key === 'users') loadUserDeptTree()
   if (key === 'roles') loadMenuTree()
   loaders[key]()
 }
@@ -670,7 +1072,7 @@ function onSize(key) {
   loaders[key]()
 }
 function resetUsers() {
-  Object.assign(userFilters, { userName: '', phonenumber: '', status: '' })
+  Object.assign(userFilters, { userName: '', phonenumber: '', status: '', deptId: '' })
   apply('users')
 }
 function resetRoles() {
@@ -697,8 +1099,32 @@ const currentLoading = computed(() => {
 })
 function reloadCurrent() {
   if (!isAdminUser()) return
+  if (tab.value === 'dept') {
+    deptPanelRef.value?.reloadAll?.()
+    return
+  }
+  if (tab.value === 'post') {
+    postPanelRef.value?.reloadAll?.()
+    return
+  }
+  if (tab.value === 'notice') {
+    noticePanelRef.value?.reloadAll?.()
+    return
+  }
+  if (tab.value === 'profile') {
+    profilePanelRef.value?.reloadAll?.()
+    return
+  }
+  if (tab.value === 'sysdict') {
+    sysDictPanelRef.value?.reloadAll?.()
+    return
+  }
   if (tab.value === 'dict') {
     dictPanelRef.value?.reloadAll?.()
+    return
+  }
+  if (tab.value === 'config') {
+    configPanelRef.value?.reloadAll?.()
     return
   }
   loaders[tab.value]()
@@ -717,7 +1143,14 @@ function openOperDetail(row) {
 .grow { flex: 1; }
 .state-block { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: 8px 0; }
 .pad-tip { padding: 14px 16px; font-size: 12.5px; color: var(--text-2); }
+.drawer-tip { margin: 12px 0 0; font-size: 11.5px; line-height: 1.7; color: var(--text-3); }
+.drawer-sub-title { margin: 16px 0 8px; font-size: 13px; font-weight: 600; }
+.tag-key { opacity: .65; }
+.mr-1 { margin-right: 6px; margin-bottom: 4px; }
 .matrix-wrap { min-height: 80px; }
+.perm-loading { min-height: 220px; }
+.perm-tree { max-height: 46vh; overflow: auto; padding: 4px 4px 8px; }
+.wildcard { font-size: 12px; color: var(--warning, #b88230); font-weight: 600; }
 .panel-pager { padding: 6px 14px 10px; display: flex; justify-content: flex-end; }
 .chk { color: var(--brand-600); font-weight: 700; }
 .dash { color: var(--text-3); }

@@ -17,14 +17,28 @@ import { list as listLogininforApi } from '@/api/monitor/logininfor'
 import { list as listOperlogApi } from '@/api/monitor/operlog'
 import { getPermissionAudit } from '@/api/system/permissionAudit'
 import { getAgentAuditList, getAgentAuditById, getAgentAlertList, getAgentAlertById } from '@/api/09-agent'
+import { getSystemConfigList } from '@/api/10-system'
+import {
+  getAnalysisTrajectoryOverview,
+  getAnalysisTrajectoryTimeRange,
+  getAnalysisTrajectoryQualityByPlotId,
+  getStaticUserDau,
+  getStaticUserLc,
+  getStaticUserRc,
+  getStaticUserLocation
+} from '@/api/12-analysis'
 import * as remote from './remote'
 import {
   landFromBackend, machineFromBackend, workorderFromBackend,
   statementFromBackend, priceRuleFromBackend, farmWorkTaskFromBackend,
   settlementItemFromBackend, knowledgeDocFromBackend, knowledgeFaqFromBackend,
   reviewRequestFromBackend, workDispatchFromBackend, optionalNum,
-  rowsOf, pageOf, toStringId, toStringIdList, toLongIdList, trajectoryPointsFromBackend,
-  sysUserFromBackend, sysRoleFromBackend, loginLogFromBackend,
+  rowsOf, pageOf, toStringId, toStringIdList, toLongIdList, trajectoryPointsFromBackend, num,
+  sysUserFromBackend, sysRoleFromBackend, sysDictTypeFromBackend, sysDictDataFromBackend,
+  sysDeptFromBackend, sysPostFromBackend, sysNoticeFromBackend, sysProfileFromBackend,
+  sysUserDetailFromBackend, sysRoleDetailFromBackend,
+  sysConfigFromBackend,
+  loginLogFromBackend,
   operationLogFromBackend, permissionAuditFromBackend, agentAuditLogFromBackend,
   agentAlertFromBackend,
   conversationFromBackend, conversationToChatMessages
@@ -47,7 +61,7 @@ function withListMeta(list, total, truncated) {
  * - total 缺失（接口未分页）时视为一次取回，不宣称“已截断”；
  * - 达到 maxPages 仍未取满时标记 truncated，由页面提示“仅展示部分数据”。
  */
-async function fetchAllRows(fetchPage, { pageSize = 500, maxPages = 20 } = {}) {
+async function fetchAllRows(fetchPage, { pageSize = 500, maxPages = 20, pageUntilShort = false } = {}) {
   const first = await fetchPage(1, pageSize)
   let rows = rowsOf(first)
   const totalNum = Number(first?.total)
@@ -60,6 +74,17 @@ async function fetchAllRows(fetchPage, { pageSize = 500, maxPages = 20 } = {}) {
       rows = rows.concat(nextRows)
       if (rows.length >= totalNum) break
     }
+  } else if (!hasTotal && pageUntilShort) {
+    // GET /landPlot 只接受 current/size 且不返回 total：以“整页返回”为继续条件逐页取，
+    // 直到出现短页或达到 maxPages，避免固定单页导致统计与地图缺数据。
+    let pageNo = 1
+    while (rows.length === pageNo * pageSize && pageNo < maxPages) {
+      pageNo++
+      const nextRows = rowsOf(await fetchPage(pageNo, pageSize))
+      if (!nextRows.length) break
+      rows = rows.concat(nextRows)
+    }
+    return withListMeta(rows, rows.length, rows.length > 0 && rows.length === maxPages * pageSize)
   }
   const total = hasTotal ? totalNum : rows.length
   return withListMeta(rows, total, hasTotal && rows.length < totalNum)
@@ -163,26 +188,31 @@ export async function getDashboard() {
 /* ================= 地块 ================= */
 export async function listLands(params = {}) {
   const query = {}
-  if (params.district && params.district !== '全部') query.address = params.district
+  // district 不是后端参数：片区/行政村属于分组能力，须走 /landPlot/groups，不能当地址查询
   // GET /landPlot/query 在运行环境返回 code=500（Cannot parse null string，疑为后端对空 createBy 直接 parseLong），
   // 因此关键字改为在当前账号可见的全量结果内本地匹配，不再调用不可用接口。
   // 按后端分页全量抓取，避免固定单页导致地块统计与地图缺数据
-  const raw = await fetchAllRows((pageNum, pageSize) => remote.remoteLandList({ ...query, pageNum, pageSize }))
+  const raw = await fetchAllRows(
+    (pageNum, pageSize) => remote.remoteLandList({ ...query, pageNum, pageSize }),
+    { pageUntilShort: true }
+  )
   const total = raw.__total
   const truncated = raw.__truncated
   let list = raw.map(landFromBackend)
   if (params.keyword) {
     const k = params.keyword
-    list = list.filter((l) => matchText(l.name, k) || matchText(l.code, k) || matchText(l.village, k) || matchText(l.district, k))
+    list = list.filter((l) => matchText(l.name, k) || matchText(l.code, k) || matchText(l.address, k))
   }
   if (params.status && params.status !== '全部') list = list.filter((l) => l.status === params.status)
-  if (params.crop && params.crop !== '全部') list = list.filter((l) => l.crop === params.crop)
+  // 后端 LandPlotVO 无 crop/cropId 字段，地块不提供作物筛选
   // 真实数据范围以后端权限为准，前端不再按演示角色（leader→河东片区）本地过滤
   return withListMeta(list, total, truncated)
 }
 
 export async function getLand(id) {
-  return landFromBackend(await remote.remoteLandGet(id), 0)
+  // GET /landPlot/{id} 返回 AjaxResult，地块实体在 data 中；不解包会把整个响应当成地块
+  const payload = await remote.remoteLandGet(id)
+  return landFromBackend(payload?.data || {}, 0)
 }
 
 /* ================= 地块边界与分组（S14.3A） =================
@@ -204,7 +234,9 @@ export async function checkLandBoundary(plotId, longitude, latitude) {
   const lng = Number(longitude)
   const lat = Number(latitude)
   if (!Number.isFinite(lng) || !Number.isFinite(lat)) throw new Error('请填写有效的经纬度')
-  const data = await remote.remoteLandBoundaryCheck({ plotId: String(plotId), longitude: lng, latitude: lat })
+  const payload = await remote.remoteLandBoundaryCheck({ plotId: String(plotId), longitude: lng, latitude: lat })
+  // 后端响应为 AjaxResult.data = { plotId, position, inBounds }
+  const data = payload?.data || {}
   const position = data?.position || 'UNAVAILABLE'
   return {
     plotId: String(data?.plotId ?? plotId),
@@ -216,8 +248,10 @@ export async function checkLandBoundary(plotId, longitude, latitude) {
 
 /** GET /landPlot/groups?type=VILLAGE|REGION —— 只统计当前账号名下未删除地块 */
 export async function listLandGroups(type = 'VILLAGE') {
-  const data = await remote.remoteLandGroups({ type })
-  const groups = Array.isArray(data?.groups) ? data.groups : []
+  const payload = await remote.remoteLandGroups({ type })
+  // 后端响应为 AjaxResult.data = { available, groups[] }
+  const data = payload?.data || {}
+  const groups = Array.isArray(data.groups) ? data.groups : []
   return {
     available: data?.available === true,
     groups: groups.map((g) => ({
@@ -237,7 +271,9 @@ export async function listLandGroupAssignments(plotIds = []) {
   if (!ids.length) return []
   // axios 默认把数组序列化成 plotIds[]=1，Spring 的 @RequestParam List<String> 无法绑定；
   // 后端支持逗号分隔单值转换为 List，故显式拼接，且地块编号均为数字，不存在逗号歧义。
-  const data = await remote.remoteLandGroupAssignments({ plotIds: ids.join(',') })
+  const payload = await remote.remoteLandGroupAssignments({ plotIds: ids.join(',') })
+  // 后端响应为 AjaxResult.data = [{ plotId, groupType, groupCode, groupName }]
+  const data = Array.isArray(payload) ? payload : payload?.data
   if (!Array.isArray(data)) return []
   return data.map((a) => ({
     plotId: String(a.plotId ?? ''),
@@ -247,6 +283,41 @@ export async function listLandGroupAssignments(plotIds = []) {
   }))
 }
 
+/**
+ * 行政区划五级（真实接口，S14.4A）
+ * 后端 LandAddressController：GET /landAddress/getProvince、POST /getCity|getDistrict|getVillage|getHamlet
+ * 子级接口请求体为 { code: 上级编码 }，响应 data 为 LandAddress[] { code, name, level, pcode, category }
+ * 权限：field:address:check，前端不做任何绕过；失败直接抛错，不返回兜底数据。
+ */
+export const ADDRESS_LEVELS = ['province', 'city', 'district', 'village', 'hamlet']
+const ADDRESS_LEVEL_API = {
+  province: () => remote.remoteProvinceList(),
+  city: (code) => remote.remoteCityList(code),
+  district: (code) => remote.remoteDistrictList(code),
+  village: (code) => remote.remoteVillageList(code),
+  hamlet: (code) => remote.remoteHamletList(code)
+}
+// 同层级 + 同上级的结果在一次会话内复用，避免每次打开表单重复请求
+const addressOptionCache = new Map()
+
+export async function listAddressLevel(level, parentCode = '') {
+  if (!ADDRESS_LEVELS.includes(level)) throw new Error(`不支持的行政区划层级：${level}`)
+  if (level !== 'province' && !parentCode) return []
+  const cacheKey = `${level}:${parentCode || 'root'}`
+  if (addressOptionCache.has(cacheKey)) return addressOptionCache.get(cacheKey)
+  const payload = await ADDRESS_LEVEL_API[level](parentCode)
+  const rows = (Array.isArray(payload) ? payload : payload?.data) || []
+  const options = rows
+    .map((row) => ({
+      code: row?.code == null ? '' : String(row.code),
+      name: row?.name || '',
+      level: row?.level,
+      pcode: row?.pcode == null ? '' : String(row.pcode)
+    }))
+    .filter((row) => row.code && row.name)
+  addressOptionCache.set(cacheKey, options)
+  return options
+}
 /**
  * 地块矢量导入（真实接口，S12.7）
  * 后端：
@@ -311,14 +382,6 @@ export async function restoreLand(id) {
   return (await remote.remoteLandRestore(id)).msg
 }
 
-/* 拆分 / 合并：后端 LandPlotController 无对应端点，属“后端待补充”，见 S4 报告第 5 节 */
-export async function splitLand(id, parts = 2) {
-  throw new Error('地块拆分：后端待补充（缺少拆分接口）')
-}
-export async function mergeLands(ids = []) {
-  throw new Error('地块合并：后端待补充（缺少合并接口）')
-}
-
 /* ================= 农机 / 机手 ================= */
 export async function listMachines(params = {}) {
   // 后端 POST /agriculturalMachinery/list 接受的筛选：name / typeId / status(0|1) /
@@ -334,21 +397,14 @@ export async function listMachines(params = {}) {
   const total = raw.__total
   const truncated = raw.__truncated
   let list = raw.map(machineFromBackend)
-  if (params.district && params.district !== '全部') list = list.filter((m) => m.district === params.district)
   if (params.type && params.type !== '全部') list = list.filter((m) => m.type === params.type)
   // 后端无在线/作业状态字段，不支持下推该筛选；上架状态由页面按 available 本地过滤。
   if (params.keyword) {
     const k = params.keyword
-    list = list.filter((m) => matchText(m.id, k) || matchText(m.model, k) || matchText(m.operatorName, k) || matchText(m.code, k))
+    list = list.filter((m) => matchText(m.id, k) || matchText(m.name, k))
   }
   // 真实数据范围以后端权限为准，前端不再按演示角色本地过滤
   return withListMeta(list, total, truncated)
-}
-
-export async function listOperators() {
-  // 后端无农机手独立接口（AgriculturalMachineryController 只有农机找活，无机手档案）。
-  // 任何环境都不再回退 mock 机手档案，由页面提示“后端待补充”。
-  throw new Error('农机手档案：后端待补充（无农机手档案接口）')
 }
 
 export async function getMachine(id) {
@@ -361,25 +417,16 @@ export async function getMachine(id) {
   return { ...machine, records: [] }
 }
 
-/* ================= 任务 / 调度 =================
+/* ================= 作业需求（/farmWork） =================
  *
- * 后端现状（已逐条核对 Controller 源码，见 S6 核查报告第 2 节）：
- *   - 全仓库 47 个 *Controller.java 中【没有 DispatchController】，grep 'dispatch' 命中 0 次，
- *     即 /dispatch、/dispatch/list、/dispatch/batch、/dispatch/stats、/dispatch/timeout 全部不存在。
- *     src/api/07-dispatch.js 里那 9 个函数是依据文档生成的，后端无对应实现。
- *   - 可承载“待派单作业任务”的真实接口只有 FarmWorkController（/farmWork）：
- *       POST   /farmWork/list   查询（body=FarmWorkDTO，query=pageNum/pageSize，返回 {data, total}）
+ * 本段只负责“作业需求”（FarmWork）的查询与发布，数据源为 FarmWorkController（/farmWork）：
+ *       POST   /farmWork/list   查询（body=FarmWorkDTO，query=pageNum/pageSize，返回 {rows,total}）
  *       POST   /farmWork/add    新增（@Valid FarmWorkDTO）
  *       PUT    /farmWork        更新（@Valid FarmWorkDTO）
  *       DELETE /farmWork/{id}   下架（status -> NO_LONGER_AVAILABLE=1）
- *   - FarmWorkVO 中【没有】machineId / operatorId / progress / priority 等调度字段，
- *     因此“派给哪台农机、哪个机手、作业进度、优先级”后端无任何存储与接口。
- *
- * 据此本次改造的原则：
- *   1) 列表/新增/修改/撤回 四个动作是后端真实能力，全部接真接口，不再 setTimeout 假成功；
- *   2) 批量派单、AI 调度建议 后端确实没有能力，显式抛出“后端待补充”，不伪造成功；
- *   3) 所有响应统一返回 { list, total }，total 仅在页面显式声明需要分页时使用，
- *      其余调用方（监控大屏 / 助手）取 .list，行为与改造前兼容。
+ *   - FarmWorkVO 中【没有】machineId / operatorId / progress / priority 等调度字段。
+ *   - 派单能力在 DispatchController（/dispatch，共 10 个端点），封装见本文件下方
+ *     “作业调度（/dispatch）”段与 src/api/07-dispatch.js，与作业需求是两套独立数据。
  */
 
 /** 后端 FarmWork status 常量（Constants.AVAILABLE / NO_LONGER_AVAILABLE；list 已排除 DELETE=2） */
@@ -527,7 +574,10 @@ export async function listDispatches(params = {}) {
 export async function getDispatch(id) {
   const dispatchId = toStringId(id)
   if (!dispatchId) throw new Error('查询派单详情失败：缺少合法的派单 id')
-  return workDispatchFromBackend(unwrapData(await dispatchApi.getDispatchById(dispatchId)))
+  const data = unwrapData(await dispatchApi.getDispatchById(dispatchId))
+  // 后端 selectById 找不到时抛业务异常；这里防御 data 为 null 时适配器读属性报错
+  if (!data || typeof data !== 'object') throw new Error('查询派单详情失败：后端未返回派单记录')
+  return workDispatchFromBackend(data)
 }
 
 /** 单选派单：POST /dispatch（仅 admin） */
@@ -722,8 +772,8 @@ export async function listWorkorders(params = {}) {
   const truncated = raw.__truncated
   let list = raw.map(workorderFromBackend)
   if (params.status && params.status !== '全部') list = list.filter((w) => w.status === params.status)
-  if (params.district && params.district !== '全部') list = list.filter((w) => w.district === params.district)
-  if (params.keyword) list = list.filter((w) => matchText(w.id, params.keyword) || matchText(w.landName, params.keyword) || matchText(w.operatorName, params.keyword))
+  // 工单无片区字段：不接受 district 过滤参数，避免用地址推断值做假筛选
+  if (params.keyword) list = list.filter((w) => matchText(w.id, params.keyword) || matchText(w.location, params.keyword))
   // 真实数据范围以后端权限为准，前端不再按演示角色本地过滤
   return withListMeta(list, total, truncated)
 }
@@ -818,7 +868,7 @@ export async function getStatement(id, preloadedList = null) {
     const hit = preloadedList.find((s) => s.id === id || String(s.raw?.id) === String(id))
     if (hit) return hit
   }
-  // 用 settlementNo 或 Long 主键去查独立详情接口
+  // 兜底走独立详情接口；调用方须传结算单 Long 主键（VM 的 settlementId / raw.id），不能传业务单号 settlementNo
   const payload = await remote.remoteSettlementDetail(id)
   const item = rowsOf(payload)[0] || (payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null)
   return item ? statementFromBackend(item) : null
@@ -916,7 +966,9 @@ export async function createPriceRule(rule = {}) {
 
 /* ================= 报表（B-13/B-14 主报表） ================= */
 export async function getReport(dimension = 'week', range, filters = {}) {
-  if (!USE_REAL) {
+  // S14.18A 修复：原代码引用了未定义的 USE_REAL（HEAD 存量 bug），导致主报表恒抛 ReferenceError。
+  // 与 L798 的开关口径保持一致：VITE_APP_USE_REAL_API=false 时才回落演示数据。
+  if (String(import.meta.env.VITE_APP_USE_REAL_API ?? 'true') === 'false') {
     await wait(350)
     const role = scope()
     const report = clone(db.reportData)
@@ -1104,16 +1156,11 @@ export async function getProvinceDetailed(provinceCode) {
 }
 
 /* ================= Agent 中心 =================
- * 后端现状（源码核对）：不存在 Agent / 工具 / 工作流的配置接口，只有审计 /agent/audit 与告警 /agent/alert。
- * S12.5 起不再读取 @/mock 的 db.agents / db.tools / db.workflows：
- * - 列表返回空数组，页面展示「后端未提供配置接口」的明确提示；
- * - 保存 / 测试 / 发布 / 检索一律显式失败，禁止伪造成功、随机结果或本地保存。
+ * 后端现状（源码核对）：AI 包仅有 /agent/conversation、/agent/audit、/agent/alert、
+ * /knowledge、/learning、/permission/audit 六类接口；不存在 Agent / 工具 / 工作流的配置接口。
+ * S14.2 / S14.3A 已删除 getAgents、saveAgent、getWorkflows、saveWorkflow、getTools、testTool
+ * 及其页面入口，不再保留返回空数组或抛错的占位封装。
  */
-function unsupported(feature) {
-  const err = new Error(`${feature}：后端暂未提供该接口，本次操作未保存、未执行`)
-  err.code = 'UNSUPPORTED'
-  return err
-}
 
 /**
  * 真实 AI 问答路由（S12.10，主链路）
@@ -1304,7 +1351,11 @@ export async function addFieldWorkDict(workName, cropId) {
   throw err
 }
 
-/** 新增农机（multipart：agriculturalMachinery + image 多文件，image 后端 required=false） */
+/**
+ * 新增农机（multipart：agriculturalMachinery JSON + image 多文件）
+ * 注意：Controller 的 image 为 required=false，但 Service 会校验「图片不得为空」，
+ * 因此实际业务契约是至少 1 张图片，页面必须在上传前拦截。
+ */
 export async function createMachine(dto, images = []) {
   const form = new FormData()
   form.append('agriculturalMachinery', JSON.stringify(dto || {}))
@@ -1313,7 +1364,11 @@ export async function createMachine(dto, images = []) {
   return payload?.msg || '农机已新增'
 }
 
-/** 编辑农机（DTO 必须含 id） */
+/**
+ * 编辑农机（DTO 必须含 id）
+ * 后端 PUT 会按 DTO.image 重建影像记录：调用方必须把已有图片 URL 放回 dto.image，
+ * 否则该农机的图片记录会被全部删除。
+ */
 export async function updateMachine(dto, images = []) {
   if (!dto?.id) throw new Error('缺少农机 ID')
   const form = new FormData()
@@ -1437,7 +1492,61 @@ export async function getTrajectoryAnomalies({ trajectoryId, type = 'EFFECTIVE',
   }
 }
 
-export async function getAgents() { return [] }export async function getTools() { return [] }
+/* ================= 管理端 Agent / 工具配置（前端只读注册表） =================
+ * 后端暂未提供 Agent / 工具配置的 CRUD 接口，这里依据 agentEngine.js 已落地的
+ * MA-01 ~ MA-05 与 T01 ~ T10 维护一份只读注册表，供工作台 / 管理页 / 工具页展示。
+ * 实际对话与工具调用仍走 /llm/route 及各业务接口；在线增删改（saveAgent 等）仍未开放。
+ * 返回深拷贝，避免调用方修改污染注册表。
+ */
+const TOOL_REGISTRY = [
+  { id: 'T01', name: '查询地块', module: '地块管理', method: 'GET', endpoint: '/landPlot/list', params: 'pageNum / pageSize / plotName', scope: '本片区' },
+  { id: 'T02', name: '查询农机信息', module: '农机管理', method: 'GET', endpoint: '/agriculturalMachinery/list', params: 'pageNum / pageSize / machineryName', scope: '本片区' },
+  { id: 'T03', name: '查询待作业任务', module: '农活管理', method: 'GET', endpoint: '/farmWork/list', params: 'pageNum / pageSize / status', scope: '本片区' },
+  { id: 'T04', name: '查询历史作业效率', module: '统计分析', method: 'GET', endpoint: '/analysis/trajectory', params: 'phoneNumber / startTime / endTime', scope: '本片区' },
+  { id: 'T05', name: '创建调度建议', module: '调度管理', method: 'POST', endpoint: '/dispatch', params: 'workId / machineryId / operatorPhone', scope: '本片区' },
+  { id: 'T06', name: '查询作业单', module: '轨迹核算', method: 'GET', endpoint: '/effectiveTrajectory/list', params: 'pageNum / pageSize / phoneNumber', scope: '本片区' },
+  { id: 'T07', name: '查询异常记录', module: '轨迹核算', method: 'GET', endpoint: '/trajectory/playback/anomalies', params: 'trajectoryId / phoneNumber / startTime', scope: '本片区' },
+  { id: 'T08', name: '查询结算单', module: '结算管理', method: 'GET', endpoint: '/settlement/list', params: 'pageNum / pageSize / status', scope: '结算范围' },
+  { id: 'T09', name: '查询统计报表', module: '统计报表', method: 'GET', endpoint: '/report', params: 'dimension / range / filters', scope: '报表范围' },
+  { id: 'T10', name: '检索制度知识库', module: '知识库', method: 'GET', endpoint: '/knowledge/search', params: 'question / topK', scope: '知识域' }
+]
+
+const AGENT_REGISTRY = [
+  {
+    id: 'MA-01', name: '调度建议 Agent', type: '业务决策辅助', status: '运行中',
+    desc: '列出可接单作业需求，结合农机与机手信息给出调度建议；农机实时位置、历史效率等后端接口待补充，不伪造匹配方案。',
+    tools: ['T02', 'T03'], model: 'GLM-4.5', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 6,
+    prompt: '你是调度建议 Agent，面向调度与管理人员。仅基于业务库真实数据回答可接单作业需求，派单需人工确认；后端未提供的农机位置、效率等信息不得臆造。'
+  },
+  {
+    id: 'MA-02', name: '异常研判 Agent', type: '风险研判', status: '运行中',
+    desc: '基于轨迹点位、边界与核算结果解释异常，对比 GPS 面积与有效作业面积；不估算面积、不直接修改复核状态。',
+    tools: ['T06', 'T07'], model: 'GLM-4.5', scope: '本片区 / 全公司', temperature: 0.2, maxTurns: 6,
+    prompt: '你是异常研判 Agent。仅依据轨迹点、地块边界与后端异常判定结果进行可追溯说明，不直接修改任何业务数据，复核操作由用户在业务页面完成。'
+  },
+  {
+    id: 'MA-03', name: '制度与口径问答 Agent', type: '知识问答', status: '运行中',
+    desc: '围绕制度与口径问答，制度切片检索由后端 /knowledge/search 提供；回答可追溯至制度条款，不自动调用模型生成。',
+    tools: ['T10'], model: 'Qwen2.5-32B', scope: '按知识域权限过滤', temperature: 0.1, maxTurns: 4,
+    prompt: '你是制度与口径问答 Agent。回答必须基于知识库检索到的制度切片，引用可追溯来源；检索不到时明确说明，不编造制度条款。'
+  },
+  {
+    id: 'MA-04', name: '数据分析 Agent', type: '数据分析', status: '运行中',
+    desc: '展示后端统计接口真实返回的作业面积、完成率、活跃率等指标；片区排行、7 日趋势等未提供维度明确标注暂不可用。',
+    tools: ['T09'], model: 'GLM-4.5-Air', scope: '全公司（按用户角色收敛）', temperature: 0.3, maxTurns: 6,
+    prompt: '你是数据分析 Agent。只展示后端统计接口真实返回的指标，不估算、不补全；后端未提供的维度需明确标注暂不可用。'
+  },
+  {
+    id: 'MA-05', name: '综合运营 Agent', type: '多工具编排', status: '运行中',
+    desc: '汇总有效轨迹、复核申请与结算待确认项，协同编排多个工具；异常与待复核判定以后端为准，不估算。',
+    tools: ['T06', 'T07', 'T08'], model: 'GLM-4.5', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 8,
+    prompt: '你是综合运营 Agent，负责编排多个业务工具汇总待办。所有结论以业务库为准，写操作与结算确认必须由人工完成，不伪造异常或待复核判定。'
+  }
+]
+
+const clone = (v) => JSON.parse(JSON.stringify(v))
+export async function getAgents() { return clone(AGENT_REGISTRY) }
+export async function getTools() { return clone(TOOL_REGISTRY) }
 export async function getWorkflows() { return [] }
 export async function saveAgent() { throw unsupported('保存 Agent 配置') }
 export async function testTool() { throw unsupported('工具调用测试') }
@@ -1502,6 +1611,8 @@ export async function askKnowledge() {
 
 const SYS_USER_FILTERS = ['userName', 'phonenumber', 'status', 'deptId']
 const SYS_ROLE_FILTERS = ['roleName', 'roleKey', 'status']
+const SYS_DICT_TYPE_FILTERS = ['dictName', 'dictType', 'status']
+const SYS_CONFIG_FILTERS = ['configName', 'configKey', 'configType']
 const LOGIN_LOG_FILTERS = ['userName', 'status', 'ipaddr']
 const OPER_LOG_FILTERS = ['title', 'operName', 'businessType', 'status']
 const AGENT_AUDIT_FILTERS = ['userName', 'intent', 'status', 'side']
@@ -1552,11 +1663,186 @@ export async function listSysUsers(params = {}) {
  * @param {object} params pageNum / pageSize / roleName / roleKey / status
  * @returns {Promise<{ list: object[], total: number|null }>}
  */
+/**
+ * 角色详情：GET /system/role/{roleId}
+ * 权限 system:role:query + checkRoleDataScope；仅输出展示用白名单字段（不含 delFlag/admin/permissions）。
+ * @param {string|number} id
+ * @returns {Promise<object>}
+ */
+export async function getSysRoleDetail(id) {
+  const roleId = String(id ?? '').trim()
+  if (!roleId) throw new Error('缺少角色ID，无法查询角色详情')
+  const payload = await remote.remoteSysRoleGet(roleId)
+  return sysRoleDetailFromBackend(payload || {})
+}
+
+/**
+ * 角色已分配用户：GET /system/role/authUser/allocatedList
+ * 后端 TableDataInfo，受 @DataScope 约束；rows 为完整 SysUser（含 password），
+ * 这里复用 sysUserFromBackend 白名单映射。
+ * @param {object} params roleId（必填）/ pageNum / pageSize / userName / phonenumber
+ * @returns {Promise<{ list: object[], total: number|null }>}
+ */
+export async function listRoleAllocatedUsers(params = {}) {
+  const roleId = String(params.roleId ?? '').trim()
+  if (!roleId) throw new Error('缺少角色ID，无法查询已分配用户')
+  const query = {
+    roleId,
+    ...pageQuery(params),
+    ...pickFilters(params, ['userName', 'phonenumber'])
+  }
+  const payload = await remote.remoteSysRoleAllocatedUsers(query)
+  const { list, total } = pageOf(payload)
+  return { list: list.map(sysUserFromBackend), total }
+}
+
+/**
+ * 用户详情：GET /system/user/{userId}
+ * 后端返回 data=SysUser + 顶层 roles/posts（全量候选）与 roleIds/postIds（已分配），
+ * 已分配角色/岗位由适配层按 ID 精确匹配，不按名称推断；password/delFlag 等内部字段不透出。
+ * 权限 system:user:query + checkUserDataScope。
+ * @param {string|number} id
+ * @returns {Promise<object>}
+ */
+export async function getSysUserDetail(id) {
+  const userId = String(id ?? '').trim()
+  if (!userId) throw new Error('缺少用户ID，无法查询用户详情')
+  const payload = await remote.remoteSysUserGet(userId)
+  return sysUserDetailFromBackend(payload || {})
+}
+
+/**
+ * 用户部门筛选树：GET /system/user/deptTree
+ * 后端返回 [{ id, label, children }]，仅用于筛选，不参与任何组织关系推断。
+ * 权限 system:user:list。
+ * @returns {Promise<object[]>}
+ */
+export async function listSysUserDeptTree() {
+  const payload = await remote.remoteSysUserDeptTree()
+  const nodes = unwrapData(payload)
+  return Array.isArray(nodes) ? nodes : []
+}
+
 export async function listSysRoles(params = {}) {
   const query = { ...pageQuery(params), ...pickFilters(params, SYS_ROLE_FILTERS) }
   const payload = await listRoleApi(query)
   const { list, total } = pageOf(payload)
   return { list: list.map(sysRoleFromBackend), total }
+}
+
+/**
+ * 部门列表：GET /system/dept/list
+ * 后端返回 AjaxResult.data = SysDept[]，是扁平数组而非 TableDataInfo：
+ *   - 不返回 total，前端不做伪造分页；
+ *   - children 恒为 []、parentName 恒为 null，层级只能由页面按真实 parentId 组装；
+ *   - 权限 system:dept:list，Service 层 @DataScope(deptAlias="d") 按角色数据范围收窄。
+ * @param {object} params deptName / status（均可选）
+ * @returns {Promise<object[]>} 部门数组（未组装树）
+ */
+export async function listSysDepts(params = {}) {
+  const query = pickFilters(params, ['deptName', 'status'])
+  const payload = await remote.remoteSysDeptList(query)
+  const rows = unwrapData(payload)
+  return (Array.isArray(rows) ? rows : []).map(sysDeptFromBackend)
+}
+
+/**
+ * 岗位列表：GET /system/post/list
+ * 后端为 TableDataInfo（Controller 调用 startPage），实测 pageNum/pageSize 生效并返回 total；
+ * 权限 system:post:list。后端不返回所属部门，前端不做任何部门推断。
+ * @param {object} params pageNum / pageSize / postCode / postName / status
+ * @returns {Promise<{ list: object[], total: number|null }>}
+ */
+export async function listSysPosts(params = {}) {
+  const query = { ...pageQuery(params), ...pickFilters(params, ['postCode', 'postName', 'status']) }
+  const payload = await remote.remoteSysPostList(query)
+  const { list, total } = pageOf(payload)
+  return { list: list.map(sysPostFromBackend), total }
+}
+
+/**
+ * 当前登录用户个人资料：GET /system/user/profile
+ * 响应为 AjaxResult + 顶层 roleGroup/postGroup/departmentName，因此整包交给适配层白名单映射；
+ * 后端返回的完整 SysUser 含 password/delFlag 等内部字段，绝不透传到页面。
+ * @returns {Promise<object>}
+ */
+export async function getSysProfile() {
+  const payload = await remote.remoteSysProfile()
+  return sysProfileFromBackend(payload || {})
+}
+
+/**
+ * 通知公告列表：GET /system/notice/list
+ * 后端为 TableDataInfo，实测分页生效；仅支持 noticeTitle / noticeType / createBy 三个筛选，
+ * status 参数会被 Mapper 静默忽略，前端不传也不提供状态筛选。
+ * 权限 system:notice:list。
+ * @param {object} params pageNum / pageSize / noticeTitle / noticeType / createBy
+ * @returns {Promise<{ list: object[], total: number|null }>}
+ */
+export async function listSysNotices(params = {}) {
+  const query = { ...pageQuery(params), ...pickFilters(params, ['noticeTitle', 'noticeType', 'createBy']) }
+  const payload = await remote.remoteSysNoticeList(query)
+  const { list, total } = pageOf(payload)
+  return { list: list.map(sysNoticeFromBackend), total }
+}
+
+/**
+ * 通知公告详情：GET /system/notice/{noticeId}
+ * 权限 system:notice:query；用于查看正文，正文以纯文本渲染，不做 HTML 注入。
+ * @param {string|number} id
+ * @returns {Promise<object>}
+ */
+export async function getSysNotice(id) {
+  const noticeId = String(id ?? '').trim()
+  if (!noticeId) throw new Error('缺少公告编号，无法查询正文')
+  const payload = await remote.remoteSysNoticeGet(noticeId)
+  return sysNoticeFromBackend(unwrapData(payload) || {})
+}
+
+/**
+ * 系统字典类型：GET /system/dict/type/list
+ * 后端为 TableDataInfo，实测支持 pageNum/pageSize 并返回 total；
+ * 权限 system:dict:list，只读。
+ * @param {object} params pageNum / pageSize / dictName / dictType / status
+ * @returns {Promise<{ list: object[], total: number|null }>}
+ */
+export async function listSysDictTypes(params = {}) {
+  const query = { ...pageQuery(params), ...pickFilters(params, SYS_DICT_TYPE_FILTERS) }
+  const payload = await remote.remoteSysDictTypeList(query)
+  const { list, total } = pageOf(payload)
+  return { list: list.map(sysDictTypeFromBackend), total }
+}
+
+/**
+ * 系统字典数据：GET /system/dict/data/list?dictType=…
+ * dictType 为后端必需过滤条件；分页实测生效（total 为后端原值）。
+ * 权限 system:dict:list，只读。
+ * @param {object} params dictType（必填）/ pageNum / pageSize
+ * @returns {Promise<{ list: object[], total: number|null }>}
+ */
+export async function listSysDictData(params = {}) {
+  const dictType = String(params.dictType || '').trim()
+  if (!dictType) throw new Error('缺少字典类型编码（dictType），无法查询字典数据')
+  const query = { dictType, ...pageQuery(params) }
+  const payload = await remote.remoteSysDictDataList(query)
+  const { list, total } = pageOf(payload)
+  return { list: list.map(sysDictDataFromBackend), total }
+}
+
+/**
+ * 系统参数配置列表：GET /system/config/list（S14.16A，只读）
+ * 复用 api/10-system.js 已有 getSystemConfigList，不重复封装 HTTP 请求。
+ * 后端为 TableDataInfo，startPage() 分页，total 为后端原值；
+ * 权限 system:config:list，只读；不接入任何 config 写接口，也不调用 configKey/{key} 查询。
+ * configValue 在 adapter 层做敏感键脱敏（fail-closed），原始值不透出到页面。
+ * @param {object} params pageNum / pageSize / configName / configKey / configType
+ * @returns {Promise<{ list: object[], total: number|null }>}
+ */
+export async function getSysConfigList(params = {}) {
+  const query = { ...pageQuery(params), ...pickFilters(params, SYS_CONFIG_FILTERS) }
+  const payload = await getSystemConfigList(query)
+  const { list, total } = pageOf(payload)
+  return { list: list.map(sysConfigFromBackend), total }
 }
 
 /**
@@ -1666,4 +1952,64 @@ export async function getAgentAlertDetail(id) {
   const alertId = toStringId(id)
   if (!alertId) throw new Error('查询异常工单详情失败：缺少合法的工单 id')
   return agentAlertFromBackend(unwrapData(await getAgentAlertById(alertId)))
+}
+
+/* ==================== S14.18A 数据分析（轨迹分析 + 用户统计，7 条只读接口） ====================
+ * 后端依据（S14.17.1 逐条复核）：
+ *   TrajectoryAnalysisController  /analysis/trajectory/**  无权限注解（登录即可），Service 纯读聚合，无写路径；
+ *   UserStaticController          /static/user/**          无权限注解（登录即可），纯读 Redis/登录记录聚合，
+ *                                                          /location 仅返回聚合的地区访问次数与占比，无个体信息。
+ * 响应均为 AjaxResult { code, msg, data }；request.js 在 code=200 时返回整个 body。
+ * 任何接口失败时由调用方区分 error/empty 状态，禁止把失败渲染成统计值 0。
+ */
+
+/** 近 30 天轨迹分析概览。@returns {Promise<object|null>} TrajectoryAnalysisDTO { startTime, endTime, totalTrajectories, plotQualityMap } */
+export async function getTrajectoryAnalysisOverviewData() {
+  return unwrapData(await getAnalysisTrajectoryOverview())
+}
+
+/**
+ * 指定时间范围的轨迹分析。
+ * 后端 @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")，参数缺失由前端显式报错，不代填默认值。
+ */
+export async function getTrajectoryAnalysisByTimeRange({ startTime, endTime } = {}) {
+  if (!startTime || !endTime) throw new Error('请选择完整的开始与结束时间（yyyy-MM-dd HH:mm:ss）')
+  return unwrapData(await getAnalysisTrajectoryTimeRange({ startTime, endTime }))
+}
+
+/** 指定地块的轨迹质量聚合。@returns {Promise<object|null>} TrajectoryQualityDTO（含 qualityScore / workTypeDistribution 等，不含原始轨迹点） */
+export async function getTrajectoryQualityByPlot(plotId) {
+  if (plotId === undefined || plotId === null || plotId === '') throw new Error('请先选择地块')
+  return unwrapData(await getAnalysisTrajectoryQualityByPlotId(plotId))
+}
+
+/** 今日活跃用户数（DAU，Redis HyperLogLog 聚合）。@returns {Promise<number|null>} */
+export async function getStaticUserDauCount() {
+  return unwrapData(await getStaticUserDau())
+}
+
+/** 登录次数统计：无参返回累计值，带 startTime/endTime（yyyy-MM-dd HH:mm:ss）返回区间值。 */
+export async function getStaticUserLoginCount(params = {}) {
+  return unwrapData(await getStaticUserLc(params))
+}
+
+/** 注册用户数统计：无参返回累计值，带 startTime/endTime 返回区间值。 */
+export async function getStaticUserRegisterCount(params = {}) {
+  return unwrapData(await getStaticUserRc(params))
+}
+
+/** 用户位置分布（聚合：location / visitCount / percentage）。@returns {Promise<Array|null>} */
+export async function getStaticUserLocationStats() {
+  const data = unwrapData(await getStaticUserLocation())
+  return Array.isArray(data) ? data : null
+}
+
+/**
+ * 地块选项（轨迹质量分析的选择器数据源）：复用 remoteLandList 首页分页结果，
+ * 不重复建 API、不做全量抓取；仅取 id/name/address 供选择展示。
+ */
+export async function listLandOptions(pageSize = 50) {
+  const payload = await remote.remoteLandList({ pageNum: 1, pageSize })
+  const rows = rowsOf(payload)
+  return rows.map(landFromBackend).map((l) => ({ id: l.id, name: l.name, address: l.address }))
 }

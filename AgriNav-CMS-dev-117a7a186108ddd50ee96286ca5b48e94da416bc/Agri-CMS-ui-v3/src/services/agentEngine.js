@@ -235,7 +235,7 @@ async function runAnomaly(steps, mark, tool, message) {
   const a = order.anomalies || []
   const show = (v, unit = '') => (v === null || v === undefined || v === '' ? '暂无数据' : `${v}${unit}`)
   const diff = order.diffRate === null || order.diffRate === undefined ? null : `${order.diffRate}%`
-  const content = `轨迹 <b>${order.id}</b>（${order.landName || '未关联地块'}）GPS 轨迹面积 <b>${show(order.gpsArea, ' 亩')}</b>，有效作业面积 <b>${show(order.effectiveArea, ' 亩')}</b>，差异率 <b>${show(diff)}</b>。<br/>` +
+  const content = `轨迹 <b>${order.id}</b>（作业地点 ${order.location || '未填写'}）GPS 轨迹面积 <b>${show(order.gpsArea, ' 亩')}</b>，有效作业面积 <b>${show(order.effectiveArea, ' 亩')}</b>，差异率 <b>${show(diff)}</b>。<br/>` +
     (a.length
       ? `后端返回 ${a.length} 处异常判定：<br/>${a.map((x) => `· <b>${x.type}</b>｜${x.at}（第 ${x.point} 个轨迹点）：${x.desc}`).join('<br/>')}`
       : '后端当前<b>未返回异常判定结果</b>，因此无法认定“无异常”；以上仅为轨迹面积与有效面积的原始对比，不做模型估算。')
@@ -368,7 +368,7 @@ async function runOrchestrator(steps, mark, tool, message) {
         columns: ['类型', '单据号', '主体', '状态', '处理建议'],
         rows: [
           ...pendingReview.slice(0, 3).map((r) => ['复核申请', r.id, r.trajectoryInfoId || '—', r.statusLabel || '—', '完成初核/终审']),
-          ...statements.list.slice(0, 2).map((s) => ['结算待确认', s.id, s.operatorName || '—', s.status, '核对后确认结算'])
+          ...statements.list.slice(0, 2).map((s) => ['结算待确认', s.id, s.phoneNumber || '—', s.status, '核对后确认结算'])
         ]
       },
       links: [
