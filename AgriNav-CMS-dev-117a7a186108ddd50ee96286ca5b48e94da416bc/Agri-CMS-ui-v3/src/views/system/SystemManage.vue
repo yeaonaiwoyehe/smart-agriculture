@@ -104,9 +104,10 @@
               <el-table-column label="状态" width="90" align="center">
                 <template #default="{ row }"><StatusTag :status="row.statusLabel" /></template>
               </el-table-column>
-              <el-table-column label="操作" width="110">
+              <el-table-column label="操作" width="170">
                 <template #default="{ row }">
                   <el-button link type="primary" size="small" @click="selectRole(row)">查看权限</el-button>
+                  <el-button link type="success" size="small" @click="openPermDialog(row)">配置权限</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -442,12 +443,33 @@
       </template>
       <el-empty v-else description="暂无数据" />
     </el-drawer>
+
+    <el-dialog v-model="permDialog.visible" :title="`配置菜单权限 · ${permDialog.roleName}`" width="640px"
+      append-to-body destroy-on-close>
+      <el-alert type="info" :closable="false" show-icon
+        title="勾选菜单与按钮，父菜单随子项自动联动；保存后该角色立即生效。" />
+      <div v-if="permDialog.loading" v-loading="true" class="perm-loading" />
+      <el-tree
+        v-else
+        ref="permTreeRef"
+        :data="permDialog.menus"
+        node-key="id"
+        show-checkbox
+        default-expand-all
+        :props="treeProps"
+        class="perm-tree mt-2"
+      />
+      <template #footer>
+        <el-button @click="permDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="permDialog.saving" @click="savePerm">保存</el-button>
+      </template>
+    </el-dialog>
     </template>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { isAdminUser } from '@/stores/permission'
 import {
@@ -455,6 +477,8 @@ import {
   getPermissionAuditSnapshot, listAgentAuditLogs
 } from '@/services/api'
 import { roleMenuTreeselect, treeselect } from '@/api/system/menu'
+import { getRole, updateRole } from '@/api/system/role'
+import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
@@ -636,6 +660,70 @@ async function selectRole(role) {
   }
 }
 
+/* ---------------- 角色菜单权限配置（可编辑） ---------------- */
+const permTreeRef = ref(null)
+const treeProps = { label: 'label', children: 'children' }
+const permDialog = reactive({
+  visible: false,
+  loading: false,
+  saving: false,
+  roleId: null,
+  roleName: '',
+  role: null,
+  menus: []
+})
+
+async function openPermDialog(row) {
+  if (!row) return
+  const roleId = row.id
+  permDialog.visible = true
+  permDialog.loading = true
+  permDialog.saving = false
+  permDialog.roleId = roleId
+  permDialog.roleName = row.roleName || ''
+  permDialog.role = null
+  permDialog.menus = []
+  try {
+    const [roleRes, treeRes] = await Promise.all([
+      getRole(roleId),
+      roleMenuTreeselect(roleId)
+    ])
+    permDialog.role = roleRes.data
+    permDialog.roleName = roleRes.data.roleName
+    permDialog.menus = Array.isArray(treeRes.menus) ? treeRes.menus : []
+    const checked = Array.isArray(treeRes.checkedKeys) ? treeRes.checkedKeys : []
+    await nextTick()
+    permTreeRef.value?.setCheckedKeys(checked)
+  } catch (err) {
+    ElMessage.error(err?.msg || err?.message || '加载角色信息失败')
+    permDialog.visible = false
+  } finally {
+    permDialog.loading = false
+  }
+}
+
+async function savePerm() {
+  const tree = permTreeRef.value
+  if (!tree || !permDialog.role) return
+  const checked = tree.getCheckedKeys()
+  const halfChecked = tree.getHalfCheckedKeys()
+  const menuIds = [...checked, ...halfChecked]
+  permDialog.saving = true
+  try {
+    await updateRole({ ...permDialog.role, menuIds })
+    ElMessage.success('权限已保存并立即生效')
+    permDialog.visible = false
+    loadRoles()
+    if (selectedRole.value && String(selectedRole.value.id) === String(permDialog.roleId)) {
+      selectRole(selectedRole.value)
+    }
+  } catch (err) {
+    ElMessage.error(err?.msg || err?.message || '保存失败，请稍后重试')
+  } finally {
+    permDialog.saving = false
+  }
+}
+
 /* ---------------- 按需加载 ---------------- */
 const dictPanelRef = ref(null)
 const loaders = {
@@ -718,6 +806,8 @@ function openOperDetail(row) {
 .state-block { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: 8px 0; }
 .pad-tip { padding: 14px 16px; font-size: 12.5px; color: var(--text-2); }
 .matrix-wrap { min-height: 80px; }
+.perm-loading { min-height: 220px; }
+.perm-tree { max-height: 46vh; overflow: auto; padding: 4px 4px 8px; }
 .panel-pager { padding: 6px 14px 10px; display: flex; justify-content: flex-end; }
 .chk { color: var(--brand-600); font-weight: 700; }
 .dash { color: var(--text-3); }
