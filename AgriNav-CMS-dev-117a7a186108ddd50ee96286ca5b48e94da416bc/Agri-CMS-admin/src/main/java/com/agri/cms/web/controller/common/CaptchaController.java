@@ -1,6 +1,7 @@
 package com.agri.cms.web.controller.common;
 
 import com.agri.cms.common.core.domain.AjaxResult;
+import com.agri.cms.framework.web.service.ImageCaptchaService;
 import com.agri.cms.system.service.CaptchaService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,6 +25,9 @@ public class CaptchaController {
 
     @Resource
     private CaptchaService captchaService;
+
+    @Resource
+    private ImageCaptchaService imageCaptchaService;
 
 
     /**
@@ -61,6 +65,15 @@ public class CaptchaController {
         AjaxResult ajax = AjaxResult.success();
         ajax.putAll(captchaService.getImage(response));
         return ajax;
+    }
+
+    /**
+     * 生成登录用字符图形验证码，返回 uuid 与 base64 图片。
+     */
+    @Operation(summary = "获取登录图形验证码")
+    @GetMapping("/captchaImage")
+    public AjaxResult getImageCaptcha() throws Exception {
+        return imageCaptchaService.create();
     }
 
 }

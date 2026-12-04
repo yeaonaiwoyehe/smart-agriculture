@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { login as loginApi, getInfo as getInfoApi, logout as logoutApi } from '@/api/login'
+import { login as loginApi, loginByPassword as loginByPasswordApi, getInfo as getInfoApi, logout as logoutApi } from '@/api/login'
 import { getToken, setToken } from '@/utils/auth'
 import defaultAvatar from '@/assets/images/profile.jpg'
 import { authTrace } from '@/utils/authTrace'
@@ -48,6 +48,20 @@ export const useUserStore = defineStore('user', {
       setToken(token)
       this.token = token
       if (authTrace) authTrace('[AUTH-TRACE] userStore.login: AFTER setToken', 'tokenStored=', !!this.token)
+      return res
+    },
+
+    // 手机号密码登录：POST /loginByPassword?phoneNumber=&password=&code=&uuid=
+    async loginByPassword(phoneNumber, password, code, uuid) {
+      const res = await loginByPasswordApi(phoneNumber, password, code, uuid)
+      const token = res?.token
+      if (!token) {
+        const err = new Error('登录响应未返回 token')
+        err.payload = res
+        throw err
+      }
+      setToken(token)
+      this.token = token
       return res
     },
 

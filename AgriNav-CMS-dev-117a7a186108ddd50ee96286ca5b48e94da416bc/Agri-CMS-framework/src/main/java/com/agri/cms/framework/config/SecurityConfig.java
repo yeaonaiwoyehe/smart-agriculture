@@ -108,7 +108,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests((requests) -> {
                     permitAllUrl.getUrls().forEach(url -> requests.requestMatchers(url).permitAll());
                     // 对于登录login 注册register 验证码captchaImage 允许匿名访问
-                    requests.requestMatchers("/login", "/register", "/captcha", "/landPlot/**", "/captchaQR", "/validateQR", "/render", "/loginOAuth", "/loginWechatMobile",
+                    requests.requestMatchers("/login", "/loginByPassword", "/register", "/captcha", "/landPlot/**", "/captchaQR", "/captchaImage", "/validateQR", "/render", "/loginOAuth", "/loginWechatMobile",
                                     "/loginWithoutSecret", "/loginQR", "/validate", "/system/user/check/**", "/system/user/bind").permitAll()
                             // 静态资源，可匿名访问
                             .requestMatchers(HttpMethod.GET, "/", "/*.html", "/**.html", "/**.css", "/**.js", "/profile/**").permitAll()
