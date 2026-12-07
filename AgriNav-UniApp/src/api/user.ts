@@ -30,6 +30,10 @@ function asRows<T = any>(res: any): T[] {
 function parsePoint(value: any): { latitude: number; longitude: number } {
   const empty = { latitude: 0, longitude: 0 }
   if (!value) return empty
+  // 后端未接管 GeometrySerializer 时，postgis 几何被序列化成 { value: 'SRID=4326;POINT(lon lat)' }
+  if (typeof value === 'object' && value !== null && typeof value.value === 'string') {
+    return parsePoint(value.value)
+  }
   if (typeof value === 'string') {
     const wkt = value.replace(/^SRID=\d+;/i, '')
     const m = wkt.match(/POINT\s*\(\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/i)
@@ -50,6 +54,9 @@ function parsePoint(value: any): { latitude: number; longitude: number } {
 
 function parsePolygon(value: any): Array<{ latitude: number; longitude: number }> {
   if (!value) return []
+  if (typeof value === 'object' && !Array.isArray(value) && typeof value.value === 'string') {
+    return parsePolygon(value.value)
+  }
   if (Array.isArray(value)) {
     return value
       .map((p) => parsePoint(p))
@@ -157,6 +164,27 @@ export async function fetchPlots(): Promise<Plot[]> {
     center: parsePoint(p.centerPoint),
     boundary: parsePolygon(p.boundary)
   }))
+}
+
+/** 按 ID 查单个地块：GET /landPlot/{id}（任务关联地块不在列表首页时按需补拉） */
+export async function fetchPlotById(id: number | string): Promise<Plot | null> {
+  if (isMockEnabled()) return mockUser.fetchPlots().find((p) => p.plotId === Number(id)) || null
+  const res = await request<AjaxResult>({
+    url: `/landPlot/${id}`,
+    method: 'GET'
+  })
+  const p = (res as any)?.data
+  if (!p || !p.id) return null
+  return {
+    plotId: Number(p.id ?? 0),
+    plotName: p.landName || '未命名地块',
+    plotNo: '--',
+    address: p.address || '--',
+    area: Number(p.landArea ?? 0),
+    cropName: '--',
+    center: parsePoint(p.centerPoint),
+    boundary: parsePolygon(p.boundary)
+  }
 }
 
 /** 作业概览统计（真实模式由结算数据聚合，后端暂缺当日作业统计接口） */

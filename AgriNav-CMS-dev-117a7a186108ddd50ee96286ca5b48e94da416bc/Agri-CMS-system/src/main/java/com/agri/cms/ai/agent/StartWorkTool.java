@@ -24,10 +24,14 @@ import java.util.Map;
 public class StartWorkTool implements AgentTool {
 
     private static final String PLOT_ID = "plot_id";
+    private static final String WORK_NO = "work_no";
     private static final String WORK_TYPE = "work_type";
     private static final String WIDTH = "width";
     private static final String LONGITUDE = "longitude";
     private static final String LATITUDE = "latitude";
+
+    /** 默认作业幅宽（厘米） */
+    private static final int DEFAULT_WIDTH = 200;
 
     private final ObjectMapper objectMapper;
     private final WorkOrderService workOrderService;
@@ -44,12 +48,13 @@ public class StartWorkTool implements AgentTool {
 
     @Override
     public String description() {
-        return "开始一项作业并生成作业单号。需要地块编号 plot_id 和作业类型 work_type（4001-4006），可选幅宽 width 与当前定位经纬度。当用户说开始作业、开始干活、下地干活时调用。";
+        return "开始一项作业并生成作业单号。需要作业类型 work_type（4001-4006），地块可通过 plot_id（数字地块编号）或 work_no（农活/工单编号，如 F005）二选一提供，可选幅宽 width（厘米），用户未提供时默认按 200 厘米处理，可选当前定位经纬度。当用户说开始作业、开始干活、下地干活时调用。";
     }
 
     @Override
     public List<String> requiredParams() {
-        return List.of(PLOT_ID, WORK_TYPE);
+        // plot_id 可由 work_no 解析，因此不放入必填，执行时再校验二选一
+        return List.of(WORK_TYPE);
     }
 
     @Override
@@ -61,8 +66,13 @@ public class StartWorkTool implements AgentTool {
 
         ObjectNode plotId = objectMapper.createObjectNode();
         plotId.put("type", "integer");
-        plotId.put("description", "地块编号");
+        plotId.put("description", "地块编号（数字，与 work_no 二选一）");
         properties.set(PLOT_ID, plotId);
+
+        ObjectNode workNo = objectMapper.createObjectNode();
+        workNo.put("type", "string");
+        workNo.put("description", "农活/工单编号，如 F005（与 plot_id 二选一，提供后会自动解析对应地块）");
+        properties.set(WORK_NO, workNo);
 
         ObjectNode workType = objectMapper.createObjectNode();
         workType.put("type", "integer");
@@ -71,7 +81,7 @@ public class StartWorkTool implements AgentTool {
 
         ObjectNode width = objectMapper.createObjectNode();
         width.put("type", "integer");
-        width.put("description", "作业幅宽（厘米，可选）");
+        width.put("description", "作业幅宽（厘米，可选；用户未提供时默认 200 厘米）");
         properties.set(WIDTH, width);
 
         ObjectNode longitude = objectMapper.createObjectNode();
@@ -87,7 +97,6 @@ public class StartWorkTool implements AgentTool {
         schema.set("properties", properties);
 
         ArrayNode required = objectMapper.createArrayNode();
-        required.add(PLOT_ID);
         required.add(WORK_TYPE);
         schema.set("required", required);
         return schema;
@@ -98,16 +107,74 @@ public class StartWorkTool implements AgentTool {
         return true;
     }
 
+    /**
+     * 面向农机手的确认文案，不出现工具名与参数名；幅宽始终展示（默认 200 厘米）。
+     */
+    @Override
+    public String buildSummary(Map<String, Object> arguments) {
+        Long plotId = ToolArgs.toLong(ToolArgs.get(arguments, PLOT_ID));
+        String workNo = ToolArgs.toText(ToolArgs.get(arguments, WORK_NO));
+        Long workType = ToolArgs.toLong(ToolArgs.get(arguments, WORK_TYPE));
+        Integer width = ToolArgs.toInt(ToolArgs.get(arguments, WIDTH));
+        if (width == null || width <= 0) {
+            width = DEFAULT_WIDTH;
+        }
+
+        if (plotId == null && workNo != null && !workNo.isBlank()) {
+            plotId = workOrderService.resolvePlotIdByWorkNo(workNo);
+        }
+        String plotName = plotId == null ? null : workOrderService.plotName(plotId);
+        if (plotName == null && workNo != null && !workNo.isBlank()) {
+            plotName = "工单 " + workNo + " 对应的地块";
+        }
+        if (plotName == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder("确认开始作业？地块：").append(plotName)
+                .append("，类型：").append(workTypeName(workType))
+                .append("，幅宽：").append(width).append(" 厘米");
+        sb.append("。如需调整幅宽，直接告诉我即可。");
+        return sb.toString();
+    }
+
+    private String workTypeName(Long workType) {
+        if (workType == null) {
+            return "未指定";
+        }
+        return switch (workType.intValue()) {
+            case 4001 -> "耕地";
+            case 4002 -> "旋耕";
+            case 4003 -> "播种";
+            case 4004 -> "植保";
+            case 4005 -> "收割";
+            case 4006 -> "秸秆还田";
+            default -> "类型 " + workType;
+        };
+    }
+
     @Override
     public ToolResult execute(Map<String, Object> arguments) {
         Long userId = SecurityUtils.getUserId();
         String userName = SecurityUtils.getUsername();
 
         Long plotId = ToolArgs.toLong(ToolArgs.get(arguments, PLOT_ID));
+        String workNo = ToolArgs.toText(ToolArgs.get(arguments, WORK_NO));
         Long workType = ToolArgs.toLong(ToolArgs.get(arguments, WORK_TYPE));
         Integer width = ToolArgs.toInt(ToolArgs.get(arguments, WIDTH));
+        // 用户未提供幅宽时默认 200 厘米
+        if (width == null || width <= 0) {
+            width = DEFAULT_WIDTH;
+        }
         Double longitude = ToolArgs.toDouble(ToolArgs.get(arguments, LONGITUDE));
         Double latitude = ToolArgs.toDouble(ToolArgs.get(arguments, LATITUDE));
+
+        // 未直接给数字地块编号时，用工单号（农活编号）解析地块
+        if (plotId == null && workNo != null && !workNo.isBlank()) {
+            plotId = workOrderService.resolvePlotIdByWorkNo(workNo);
+            if (plotId == null) {
+                return ToolResult.fail("未找到工单号 " + workNo + " 对应的地块，请核对后再试。");
+            }
+        }
 
         WorkOrderResult result = workOrderService.startWork(
                 plotId, workType, width, longitude, latitude,
@@ -117,8 +184,8 @@ public class StartWorkTool implements AgentTool {
             return ToolResult.fail(result.message());
         }
 
+        // message 已含作业单号，只补回执编号，避免模型复读时出现两遍单号
         String content = result.message()
-                + "，作业单号：" + result.workOrderNo()
                 + "，回执编号：" + result.receiptNo()
                 + (result.boundaryWarning() == null ? "" : "。" + result.boundaryWarning());
         return ToolResult.ok(content, result.receiptNo());

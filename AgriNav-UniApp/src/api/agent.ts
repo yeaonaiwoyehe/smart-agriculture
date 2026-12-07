@@ -93,16 +93,14 @@ function mapRouteAnswer(data: any): AgentReply {
     : undefined
 
   if (status === 'NEED_CONFIRM') {
+    const answerText = normalizeAnswer(String(data?.answer || ''))
     return {
       tool,
-      text:
-        normalizeAnswer(String(data?.answer || '')) ||
-        `该操作属于业务写操作，需要你确认后才会执行。`,
+      text: answerText || '为避免误操作，请你确认后再执行。',
       confirm: {
         action: toolName || 'unknown',
         label: `确认${label || '执行'}`,
-        // 后端 RoutedAnswer 未返回 summary 字段，这里如实说明按工具名确认
-        summary: `即将执行「${label || toolName || '操作'}」（工具：${toolName || '未知'}）。后端未返回参数摘要，请确认无误后再执行。`,
+        summary: answerText || `即将执行「${label || '操作'}」，请确认无误后再执行。`,
         params: {},
         token: data?.confirmToken || undefined
       },

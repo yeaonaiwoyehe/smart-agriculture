@@ -3,6 +3,7 @@ package com.agri.cms.ai.tool;
 import com.agri.cms.ai.audit.AgentAuditLog;
 import com.agri.cms.ai.audit.AuditLogService;
 import com.agri.cms.ai.client.LlmClient;
+import com.agri.cms.ai.conversation.AgentConversationMessage;
 import com.agri.cms.ai.model.ChatCompletionResponse;
 import com.agri.cms.ai.model.ChatMessage;
 import com.agri.cms.ai.model.ToolCall;
@@ -68,6 +69,18 @@ public class ToolCallingService {
      * 处理用户消息，可携带系统提示词。
      */
     public ToolConversation handle(String systemPrompt, String userMessage) {
+        return handle(systemPrompt, userMessage, List.of());
+    }
+
+    /**
+     * 处理用户消息，携带会话历史以支持多轮追问补参。
+     *
+     * @param systemPrompt 系统提示词，可空
+     * @param userMessage  当前用户输入
+     * @param history      最近若干轮会话消息（按时间正序），可空
+     */
+    public ToolConversation handle(String systemPrompt, String userMessage,
+                                   List<AgentConversationMessage> history) {
         long startNanos = System.nanoTime();
         List<ChatMessage> messages = new ArrayList<>();
         // 未显式提供系统提示词时，加载默认工具调度提示词，让纯自然语言也能准确选工具
@@ -76,6 +89,19 @@ public class ToolCallingService {
                 : promptTemplateManager.renderTemplate(DEFAULT_TOOL_PROMPT_PATH, Map.of());
         if (effectivePrompt != null && !effectivePrompt.isBlank()) {
             messages.add(ChatMessage.system(effectivePrompt));
+        }
+        // 拼接历史消息，让模型理解用户当前输入是在回答上一轮追问
+        if (history != null) {
+            for (AgentConversationMessage msg : history) {
+                if (msg.getContent() == null || msg.getContent().isBlank()) {
+                    continue;
+                }
+                if ("assistant".equalsIgnoreCase(msg.getRole())) {
+                    messages.add(ChatMessage.assistant(msg.getContent()));
+                } else {
+                    messages.add(ChatMessage.user(msg.getContent()));
+                }
+            }
         }
         messages.add(ChatMessage.user(userMessage));
 
@@ -171,8 +197,11 @@ public class ToolCallingService {
         }
 
         if (tool.isWriteOperation()) {
-            // 写操作：登记待确认，等待用户二次确认
-            String summary = buildSummary(tool, arguments);
+            // 写操作：登记待确认，等待用户二次确认；摘要优先用工具提供的口语化文案
+            String summary = tool.buildSummary(arguments);
+            if (summary == null || summary.isBlank()) {
+                summary = buildSummary(tool, arguments);
+            }
             String token = confirmationManager
                     .register(PendingConfirmation.of(tool.name(), arguments, summary));
             log.info("写操作等待确认：{} 确认令牌={}", tool.name(), token);

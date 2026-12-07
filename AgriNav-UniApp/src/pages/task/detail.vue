@@ -5,15 +5,14 @@ import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import type { Task } from '@/types'
 import { fetchTaskDetail } from '@/api/task'
-import { isMockEnabled } from '@/config'
 import { useTaskStore } from '@/stores/task'
 import { useWorkStore } from '@/stores/work'
 import { TASK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatMoney, formatTime, relativeTime } from '@/utils/format'
-import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import { confirmAction, askWorkWidth, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import { showDialog } from '@/utils/dialog'
+import SfDialog from '@/components/SfDialog.vue'
 import { go, goAgent, goBack } from '@/utils/nav'
-
-const realMode = !isMockEnabled()
 
 const task = ref<Task | null>(null)
 const loading = ref(true)
@@ -73,7 +72,7 @@ async function handleClaim() {
   try {
     const res = await taskStore.claim(task.value.id)
     hideLoading()
-    uni.showModal({
+    showDialog({
       title: '接收成功',
       content: `回执编号：${res.receiptNo}\n接收时间：${res.claimedAt}\n\n任务已进入「待作业」。`,
       showCancel: false,
@@ -88,28 +87,34 @@ async function handleClaim() {
 
 async function handleStart() {
   if (!task.value) return
+  const selected = task.value
   const ok = await confirmAction({
     title: '确认开始作业',
-    content: `地块：${task.value.plot.plotName}\n作业：${task.value.workTypeName}\n\n开工后开始记录时长与轨迹。`,
-    confirmText: '开始作业'
+    content: `任务：${selected.taskNo}\n地块：${selected.plot.plotName}\n作业：${selected.workTypeName}\n\n开工后开始记录时长与轨迹。`,
+    confirmText: '下一步'
   })
   if (!ok) return
+
+  const widthCm = await askWorkWidth(200)
+  if (widthCm === null) return
+
   showLoading('开工中')
   try {
     const order = await workStore.start({
-      taskId: task.value.id,
-      plotId: task.value.plot.plotId,
-      plotName: task.value.plot.plotName,
-      workTypeId: task.value.workTypeId,
-      workTypeName: task.value.workTypeName
+      taskId: selected.id,
+      plotId: selected.plot.plotId,
+      plotName: selected.plot.plotName,
+      workTypeId: selected.workTypeId,
+      workTypeName: selected.workTypeName,
+      widthCm
     })
     hideLoading()
-    uni.showModal({
+    showDialog({
       title: '开工成功',
       content: `作业单号：${order.trajectoryInfoId}\n回执编号：${order.receiptNo || '--'}`,
       showCancel: false,
-      success: () => go('/pages/work/index')
-    })
+      confirmText: '好的'
+    }).then(() => go('/pages/work/index'))
   } catch (e) {
     hideLoading()
     toast(errorMessage(e, '开工失败'))
@@ -209,15 +214,12 @@ function askAgent() {
               在助手中认领该农活
             </view>
             <view
-              v-else-if="task.status === 'claimed' && !realMode"
+              v-else-if="task.status === 'claimed'"
               class="btn btn--primary grow"
               @tap="handleStart"
             >
               <SfIcon name="play" :size="34" color="#ffffff" />
               <text>开始作业</text>
-            </view>
-            <view v-else-if="task.status === 'claimed'" class="btn btn--soft grow" @tap="askAgent">
-              在助手中开始作业
             </view>
             <view v-else-if="task.status === 'working'" class="btn btn--primary grow" @tap="go('/pages/work/index')">
               进入作业控制台
@@ -315,6 +317,7 @@ function askAgent() {
         <view class="btn btn--ghost btn--sm" @tap="go('/pages/task/index')">返回任务列表</view>
       </view>
     </view>
+    <SfDialog />
   </view>
 </template>
 
