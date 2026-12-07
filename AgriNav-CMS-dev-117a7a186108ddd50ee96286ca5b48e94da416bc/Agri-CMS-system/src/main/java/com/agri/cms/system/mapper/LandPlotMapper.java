@@ -30,10 +30,12 @@ public interface LandPlotMapper extends BaseMapper<LandPlot> {
 
     IPage<LandLedgerRow> selectLedgerPage(Page<LandLedgerRow> page, @Param("creator") String creator,
                                          @Param("keyword") String keyword, @Param("district") String district,
-                                         @Param("codes") boolean codes, @Param("profiles") boolean profiles);
+                                         @Param("codes") boolean codes, @Param("profiles") boolean profiles,
+                                         @Param("fullScope") boolean fullScope, @Param("deptId") Long deptId);
 
     List<LandLedgerDistrict> summarizeLedger(@Param("creator") String creator,
-                                              @Param("codes") boolean codes, @Param("profiles") boolean profiles);
+                                              @Param("codes") boolean codes, @Param("profiles") boolean profiles,
+                                              @Param("fullScope") boolean fullScope, @Param("deptId") Long deptId);
 
     List<LandPlot> queryByConditions(Map<String, Object> conditions);
 

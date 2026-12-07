@@ -4,7 +4,20 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.agri.cms.system.mapper.LandPlotMapper">
     <sql id="ledgerScope">
-        plot.is_deleted = 0 AND plot.create_by = #{creator}
+        plot.is_deleted = 0
+        <choose>
+            <when test="fullScope">
+                <!-- 全量角色：admin / company_admin / finance，不再附加归属条件 -->
+            </when>
+            <when test="deptId != null">
+                <!-- 片区队长：仅本片区地块 -->
+                AND plot.dept_id = #{deptId}
+            </when>
+            <otherwise>
+                <!-- 机手：仅本人创建的地块 -->
+                AND plot.create_by = #{creator}
+            </otherwise>
+        </choose>
     </sql>
     <sql id="ledgerJoins">
         <if test="codes">

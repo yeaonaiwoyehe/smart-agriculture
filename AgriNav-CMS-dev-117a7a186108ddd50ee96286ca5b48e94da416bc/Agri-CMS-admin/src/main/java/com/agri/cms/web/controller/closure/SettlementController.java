@@ -52,7 +52,7 @@ public class SettlementController extends BaseController {
 
     @Operation(summary = "生成结算单")
     @PostMapping("/generate")
-    @PreAuthorize("@ss.hasPermi('agri:settlement:generate')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,finance')")
     public AjaxResult generate(@RequestParam Short periodType,
                                @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
                                @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodEnd,
@@ -64,7 +64,7 @@ public class SettlementController extends BaseController {
 
     @Operation(summary = "更新结算单状态")
     @PutMapping("/status")
-    @PreAuthorize("@ss.hasPermi('agri:settlement:edit')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,finance')")
     public AjaxResult updateStatus(@RequestParam Long id, @RequestParam Short status) {
         settlementService.updateStatus(id, status);
         return success();
@@ -72,7 +72,7 @@ public class SettlementController extends BaseController {
 
     @Operation(summary = "导出结算明细Excel")
     @PostMapping("/export/{id}")
-    @PreAuthorize("@ss.hasPermi('agri:settlement:export')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,finance')")
     public void export(@PathVariable Long id, HttpServletResponse response) {
         List<SettlementExportVO> data = settlementService.buildExportData(id);
         ExcelUtil<SettlementExportVO> util = new ExcelUtil<>(SettlementExportVO.class);

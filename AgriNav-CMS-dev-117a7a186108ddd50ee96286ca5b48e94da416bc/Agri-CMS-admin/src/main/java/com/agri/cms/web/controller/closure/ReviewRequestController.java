@@ -49,7 +49,7 @@ public class ReviewRequestController extends BaseController {
 
     @Operation(summary = "队长初核")
     @PutMapping("/initial")
-    @PreAuthorize("@ss.hasPermi('agri:reviewRequest:review')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
     public AjaxResult initialReview(@RequestParam Long id,
                                     @RequestParam boolean pass,
                                     @RequestParam(required = false) String comment) {
@@ -59,7 +59,7 @@ public class ReviewRequestController extends BaseController {
 
     @Operation(summary = "管理员终审")
     @PutMapping("/final")
-    @PreAuthorize("@ss.hasPermi('agri:reviewRequest:review')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
     public AjaxResult finalReview(@RequestParam Long id,
                                   @RequestParam boolean pass,
                                   @RequestParam(required = false) String comment) {
