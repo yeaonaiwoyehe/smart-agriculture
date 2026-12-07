@@ -8,6 +8,7 @@ import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
 import { goBack } from '@/utils/nav'
 import { confirmAction, toast } from '@/utils/ui'
+import SfDialog from '@/components/SfDialog.vue'
 
 const app = useAppStore()
 const user = useUserStore()
@@ -184,6 +185,7 @@ async function checkGps() {
       <SfIcon name="shield" :size="28" color="#6a7b70" />
       <text>演示模式与真实模式严格隔离：演示数据不会上传服务器，真实请求也不会回落到演示数据。</text>
     </view>
+    <SfDialog />
   </view>
 </template>
 

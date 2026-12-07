@@ -12,6 +12,7 @@ import { isMockEnabled } from '@/config'
 import { useTaskStore } from '@/stores/task'
 import { formatArea } from '@/utils/format'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import SfDialog from '@/components/SfDialog.vue'
 import { go, goBack } from '@/utils/nav'
 
 const store = useTaskStore()
@@ -219,6 +220,7 @@ async function claim(t: Task) {
           >
             {{ t.label }}
           </view>
+          <view class="tab" @tap="go('/pages/work/history')">作业记录</view>
         </view>
       </scroll-view>
 
@@ -333,6 +335,7 @@ async function claim(t: Task) {
     </template>
 
     <AppTabBar active="tasks" />
+    <SfDialog />
   </view>
 </template>
 

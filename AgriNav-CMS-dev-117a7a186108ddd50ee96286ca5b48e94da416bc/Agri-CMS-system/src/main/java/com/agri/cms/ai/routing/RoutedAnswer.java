@@ -41,11 +41,15 @@ public record RoutedAnswer(
      */
     public static RoutedAnswer fromTool(ToolConversation conv) {
         String source = buildDataSource(conv);
+        // NEED_CONFIRM 时 reply 为空，回退为确认摘要（口语化文案）返回给前端展示
+        String answer = (conv.reply() != null && !conv.reply().isBlank())
+                ? conv.reply()
+                : conv.summary();
         return new RoutedAnswer(
                 QueryRouteType.BUSINESS_DATA.getCode(),
                 QueryRouteType.BUSINESS_DATA.getDisplayName(),
                 conv.status(),
-                conv.reply(),
+                answer,
                 source,
                 conv.confirmToken(),
                 conv.receiptNo(),

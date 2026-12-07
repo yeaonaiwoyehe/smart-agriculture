@@ -11,6 +11,7 @@ import { go, goBack } from '@/utils/nav'
 import { parseAnswerBlocks } from '@/utils/markdown'
 import type { AnswerBlock, TaskFieldKind } from '@/utils/markdown'
 import { confirmAction, toast } from '@/utils/ui'
+import SfDialog from '@/components/SfDialog.vue'
 
 const store = useAgentStore()
 const app = useAppStore()
@@ -207,8 +208,9 @@ async function handleVoice() {
           asrSession.stop()
           asrSession = null
         }
-        // 识别文本填入输入框，让用户自己点发送（不自动发送）
-        input.value = t
+        // 识别文本追加到输入框现有内容后，让用户自己点发送（不自动发送）
+        const existing = input.value.trimEnd()
+        input.value = existing ? `${existing} ${t}` : t
       } else {
         toast('没听清，请再说一次')
         resetAsr()
@@ -517,7 +519,7 @@ function toolStatusColor(status: string) {
                 <view class="btn btn--ghost btn--sm" @tap="handleCancel(msg)">取消</view>
                 <view class="btn btn--primary btn--sm" @tap="handleConfirm(msg)">确认执行</view>
               </view>
-              <text class="confirm-note">涉及写操作，请核对信息后执行</text>
+              <text class="confirm-note">请核对信息，确认无误后再执行</text>
             </view>
           </view>
         </view>
@@ -629,6 +631,7 @@ function toolStatusColor(status: string) {
         <text class="voice-hint">{{ cancelArmed ? '松手取消' : '上滑取消 · 说完自动识别' }}</text>
       </view>
     </view>
+    <SfDialog />
   </view>
 </template>
 

@@ -6,6 +6,8 @@ import { useUserStore } from '@/stores/user'
 import { maskPhone } from '@/utils/format'
 import { goBack } from '@/utils/nav'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import { showDialog } from '@/utils/dialog'
+import SfDialog from '@/components/SfDialog.vue'
 
 const user = useUserStore()
 const newPhone = ref('')
@@ -84,14 +86,14 @@ async function handleChangePhone() {
     await changePhone(newPhone.value, captcha.value)
     await user.loadProfile()
     hideLoading()
-    uni.showModal({
+    showDialog({
       title: '换绑成功',
       content: '手机号已更新，请使用新手机号登录。',
       showCancel: false,
-      success: () => {
-        user.logout()
-        uni.reLaunch({ url: '/pages/login/index' })
-      }
+      confirmText: '好的'
+    }).then(() => {
+      user.logout()
+      uni.reLaunch({ url: '/pages/login/index' })
     })
   } catch (e) {
     hideLoading()
@@ -124,10 +126,11 @@ async function handleChangePassword() {
     oldPwd.value = ''
     newPwd.value = ''
     confirmPwd.value = ''
-    uni.showModal({
+    showDialog({
       title: '修改成功',
       content: '密码已更新，请使用手机号 + 新密码登录。',
-      showCancel: false
+      showCancel: false,
+      confirmText: '好的'
     })
   } catch (e) {
     hideLoading()
@@ -254,6 +257,7 @@ async function handleChangePassword() {
       <SfIcon name="shield" :size="28" color="#6a7b70" />
       <text>换绑手机号或修改密码后需要重新登录，敏感操作均有审计记录。</text>
     </view>
+    <SfDialog />
   </view>
 </template>
 

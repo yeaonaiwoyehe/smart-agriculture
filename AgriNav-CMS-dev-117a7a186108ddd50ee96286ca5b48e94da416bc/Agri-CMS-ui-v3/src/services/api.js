@@ -236,7 +236,7 @@ export async function checkLandBoundary(plotId, longitude, latitude) {
 
 /** GET /landPlot/groups?type=VILLAGE|REGION —— 只统计当前账号名下未删除地块 */
 export async function listLandGroups(type = 'VILLAGE') {
-  const data = await remote.remoteLandGroups({ type })
+  const data = unwrapData(await remote.remoteLandGroups({ type }))
   const groups = Array.isArray(data?.groups) ? data.groups : []
   return {
     available: data?.available === true,
@@ -257,7 +257,7 @@ export async function listLandGroupAssignments(plotIds = []) {
   if (!ids.length) return []
   // axios 默认把数组序列化成 plotIds[]=1，Spring 的 @RequestParam List<String> 无法绑定；
   // 后端支持逗号分隔单值转换为 List，故显式拼接，且地块编号均为数字，不存在逗号歧义。
-  const data = await remote.remoteLandGroupAssignments({ plotIds: ids.join(',') })
+  const data = unwrapData(await remote.remoteLandGroupAssignments({ plotIds: ids.join(',') }))
   if (!Array.isArray(data)) return []
   return data.map((a) => ({
     plotId: String(a.plotId ?? ''),
