@@ -46,7 +46,7 @@ public class DispatchController extends BaseController {
 
     @Operation(summary = "单选派单")
     @PostMapping
-    @PreAuthorize("@ss.hasRole('admin')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
     public AjaxResult dispatchOne(@RequestBody DispatchRequest request) {
         WorkDispatch result = dispatchService.dispatchOne(request, String.valueOf(getUserId()));
         return AjaxResult.success("派单成功", result);
@@ -54,7 +54,7 @@ public class DispatchController extends BaseController {
 
     @Operation(summary = "批量派单")
     @PostMapping("/batch")
-    @PreAuthorize("@ss.hasRole('admin')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
     public AjaxResult dispatchBatch(@RequestBody BatchDispatchRequest request) {
         List<WorkDispatch> result = dispatchService.dispatchBatch(request, String.valueOf(getUserId()));
         return AjaxResult.success("批量派单成功，共 " + result.size() + " 单", result);
@@ -90,7 +90,7 @@ public class DispatchController extends BaseController {
 
     @Operation(summary = "取消派单")
     @PutMapping("/{id}/cancel")
-    @PreAuthorize("@ss.hasRole('admin')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
     public AjaxResult cancel(@PathVariable Long id) {
         dispatchService.cancel(id, String.valueOf(getUserId()));
         return success();
@@ -111,7 +111,7 @@ public class DispatchController extends BaseController {
 
     @Operation(summary = "调度派单建议（MA-01，仅建议不派单）")
     @GetMapping("/suggestion")
-    @PreAuthorize("@ss.hasRole('admin')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
     public AjaxResult suggestion() {
         DispatchSuggestionResult result = suggestionService.suggest();
         return AjaxResult.success(result);

@@ -1,6 +1,7 @@
 package com.agri.cms.system.service.impl;
 
 import com.agri.cms.common.exception.ServiceException;
+import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.system.domain.vo.ReportVO;
 import com.agri.cms.system.mapper.LandPlotGroupingMapper;
 import com.agri.cms.system.mapper.ReportMapper;
@@ -8,6 +9,7 @@ import com.agri.cms.system.mapper.ReportMapper.Filter;
 import com.agri.cms.system.mapper.ReportMapper.Scope;
 import com.agri.cms.system.mapper.ReportMapper.Window;
 import com.agri.cms.system.mapper.TrajectoryCorrectionMapper;
+import com.agri.cms.system.service.DataScopeService;
 import com.agri.cms.system.service.ReportService;
 import com.agri.cms.system.service.playback.PlaybackModels.Actor;
 import com.agri.cms.system.service.playback.PlaybackModels.Query;
@@ -39,15 +41,17 @@ public class ReportServiceImpl implements ReportService {
     private final ReportFilterCatalog filterCatalog;
     private final TrajectoryCorrectionMapper correctionMapper;
     private final TrajectoryAnomalyService anomalyService;
+    private final DataScopeService dataScopeService;
 
     public ReportServiceImpl(ReportMapper reportMapper, TrajectoryCorrectionMapper correctionMapper,
                              TrajectoryAnomalyService anomalyService, LandPlotGroupingMapper plotGrouping,
-                             ReportFilterCatalog filterCatalog) {
+                             ReportFilterCatalog filterCatalog, DataScopeService dataScopeService) {
         this.reportMapper = reportMapper;
         this.correctionMapper = correctionMapper;
         this.anomalyService = anomalyService;
         this.plotGrouping = plotGrouping;
         this.filterCatalog = filterCatalog;
+        this.dataScopeService = dataScopeService;
     }
 
     @Override
@@ -75,7 +79,16 @@ public class ReportServiceImpl implements ReportService {
         String district = filterValue(criteria.district(), 160);
         String type = filterValue(criteria.workType(), 100);
         String operator = filterValue(criteria.operator(), 80);
-        Scope scope = new Scope(actor.admin(), Long.toString(actor.userId()), actor.phone());
+        LoginScope loginScope = LoginScope.current();
+        // 全量：超管/公司管理员/财务；队长走片区；其余（机手）走本人。
+        boolean fullScope = loginScope.isFullScope() || loginScope.isFinance();
+        boolean deptScoped = loginScope.isTeamLeader();
+        List<String> deptPhones = deptScoped
+                ? dataScopeService.listPhonesByDept(loginScope.getDeptId()) : List.of();
+        List<String> deptUserIds = deptScoped
+                ? dataScopeService.listUserIdsByDept(loginScope.getDeptId()) : List.of();
+        Scope scope = new Scope(fullScope, Long.toString(actor.userId()), actor.phone(),
+                deptScoped, deptPhones, deptUserIds);
         boolean groupsReady = plotGrouping.isReady();
         Window optionsWindow = window(start, end, scope, Filter.ALL, groupsReady);
         var catalog = filterCatalog.build(reportMapper.selectFilterCatalog(optionsWindow));
@@ -98,7 +111,8 @@ public class ReportServiceImpl implements ReportService {
         report.setFilterOptions(catalog.options());
         report.setStartDate(start.toString());
         report.setEndDate(end.toString());
-        report.setScope(start + " 至 " + end + " · " + (scope.admin() ? "全平台" : "本人可见数据"));
+        String scopeLabel = scope.admin() ? "全平台" : (scope.deptScoped() ? "本片区" : "本人可见数据");
+        report.setScope(start + " 至 " + end + " · " + scopeLabel);
         report.setHasData(taskCount + dispatched + integer(settlement, "entries") > 0);
         report.setTrajectoryCount(taskCount);
 
