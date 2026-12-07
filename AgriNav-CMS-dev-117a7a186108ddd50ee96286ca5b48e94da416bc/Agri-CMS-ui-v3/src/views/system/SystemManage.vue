@@ -3,16 +3,11 @@
     <el-alert v-if="!isAdmin" class="mt-3" type="warning" :closable="false" show-icon
       title="当前账号没有访问系统管理的权限，管理查询已被阻止。" />
     <template v-else>
-    <PageHeader title="权限与审计" code="MP-06" group="系统管理"
-      desc="用户身份与数据范围由后端校验 · 全链路留痕，越权请求在接口层直接拦截。">
+    <PageHeader title="权限与审计" desc="用户、角色与操作审计">
       <template #actions>
         <el-button :icon="Refresh" :loading="currentLoading" @click="reloadCurrent">刷新</el-button>
       </template>
     </PageHeader>
-
-    <el-alert class="mt-2" type="info" :closable="false" show-icon
-      title="系统运行告警接口待接入"
-      description="后端暂未提供系统运行告警数据契约，本区域不再使用模拟数据。" />
 
     <el-tabs v-model="tab" class="mt-3">
       <!-- ==================== 用户管理 ==================== -->
@@ -146,7 +141,7 @@
           </el-select>
           <el-button type="primary" @click="apply('roles')">查询</el-button>
           <el-button @click="resetRoles">重置</el-button>
-          <span class="filter-hint grow">角色保存与数据范围调整本阶段暂未开放</span>
+          <span class="filter-hint grow">菜单授权保存已接入（updateRole + menuIds）；角色新增、基础信息编辑与数据范围调整暂未开放</span>
         </div>
 
         <div v-if="state.roles.error" class="state-block">
@@ -293,6 +288,17 @@
       <el-tab-pane label="参数配置" name="config">
         <!-- 首次进入该页签才挂载，避免在其它页签时也发起参数请求 -->
         <SystemConfigPanel v-if="loaded.config" ref="configPanelRef" />
+      </el-tab-pane>
+
+      <el-tab-pane label="在线用户" name="online">
+        <!-- S14.21B：只读面板，GET /monitor/online/list（权限 monitor:online:list），无强退写操作 -->
+        <OnlineUsersPanel v-if="loaded.online" ref="onlinePanelRef" />
+      </el-tab-pane>
+
+      <el-tab-pane label="服务器监控" name="server">
+        <!-- S14.50B：只读面板，GET /monitor/server + /monitor/cache + getNames（权限 monitor:server:list / monitor:cache:list），
+             无缓存键/值浏览、无清理写操作；仅超管可见（页签门禁 + 后端权限双重）。 -->
+        <ServerMonitorPanel v-if="loaded.server" ref="serverPanelRef" />
       </el-tab-pane>
 
       <!-- ==================== 登录日志 ==================== -->
@@ -637,6 +643,8 @@ import DeptPanel from '@/views/system/DeptPanel.vue'
 import PostPanel from '@/views/system/PostPanel.vue'
 import NoticePanel from '@/views/system/NoticePanel.vue'
 import ProfilePanel from '@/views/system/ProfilePanel.vue'
+import OnlineUsersPanel from '@/views/system/OnlineUsersPanel.vue'
+import ServerMonitorPanel from '@/views/system/ServerMonitorPanel.vue'
 
 const BUSINESS_TYPES = [
   { value: 0, label: '其他' },
@@ -994,6 +1002,8 @@ const deptPanelRef = ref(null)
 const postPanelRef = ref(null)
 const noticePanelRef = ref(null)
 const profilePanelRef = ref(null)
+const onlinePanelRef = ref(null)
+const serverPanelRef = ref(null)
 const loaders = {
   users: loadUsers,
   roles: loadRoles,
@@ -1008,9 +1018,12 @@ const loaders = {
   profile: () => {},
   sysdict: () => {},
   dict: () => {},
-  config: () => {}
+  config: () => {},
+  online: () => {},
+  // S14.50B：服务器监控由 ServerMonitorPanel 自身在挂载时加载，这里保持占位
+  server: () => {}
 }
-const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false, dept: false, post: false, notice: false, profile: false, sysdict: false, dict: false, config: false })
+const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false, dept: false, post: false, notice: false, profile: false, sysdict: false, dict: false, config: false, online: false, server: false })
 
 function ensure(key) {
   if (!isAdminUser() || loaded[key]) return
@@ -1084,6 +1097,10 @@ function reloadCurrent() {
   }
   if (tab.value === 'config') {
     configPanelRef.value?.reloadAll?.()
+    return
+  }
+  if (tab.value === 'server') {
+    serverPanelRef.value?.reloadAll?.()
     return
   }
   loaders[tab.value]()

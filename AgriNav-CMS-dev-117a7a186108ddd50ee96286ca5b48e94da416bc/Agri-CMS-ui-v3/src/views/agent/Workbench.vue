@@ -2,9 +2,7 @@
   <div class="page">
     <PageHeader
       title="Agent 工作台"
-      code="AI-CENTER"
-      group="AI 智能体"
-      desc="统一智能体交互入口：自然语言对话、多轮上下文、业务工具调用、执行步骤与人工确认全程可见。"
+      desc="智能体对话与任务执行"
     >
       <template #actions>
         <el-button :icon="Refresh" @click="reload">刷新</el-button>
@@ -18,9 +16,6 @@
 
     <div class="grid cols-4">
       <StatCard label="Agent 配置" :value="agents.length" unit="个" icon="Cpu" foot="前端内置注册表，共 5 个智能体" />
-      <StatCard label="今日会话" value="—" unit="" icon="ChatDotRound" foot="暂无会话统计接口" />
-      <StatCard label="工具调用" value="—" unit="" icon="Tools" tone="blue" foot="暂无工具调用统计接口" />
-      <StatCard label="待人工确认" value="—" unit="" icon="Warning" tone="amber" foot="暂无统计接口" />
     </div>
 
     <div class="workbench mt-3">

@@ -2,9 +2,7 @@
   <div class="page">
     <PageHeader
       title="地块管理"
-      code="MP-01"
-      group="业务管理"
-      desc="一地一码 · 边界可信 · 面积可追溯，统一管理地块矢量边界、权属作物与版本变更，为派单、核算与结算提供唯一地块主数据。"
+      desc="地块信息与边界管理"
     >
       <template #actions>
         <el-button :icon="Plus" @click="openCreate">新增地块</el-button>
@@ -40,15 +38,22 @@
     </div>
 
     <div class="land-grid">
-      <PanelCard title="地块分布" sub="显示当前页地块，点击可聚焦边界">
-        <template #extra><span class="tag green">{{ lands.length }} 块</span></template>
-        <FarmMap
-          :lands="lands"
-          fit-lands
-          :selected-land="selectedLandId"
-          :height="430"
-          @select-land="onMapSelect"
-        />
+      <PanelCard title="地块分布" sub="独立加载最多 200 条可用边界，点击可聚焦边界">
+        <template #extra><span class="tag green">{{ mapLands.length }} 块</span></template>
+        <div v-loading="mapLoading">
+          <el-alert v-if="mapError" type="error" :closable="false" show-icon class="mb-2" :title="mapError">
+            <el-button size="small" @click="loadMapLands">重新加载</el-button>
+          </el-alert>
+          <el-empty v-else-if="!mapLoading && !mapLands.length" description="暂无可展示的地块边界数据" />
+          <FarmMap
+            v-else
+            :lands="mapLands"
+            fit-lands
+            :selected-land="selectedLandId"
+            :height="430"
+            @select-land="onMapSelect"
+          />
+        </div>
       </PanelCard>
 
       <PanelCard v-loading="loading" title="地块台账" :sub="`共 ${landPageTotal} 块`" tight>
@@ -262,9 +267,6 @@
           </el-tab-pane>
         </el-tabs>
       </div>
-      <template #footer>
-        <el-button @click="adjustBoundary">边界微调</el-button>
-      </template>
     </el-drawer>
 
     <el-dialog v-model="importVisible" title="导入地块" width="520px">
@@ -352,6 +354,7 @@ import AddressCascade from '@/components/AddressCascade.vue'
 import {
   getLandLedgerPage,
   getLandLedgerSummary,
+  listLandsForMap,
   getLand,
   listWorkorders,
   importLands,
@@ -373,6 +376,11 @@ import AgentSidePanel from '@/components/AgentSidePanel.vue'
 const lands = ref([])
 const loading = ref(false)
 const loadError = ref('')
+// 地图与台账解耦：地图使用 Dashboard 同源的首屏 200 条数据，台账始终只保留当前页 8 条
+const mapLands = ref([])
+const mapLoading = ref(false)
+const mapError = ref('')
+let mapRequest = 0
 const summaryError = ref('')
 const summary = ref(null)
 const landPageTotal = ref(0)
@@ -640,7 +648,40 @@ function groupLabel(row) {
   return groupNameById.value.get(String(row.id)) || '未分组'
 }
 
+function isValidMapPoint(point) {
+  if (!Array.isArray(point) || point.length < 2) return false
+  const lng = Number(point[0])
+  const lat = Number(point[1])
+  return Number.isFinite(lng) && Number.isFinite(lat) &&
+    Math.abs(lng) <= 180 && Math.abs(lat) <= 90 && !(lng === 0 && lat === 0)
+}
+
+// 只统计地图组件真正能绘制的多边形地块，禁止用中心点占位或伪造坐标凑数
+function hasRenderableBoundary(land) {
+  const points = Array.isArray(land?.points) ? land.points : []
+  return points.filter(isValidMapPoint).length >= 3
+}
+
+async function loadMapLands() {
+  const request = ++mapRequest
+  mapLoading.value = true
+  mapError.value = ''
+  try {
+    const rows = await listLandsForMap()
+    if (request !== mapRequest) return
+    // 上限由 listLandsForMap 复用 Dashboard 的 200 条配置，此处不再重复维护常量
+    mapLands.value = rows.filter(hasRenderableBoundary)
+  } catch (e) {
+    if (request !== mapRequest) return
+    mapLands.value = []
+    mapError.value = `地块地图加载失败：${e?.message || '未知错误'}`
+  } finally {
+    if (request === mapRequest) mapLoading.value = false
+  }
+}
+
 async function loadLandPage() {
+  const request = ++pageRequest
   loading.value = true
   loadError.value = ''
   try {
@@ -682,6 +723,8 @@ async function loadLandSummary() {
 }
 
 function loadLands() {
+  // 地图独立发起，不阻塞台账与统计；写操作后调用本函数即可同时刷新三块数据
+  loadMapLands()
   return Promise.all([loadLandPage(), loadLandSummary()])
 }
 
@@ -709,6 +752,7 @@ onBeforeUnmount(() => {
   clearTimeout(filterTimer)
   pageRequest++
   summaryRequest++
+  mapRequest++
 })
 
 function onMapSelect(land) {
@@ -773,12 +817,6 @@ async function copyCode() {
   } catch (e) {
     ElMessage.warning('复制失败，请手动选择编码')
   }
-}
-
-async function adjustBoundary() {
-  // 后端 LandPlotController 没有“单地块边界微调”接口：
-  // 导入接口只接受完整矢量文件（整文件预检/导入），不能用于就地微调，因此这里明确提示而不伪造成功。
-  ElMessage.warning('边界微调：后端暂未提供该接口（现有导入接口仅支持整份矢量文件导入）')
 }
 
 function pickFile() {

@@ -2,9 +2,7 @@
   <div class="page" v-loading="loading">
     <PageHeader
       title="农机与农机手"
-      code="MP-02"
-      group="业务管理"
-      desc="统一维护农机档案与上架状态，支撑派单匹配；在线与作业统计以后端接口为准。"
+      desc="农机档案与设备管理"
     >
       <template #actions>
         <el-button :icon="Plus" @click="openCreate">新增农机</el-button>
@@ -19,11 +17,9 @@
       title="农机数据未完整加载，统计仅基于已加载部分"
       :description="`后端总数 ${machineTotal} 台，已加载 ${allMachines.length} 台`" />
 
-    <div class="grid cols-4">
+    <div class="grid cols-2">
       <StatCard label="农机总数" :value="baseError ? '—' : machineTotal" unit="台" icon="Van" foot="后端分页总数" />
       <StatCard label="已上架" :value="stats.listed" unit="台" icon="CircleCheck" tone="blue" foot="上架/下架为业务状态，不等同于在线" />
-      <StatCard label="在线台数" value="暂无数据" unit="" icon="Connection" foot="后端暂无在线状态接口" />
-      <StatCard label="作业状态" value="暂无数据" unit="" icon="VideoPlay" tone="amber" foot="后端暂无实时作业状态接口" />
     </div>
 
     <!-- 新增 / 编辑农机：契约 multipart，agriculturalMachinery(JSON) + image(可选多文件) -->
@@ -75,17 +71,14 @@
 
     <el-tabs v-model="tab" class="mt-3">
       <el-tab-pane label="农机档案" name="machines">
-        <el-alert v-if="tableError" type="error" :closable="false" show-icon class="mb-2" :title="tableError">
-          <template #default><el-button size="small" type="primary" @click="loadTable">重试</el-button></template>
-        </el-alert>
         <div class="filter-bar">
           <el-input
             v-model="keyword"
             placeholder="搜索名称 / 记录ID"
             clearable
             style="width: 200px"
-            @keyup.enter="loadTable"
-            @clear="loadTable"
+            @keyup.enter="applyKeyword"
+            @clear="applyKeyword"
           />
           <div class="seg">
             <button v-for="t in typeOptions" :key="t" :class="{ active: type === t }" @click="type = t">{{ t }}</button>
@@ -157,9 +150,51 @@
       </el-tab-pane>
 
       <el-tab-pane label="地图分布" name="map">
-        <PanelCard title="农机实时分布" :sub="`${allMachines.length} 台农机 · 点击图标查看档案`">
-          <template #extra><span class="tag green">已上架 {{ stats.listed }} 台（非在线）</span></template>
-          <FarmMap :machines="allMachines" :lands="lands" :height="480" @select-machine="openDetail" />
+        <!-- S14.44C：标题不再称"实时分布"。农机位置来自发布账号的作业轨迹终点，
+             按操作人轨迹估算，不是农机 GPS 实时定位。 -->
+        <PanelCard title="农机分布 · 最近作业位置（按操作人轨迹估算）" :sub="`${allMachines.length} 台农机 · 点击图标查看档案`">
+          <template #extra>
+            <span class="tag green">已上架 {{ stats.listed }} 台（非在线）</span>
+            <el-button v-if="mapError" size="small" type="primary" link @click="loadMapLands">重试地块加载</el-button>
+            <el-button v-if="locationSummary.failed > 0" size="small" type="primary" link @click="loadMachineWorkLocations">
+              重试位置查询（{{ locationSummary.failed }}）
+            </el-button>
+          </template>
+          <el-alert v-if="mapError" type="warning" :closable="false" show-icon class="mb-2"
+            :title="mapError" description="地块边界加载失败不影响农机图标展示；农机位置无后端经纬度时不会生成示意点位。" />
+          <!-- S14.44C 超管专属：按发布账号关联真实轨迹终点。非管理员不发起轨迹查询，不展示估算位置。 -->
+          <el-alert v-if="isAdmin" type="info" :closable="false" show-icon class="mb-2"
+            title="农机位置为最近作业位置（按操作人轨迹估算），不是实时定位"
+            :description="`以农机发布账号（${locationAccountCount} 个去重账号，最多并发 ${WORK_LOCATION_CONCURRENCY}）查询其真实作业轨迹，取轨迹点时间最新的有效点。`" />
+          <el-alert v-else type="info" :closable="false" show-icon class="mb-2"
+            title="当前账号无轨迹代查权限，地图仅展示地块边界"
+            description="农机位置依赖 /effectiveTrajectory/conditions 的管理员权限，普通账号不展示估算位置。" />
+          <div v-loading="mapLoading">
+            <FarmMap :machines="mapMachines" :lands="mapLands" :height="480" @select-machine="openDetail" />
+          </div>
+          <!-- S14.44C：五态逐台状态列表（最近作业位置 / 暂无轨迹 / 查询失败 / 坐标转换失败 / 位置已过期） -->
+          <div v-if="isAdmin && machineLocationRows.length" class="mt-2">
+            <p class="filter-hint" style="margin-bottom: 4px">
+              位置状态：正常 {{ locationSummary.ok }} · 已过期 {{ locationSummary.stale }} · 暂无轨迹 {{ locationSummary.empty }} · 查询失败 {{ locationSummary.failed }} · 坐标转换失败 {{ locationSummary.convertFailed }}
+              <template v-if="locationLoading">（位置查询中…）</template>
+            </p>
+            <el-table :data="machineLocationRows" size="small" max-height="220">
+              <el-table-column prop="machineName" label="农机" min-width="140" show-overflow-tooltip />
+              <el-table-column label="位置状态" min-width="240">
+                <template #default="{ row }">
+                  <span :style="row.statusTone === 'bad' ? 'color:#c53030' : (row.statusTone === 'warn' ? 'color:#b7791f' : '')">{{ row.statusText }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="accountText" label="发布账号" min-width="120" show-overflow-tooltip />
+            </el-table>
+          </div>
+          <p class="filter-hint mt-2">
+            地块边界来自共享地图数据入口，仅加载前 {{ LAND_MAP_LIMIT }} 条（地块总量远大于此，以地块管理页台账 total 为准），仅作背景参考。<br />
+            位置口径：按发布账号去重后逐账号查询最近 {{ WORK_LOCATION_PAGE_SIZE }} 条轨迹（后端按轨迹生成时间倒序，不保证覆盖全局最新一次作业），
+            取轨迹点自身时间最新的有效点，仅展示 {{ WORK_LOCATION_STALE_HOURS }} 小时内视为当前有效、超期单独标注「位置已过期」。<br />
+            已知限制：同一账号发布多台农机会显示相同位置；发布人不等于实际操作人时位置会错位；S14.45B 起农机点与地块边界、轨迹图层统一按原始 WGS84 直绘/投影，
+            图层间相对位置一致，但相对高德真实底图整体可能存在数百米级偏移（全站地图既有口径）。
+          </p>
         </PanelCard>
       </el-tab-pane>
 
@@ -222,7 +257,7 @@
     </el-dialog>
 
     <el-drawer v-model="drawer" title="农机详情" :size="620" destroy-on-close>
-      <div v-if="detail" v-loading="detailLoading">
+      <div v-if="detail">
         <div class="detail-head">
           <div style="min-width: 0">
             <div class="detail-title">{{ detail.name }} · {{ detail.type }}</div>
@@ -304,8 +339,9 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Picture, Plus, Refresh } from '@element-plus/icons-vue'
-import { listMachines, listLands, getMachine, listMachineTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
+import { listMachines, listLandsForMap, listRecentTrajectoriesByPhone, listMachineTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
 import { listCrops } from '@/api/crop'
+import { isAdminUser } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -314,15 +350,56 @@ import FarmMap from '@/components/FarmMap.vue'
 
 const router = useRouter()
 const loading = ref(false)
+/* S14.43B：本页关键请求逐个超时保护，任一接口挂起不再导致整页永久 Loading */
+const DATA_REQUEST_TIMEOUT = 20000
+/* 地图地块数据上限：与 Dashboard 共享入口一致（不是地块总量，总量以地块管理页台账为准） */
+const LAND_MAP_LIMIT = 200
+
+/* ===== S14.44C 农机最近作业位置（按操作人轨迹估算）展示策略常量 =====
+ * 全部是展示口径参数，独立成常量便于后续调整；不改变后端接口语义。 */
+/* 每个发布账号抓取的轨迹条数：后端固定按轨迹“生成时间”倒序，只能覆盖生成时间最新的 N 条，
+ * 不保证是“全局最新一次作业”，界面披露文案与此一致。 */
+const WORK_LOCATION_PAGE_SIZE = 3
+/* 账号级轨迹查询最大并发数 */
+const WORK_LOCATION_CONCURRENCY = 5
+/* 单账号轨迹请求超时（毫秒） */
+const WORK_LOCATION_TIMEOUT = 20000
+/* 过期阈值（小时）：轨迹点时间早于该阈值的位置标注「位置已过期」，不得当作当前有效位置展示 */
+const WORK_LOCATION_STALE_HOURS = 48
+/* 单账号失败后的重试次数（不含首次） */
+const WORK_LOCATION_RETRY = 1
+
 const tab = ref('machines')
 
 const allMachines = ref([])
-const tableMachines = ref([])
 const baseError = ref('')
-const tableError = ref('')
 const machineTotal = ref(0)
 const machineTruncated = ref(false)
-const lands = ref([])
+/* 地块数据仅服务地图页签，改为首次切入地图时按需加载（S14.43B），不阻塞农机档案首屏 */
+const mapLands = ref([])
+const mapLoading = ref(false)
+const mapError = ref('')
+let mapLoaded = false
+
+/* ===== S14.44C 最近作业位置状态（仅超管发起查询） =====
+ * accountLocations[账号] = {
+ *   status: 'ok' | 'empty' | 'failed' | 'convert_failed',
+ *   point: [lng, lat] | null,        // 最终供地图使用的坐标（S14.45B：统一为 WGS84 原始轨迹点，与地块/轨迹图层口径一致）
+ *   pointTimeMs: number | null,      // 轨迹点自身 time（毫秒），唯一的新旧判断依据
+ *   stale: boolean,                  // 是否超过 WORK_LOCATION_STALE_HOURS
+ *   error: string
+ * }
+ * 关联键是农机 raw.createBy（后端 VO 返回的发布账号 user_name，S14.44A/B-1 结论），
+ * 禁止使用自填联系人 phoneNumber。 */
+const accountLocations = ref({})
+const locationLoading = ref(false)
+/* 已成功查询的账号集合：重试只补查失败/未查询账号，不重复请求已成功账号 */
+const resolvedAccounts = new Set()
+/* S14.45B：撤销本页独立 WGS84→GCJ-02 转换。农机点统一按 WGS84 原始坐标注入，
+ * 与地块边界、轨迹图层（均 WGS84 直绘/投影）保持同一坐标基准，消除图间混用。
+ * convert_failed 为保留态（本页已无转换来源，正常不会出现，仅防御性展示）。 */
+
+const isAdmin = computed(() => isAdminUser())
 const machineTypes = ref([])
 const typeRows = computed(() => machineTypes.value)
 const typeLoading = ref(false)
@@ -345,7 +422,6 @@ const pageSize = ref(6)
 
 const drawer = ref(false)
 const detail = ref(null)
-const detailLoading = ref(false)
 const detailTab = ref('records')
 
 const stats = computed(() => {
@@ -560,7 +636,6 @@ async function submitMachineForm() {
     ElMessage.success(msg)
     formVisible.value = false
     await loadBase()
-    await loadTable()
   } catch (e) {
     const m = e?.payload?.msg || e?.message || '未知错误'
     const perm = formMode.value === 'create' ? 'home:agriculturalMachinery:add' : 'home:agriculturalMachinery:update'
@@ -581,7 +656,6 @@ async function takeDown(row) {
     const msg = await takeDownMachine(row.id)
     ElMessage.success(msg)
     await loadBase()
-    await loadTable()
   } catch (e) {
     const m = e?.payload?.msg || e?.message || '未知错误'
     ElMessage.error(/403|无权限|Forbidden|权限/i.test(m) ? `无权限（home:agriculturalMachinery:remove）：${m}` : `下架失败：${m}`)
@@ -593,66 +667,264 @@ const posText = (pos) => (Array.isArray(pos) && pos.length >= 2 ? `${pos[0]}, ${
 /* 后端 LocalDateTime 以 ISO 字符串返回（2026-12-31T18:00:00），详情按可读格式展示，不改动提交值 */
 const formatTime = (v) => (typeof v === 'string' && v.includes('T') ? v.replace('T', ' ').slice(0, 16) : (v || ''))
 
+/* ---------- 数据加载（S14.43B 重构）----------
+ * 农机列表是本页唯一数据来源：loadBase 只发一次 POST /agriculturalMachinery/list（带 20s 超时），
+ * 搜索/类型/上架筛选与详情全部在已加载数据上本地完成，不再重复全量请求。
+ * 地块边界仅服务地图页签，首次切入地图时经 listLandsForMap() 按需加载 1 次请求（≤200 条）。
+ */
 async function loadBase() {
   loading.value = true
   baseError.value = ''
-  // 农机与地块互不依赖：用 allSettled，避免地块接口不可用时拖垮整页农机档案
-  const [ms, ls] = await Promise.allSettled([listMachines(), listLands()])
-  if (ms.status === 'fulfilled') {
-    allMachines.value = ms.value || []
-    machineTotal.value = ms.value?.__total ?? allMachines.value.length
-    machineTruncated.value = !!ms.value?.__truncated
-  } else {
+  try {
+    const ms = await listMachines({}, { timeout: DATA_REQUEST_TIMEOUT })
+    allMachines.value = ms || []
+    machineTotal.value = ms?.__total ?? allMachines.value.length
+    machineTruncated.value = !!ms?.__truncated
+  } catch (e) {
     allMachines.value = []
     machineTotal.value = 0
     machineTruncated.value = false
-    baseError.value = `农机列表加载失败：${ms.reason?.message || '未知错误'}`
+    baseError.value = `农机列表加载失败：${e?.message || '未知错误'}`
+  } finally {
+    loading.value = false
   }
-  if (ls.status === 'fulfilled') lands.value = ls.value || []
-  else lands.value = []
-  loading.value = false
 }
-async function loadTable() {
-  tableError.value = ''
+
+/* 地图页签按需加载：失败有独立提示与重试，不影响农机档案 */
+async function loadMapLands() {
+  if (mapLoading.value) return
+  mapLoading.value = true
+  mapError.value = ''
   try {
-    const rows = await listMachines({
-      type: type.value,
-      keyword: keyword.value.trim()
-    })
-    // 上架/下架是真实业务状态；在线/作业状态后端未提供，不参与筛选
-    tableMachines.value = listing.value === '全部'
-      ? rows
-      : rows.filter((m) => (listing.value === '已上架' ? m.available : !m.available))
+    mapLands.value = await listLandsForMap({ timeout: DATA_REQUEST_TIMEOUT })
+    mapLoaded = true
   } catch (e) {
-    tableMachines.value = []
-    tableError.value = `农机档案加载失败：${e.message}`
+    mapLands.value = []
+    mapLoaded = false
+    mapError.value = `地块边界加载失败：${e?.message || '未知错误'}`
+  } finally {
+    mapLoading.value = false
   }
+  // S14.44C：最近作业位置与地块加载相互独立，地块失败不阻塞轨迹查询，反之亦然
+  if (isAdminUser()) await loadMachineWorkLocations()
+}
+
+/* ===== S14.44C 轨迹点时间解析：只信轨迹点自身的 time =====
+ * 后端轨迹的 startTime/endTime 是生成轨迹时的查询窗口、createdTime 是生成时刻
+ * （S14.44A），均不得用于判断作业位置新旧。 */
+function parsePointTimeMs(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return null
+  // 兼容 ISO（含 T）与 "yyyy-MM-dd HH:mm:ss"（Safari 需把 - 换成 /）两种序列化格式
+  const ms = new Date(text.includes('T') ? text : text.replace(/-/g, '/')).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
+/* 从最多 WORK_LOCATION_PAGE_SIZE 条候选轨迹中选出“轨迹点时间最新”的有效点。
+ * 过滤无效经纬度与无效时间；不使用 createdTime/startTime/endTime 做新旧判断。
+ * 无有效点时返回 null（对应「暂无轨迹」）。 */
+function pickLatestWorkPoint(records) {
+  let best = null
+  for (const rec of Array.isArray(records) ? records : []) {
+    const track = Array.isArray(rec?.track) ? rec.track : []
+    const times = Array.isArray(rec?.trackTimes) ? rec.trackTimes : []
+    for (let i = 0; i < track.length; i++) {
+      const point = track[i]
+      if (!Array.isArray(point) || point.length < 2) continue
+      const [lng, lat] = point
+      if (!Number.isFinite(lng) || !Number.isFinite(lat) ||
+          Math.abs(lng) > 180 || Math.abs(lat) > 90 ||
+          (lng === 0 && lat === 0)) continue
+      const timeMs = parsePointTimeMs(times[i])
+      if (timeMs === null) continue
+      if (!best || timeMs > best.timeMs) {
+        best = { point: [lng, lat], timeMs, trajectoryInfoId: rec.trajectoryInfoId || '' }
+      }
+    }
+  }
+  return best
+}
+
+/* 简易并发池：逐个领取任务，最多 limit 个 worker 同时执行 */
+async function runWithConcurrency(items, limit, worker) {
+  let cursor = 0
+  const size = Math.max(1, Math.min(limit, items.length))
+  const runners = Array.from({ length: size }, async () => {
+    while (cursor < items.length) {
+      const item = items[cursor++]
+      await worker(item)
+    }
+  })
+  await Promise.all(runners)
+}
+
+/* 单账号：查轨迹 → 选最新有效点（S14.45B：不再做坐标转换，直接使用 WGS84 原始轨迹点）。
+ * 失败重试 WORK_LOCATION_RETRY 次，仍失败则标记 failed，不加入 resolvedAccounts，重试按钮可补查。 */
+async function fetchAccountWorkLocation(account) {
+  const setResult = (patch) => { accountLocations.value[account] = { ...(accountLocations.value[account] || {}), ...patch } }
+  let lastError = ''
+  for (let attempt = 0; attempt <= WORK_LOCATION_RETRY; attempt++) {
+    try {
+      const records = await listRecentTrajectoriesByPhone(account, {
+        pageSize: WORK_LOCATION_PAGE_SIZE,
+        timeout: WORK_LOCATION_TIMEOUT
+      })
+      const latest = pickLatestWorkPoint(records)
+      if (!latest) {
+        resolvedAccounts.add(account)
+        setResult({ status: 'empty', point: null, pointTimeMs: null, stale: false, error: '' })
+        return
+      }
+      const stale = Date.now() - latest.timeMs > WORK_LOCATION_STALE_HOURS * 3600 * 1000
+      // 统一 WGS84 原始轨迹点：AMap 模式由 AmapMap 与其他图层同口径直绘，SVG 模式由 FarmMap 统一投影
+      resolvedAccounts.add(account)
+      setResult({ status: 'ok', point: latest.point, pointTimeMs: latest.timeMs, stale, error: '', rawPoint: latest.point })
+      return
+    } catch (e) {
+      lastError = e?.message || '未知错误'
+    }
+  }
+  setResult({ status: 'failed', point: null, pointTimeMs: null, stale: false, error: lastError })
+}
+
+/* 超管入口：发布账号去重 → 并发查询。已成功账号不再请求；
+ * 单账号失败不影响其他账号（runWithConcurrency + 各自 try/catch）。 */
+async function loadMachineWorkLocations() {
+  if (!isAdminUser() || locationLoading.value) return
+  // 农机列表尚未加载完成时先补一次基础加载，避免拿到空账号集
+  if (!allMachines.value.length) await loadBase()
+  const accounts = [...new Set(allMachines.value
+    .map((m) => String(m?.raw?.createBy ?? '').trim())
+    .filter(Boolean))]
+  const pending = accounts.filter((a) => !resolvedAccounts.has(a))
+  if (!pending.length) return
+  locationLoading.value = true
+  pending.forEach((a) => {
+    accountLocations.value[a] = { status: 'loading', point: null, pointTimeMs: null, stale: false, error: '' }
+  })
+  try {
+    await runWithConcurrency(pending, WORK_LOCATION_CONCURRENCY, fetchAccountWorkLocation)
+  } finally {
+    locationLoading.value = false
+  }
+}
+
+/* 地图用农机数据：仅给「查询成功」的账号附带真实轨迹终点坐标。
+ * S14.45B：统一填 pos（WGS84 原始点）——FarmMap SVG 投影读 pos；AMap 模式下 AmapMap
+ * 对所有图层（地块/轨迹/农机）同口径直绘，不再出现本页独享 GCJ-02 的混用。
+ * 暂无轨迹 / 查询失败 / 已过期 的农机不注入任何坐标 —— 绝不生成模拟坐标。 */
+const mapMachines = computed(() => allMachines.value.map((m) => {
+  const account = String(m?.raw?.createBy ?? '').trim()
+  const result = account ? accountLocations.value[account] : null
+  if (!result || result.status !== 'ok' || !Array.isArray(result.point)) return m
+  return { ...m, pos: result.point }
+}))
+
+/* 逐台状态行（五态展示），供地图下方状态表 */
+const machineLocationRows = computed(() => allMachines.value.map((m) => {
+  const account = String(m?.raw?.createBy ?? '').trim()
+  const result = account ? accountLocations.value[account] : null
+  let statusText = '暂无轨迹数据'
+  let statusTone = 'muted'
+  if (!account) {
+    statusText = '缺少发布账号，无法关联轨迹'
+    statusTone = 'warn'
+  } else if (!result || result.status === 'loading') {
+    statusText = '位置查询中…'
+  } else if (result.status === 'ok') {
+    const time = formatPointTime(result.pointTimeMs)
+    statusText = result.stale
+      ? `位置已过期（轨迹点时间 ${time}，超过 ${WORK_LOCATION_STALE_HOURS} 小时）`
+      : `最近作业位置（按操作人轨迹估算）· 轨迹点时间 ${time}`
+    statusTone = result.stale ? 'warn' : 'ok'
+  } else if (result.status === 'empty') {
+    statusText = '暂无轨迹（该账号无有效轨迹记录）'
+  } else if (result.status === 'failed') {
+    statusText = `查询失败：${result.error || '未知错误'}`
+    statusTone = 'bad'
+  } else if (result.status === 'convert_failed') {
+    statusText = `坐标转换失败：${result.error || '未知错误'}`
+    statusTone = 'bad'
+  }
+  return {
+    id: m.id,
+    machineName: `${m.name}（记录ID ${m.id}）`,
+    statusText,
+    statusTone,
+    accountText: account || '—'
+  }
+}))
+
+const locationSummary = computed(() => {
+  const summary = { ok: 0, stale: 0, empty: 0, failed: 0, convertFailed: 0 }
+  for (const row of machineLocationRows.value) {
+    if (row.statusTone === 'ok') summary.ok += 1
+    else if (row.statusTone === 'warn' && row.statusText.startsWith('位置已过期')) summary.stale += 1
+    else if (row.statusText.startsWith('暂无轨迹')) summary.empty += 1
+    else if (row.statusText.startsWith('查询失败')) summary.failed += 1
+    else if (row.statusText.startsWith('坐标转换失败')) summary.convertFailed += 1
+  }
+  return summary
+})
+
+const locationAccountCount = computed(() => new Set(allMachines.value
+  .map((m) => String(m?.raw?.createBy ?? '').trim())
+  .filter(Boolean)).size)
+
+function formatPointTime(ms) {
+  if (!Number.isFinite(ms)) return '未知时间'
+  const d = new Date(ms)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/* 首次切入地图页签时才加载地块数据；再次切换不重复请求 */
+watch(tab, (v) => {
+  if (v === 'map' && !mapLoaded && !mapLoading.value && !mapError.value) loadMapLands()
+})
+
+/* 搜索/筛选全部复用 allMachines 本地过滤（与 api.js listMachines 原有本地过滤语义一致）：
+ * 关键字匹配 id/name（后端仅支持下推 name，此处本地可同时命中记录ID）；
+ * 类型按后端返回的机型文案精确匹配；上架状态按真实业务状态 available。 */
+const appliedKeyword = ref('')
+function applyKeyword() {
+  appliedKeyword.value = keyword.value.trim()
   page.value = 1
 }
+const tableMachines = computed(() => {
+  let rows = allMachines.value
+  const k = appliedKeyword.value
+  if (k) rows = rows.filter((m) => String(m.id).includes(k) || String(m.name || '').includes(k))
+  if (type.value !== '全部') rows = rows.filter((m) => m.type === type.value)
+  if (listing.value !== '全部') rows = rows.filter((m) => (listing.value === '已上架' ? m.available : !m.available))
+  return rows
+})
+watch([type, listing, appliedKeyword], () => { page.value = 1 })
+
 async function retryBase() {
   await loadBase()
-  await loadTable()
 }
-onMounted(async () => {
-  await Promise.allSettled([loadTypes(), loadCrops()])
-  await loadBase()
-  await loadTable()
-})
-watch([type, listing], loadTable)
 
-async function openDetail(row) {
+onMounted(() => {
+  // 类型字典 / 作物字典 / 农机列表三者互不依赖，并行加载缩短首屏；地块不在首屏加载
+  Promise.allSettled([loadTypes(), loadCrops(), loadBase()])
+})
+
+function openDetail(row) {
   if (!row) return
   detailTab.value = 'records'
   drawer.value = true
-  detailLoading.value = true
-  try {
-    detail.value = await getMachine(row.id)
-    if (!detail.value) ElMessage.warning('未查询到该农机档案')
-  } catch (e) {
+  // S14.43B：详情复用已加载的农机数据（后端无 GET 详情接口，原实现每次全量抓取列表再按 id 匹配）
+  const machine = allMachines.value.find((m) => String(m.id) === String(row.id))
+  if (machine) {
+    // 后端无 machineId 关联字段（TrajectoryInfo 只存 phoneNumber），历史作业无真实来源
+    detail.value = { ...machine, records: [] }
+  } else if (row && row.name) {
+    // 行数据本身即列表数据（表格/地图点击来源），直接使用，不回退全量请求
+    detail.value = { ...row, records: [] }
+  } else {
     detail.value = null
-    ElMessage.error(`农机详情加载失败：${e.message}`)
-  } finally {
-    detailLoading.value = false
+    ElMessage.warning('未查询到该农机档案：数据可能尚未加载完成，请刷新后重试')
   }
 }
 

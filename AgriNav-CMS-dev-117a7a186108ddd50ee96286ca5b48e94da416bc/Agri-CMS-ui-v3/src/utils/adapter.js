@@ -273,8 +273,9 @@ export function farmWorkTaskFromBackend(row = {}) {
   return {
     id: toStringId(row.id),
     name: row.name || '',
-    // 后端 area 是 BigDecimal，语义为作业亩数
-    area: num(row.area),
+    // 后端 area 是 BigDecimal 可为 null（作业亩数）；S14.25B 改为缺失即 null，
+    // 页面（FarmWorkList formatArea / DispatchBoard ?? '—'）按缺失态显示，真实 0 仍显示 0
+    area: optionalNum(row.area),
     endTime: row.endTime || '',
     deadline: row.endTime || '',
     phoneNumber: row.phoneNumber || '',
@@ -365,7 +366,6 @@ export function workorderFromBackend(row = {}) {
     phoneNumber: row.phoneNumber || '',
     type: row.workType || row.type || '',
     width: num(row.width),
-    price: num(row.price),
     status: row.statusText || '',
     startAt,
     endAt,

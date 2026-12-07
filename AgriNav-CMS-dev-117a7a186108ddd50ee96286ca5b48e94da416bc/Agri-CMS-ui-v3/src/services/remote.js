@@ -14,8 +14,8 @@ import * as api from '@/api'
  *   GET /landPlot/query  分页字段在 LandPlotQueryDTO 内同样为 current/size。
  * 前端全站使用 pageNum/pageSize，必须在这里映射，否则每次翻页都会请求第 1 页（重复数据 / 搜索结果被截断）。
  */
-export const remoteLandList = ({ pageNum = 1, pageSize = 1000, ...rest } = {}) =>
-  get('/landPlot', { current: pageNum, size: pageSize, ...rest })
+export const remoteLandList = ({ pageNum = 1, pageSize = 1000, ...rest } = {}, config) =>
+  get('/landPlot', { current: pageNum, size: pageSize, ...rest }, config)
 export const remoteLandLedger = ({ pageNum, pageSize, keyword, district }) =>
   get('/landPlot/ledger', { current: pageNum, size: pageSize, keyword, district })
 export const remoteLandLedgerSummary = () => get('/landPlot/ledger/summary')
@@ -109,10 +109,21 @@ export const remoteAccountingPreview = (body) => post('/trajectory/accounting/pr
 export const remoteAccountingArchived = (trajectoryId) => get('/trajectory/accounting', { trajectoryId })
 export const remoteTrajectoryPlayback = (params) => get('/trajectory/playback', params)
 export const remoteTrajectoryAnomalies = (params) => get('/trajectory/playback/anomalies', params)
+/* S14.27E：轨迹人工修正只读查询（B-12，仅 GET） */
+export const remoteTrajectoryCorrections = (params) => get('/trajectory/playback/corrections', params)
+export const remoteTrajectoryCorrectionHistory = (params) => get('/trajectory/playback/corrections/history', params)
+/* S14.27F-2：POST /trajectory/playback/corrections 点级修正【仅封装，本轮禁止在页面调用】
+ * Controller: apply(@RequestParam String trajectoryId, @RequestBody Request request)
+ * 严格遵循 post(url, data, params, config) 签名：第 2 位 data=JSON body，第 3 位 params={trajectoryId}=query。
+ * 注意：trajectoryId 是 @RequestParam（query），不能写进 body；body 为 {requestId,action,reason,point}。
+ * 本轮只准备封装，WorkorderList.vue 不 import 本函数，任何按钮不得触发；提交功能待后续明确授权后接入。
+ */
+export const remoteTrajectoryCorrectionApply = (body, params, config) =>
+  post('/trajectory/playback/corrections', body, params, config)
 
 /* ---------- 农机 / 机手 ---------- */
-export const remoteMachineList = (data = {}, pageNum = 1, pageSize = 1000) =>
-  post('/agriculturalMachinery/list', data, { pageNum, pageSize })
+export const remoteMachineList = (data = {}, pageNum = 1, pageSize = 1000, config) =>
+  post('/agriculturalMachinery/list', data, { pageNum, pageSize }, config)
 export const remoteMachineTypeList = () => api.getAgriculturalMachineryTypeList()
 export const remoteFarmWorkList = (query = {}) => {
   const { pageNum = 1, pageSize = 1000, ...rest } = query
@@ -157,9 +168,9 @@ export const remoteWorkTypeList = () => get('/fieldWork/listUnique')
 
 /* ---------- 作业 / 轨迹 ---------- */
 export const remoteWorkingLandPlot = (params = {}) => get('/workingLandPlot', { pageNum: 1, pageSize: 1000, ...params })
-export const remoteEffectiveTrajectory = (data = {}) => {
+export const remoteEffectiveTrajectory = (data = {}, config) => {
   const { pageNum = 1, pageSize = 1000, ...body } = data
-  return post('/effectiveTrajectory/conditions', body, { pageNum, pageSize })
+  return post('/effectiveTrajectory/conditions', body, { pageNum, pageSize }, config)
 }
 export const remoteOriginalTrajectory = (params = {}) =>
   get('/originalTrajectory/queryOriginalTrajectoryByPhoneAndTime', params)
@@ -209,6 +220,29 @@ export const remoteKnowledgeList = () => get('/knowledge/list')
 export const remoteKnowledgeSearch = (question, topK = 4) => get('/knowledge/search', { question, topK })
 export const remoteKnowledgeAsk = (question) => get('/knowledge/ask', { question })
 export const remoteKnowledgeFaqList = () => get('/knowledge/faq/list')
+/* ---------- RAG 自学习（S14.28D 读，S14.28G 写入口） ----------
+ * GET /learning/list?status=PENDING|DRAFTED|APPROVED|REJECTED
+ * 响应 AjaxResult.data = AgentLearningPending[]（非分页全量，后端按 askCount 降序 + createTime 升序）
+ * 权限 @ss.hasRole('admin')；approve/reject 仍不封装、不调用。
+ */
+export const remoteLearningList = (status) => get('/learning/list', status ? { status } : undefined)
+/** 管理员专用：为待处理问题批量生成 FAQ 草稿（S14.28G；守卫加固 S14.28G-2）。
+ * 真实调用 DeepSeek 大模型，产生实际 API 费用并修改记录状态；limit 放 query 参数，无请求体。
+ * 后端无幂等/并发锁，重复或并发触发会重复计费并可能覆盖草稿——页面侧以 localStorage
+ * 任务守卫 + 二次确认 + loading 防重降低风险，但守卫不能彻底解决后端并发问题。
+ * timeout 必须由调用方显式传入（request.js 默认不超时，本接口同步阻塞整批处理完才返回）。 */
+export const remoteLearningDraft = (limit = 1, config = {}) =>
+  post('/learning/draft', undefined, { limit }, config)
+/** 管理员专用：审核通过并入库（S14.28I）。POST /learning/approve/{id}，无请求体。
+ * 真实副作用：记录置 APPROVED、分配 KB-AL-NNN 编号、写入 ES 知识切片索引（含真实 DashScope embedding 调用，可能产生少量费用）。
+ * 后端状态门禁：仅 DRAFTED 可审核（重复提交返回业务错误）；APPROVED 为终态不可撤销。
+ * timeout 必须由调用方显式传入（含 embedding 网络调用）；id 必须为数字字符串，严禁 Number 转换（DB bigint 超出 JS 安全整数）。 */
+export const remoteLearningApprove = (id, config = {}) =>
+  post(`/learning/approve/${encodeURIComponent(id)}`, undefined, undefined, config)
+/** 管理员专用：驳回草稿（S14.28I）。POST /learning/reject/{id}?reason=xxx，reason 走 query（request.js 统一 encodeURIComponent 编码），无 JSON body。
+ * 纯 DB 更新（REJECTED + 驳回原因 + 审核人），不写 ES、不产生 embedding 费用；仅 DRAFTED 可操作，REJECTED 为终态。 */
+export const remoteLearningReject = (id, reason, config = {}) =>
+  post(`/learning/reject/${encodeURIComponent(id)}`, undefined, reason ? { reason } : undefined, config)
 /** 管理员专用，会重建 ES 索引（写副作用）。本轮仅封装，页面不提供触发入口。 */
 export const remoteKnowledgeRebuild = () => post('/knowledge/rebuild')
 /** 管理员专用，会重建 FAQ 索引（写副作用）。本轮仅封装，页面不提供触发入口。 */

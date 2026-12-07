@@ -46,6 +46,9 @@ import {
 
 const str = (v, d = '') => (v === undefined || v === null ? d : String(v))
 
+/** Dashboard 地图地块单页加载上限（S14.26B-6B：按需加载，禁止全量抓取） */
+const DASHBOARD_LAND_LIMIT = 200
+
 const matchText = (v, k) => String(v ?? '').includes(k)
 
 /** 为列表附加非枚举的 total / truncated 元信息，不改变现有数组调用方式 */
@@ -123,19 +126,21 @@ function dashboardNumber(value) {
 }
 
 /**
- * 驾驶舱真实数据（S11.2-a）
+ * 驾驶舱真实数据（S11.2-a / S14.26B-6B 按需加载改造）
  * 仅接入已有真实接口，全部移除 mock 打底与演示角色过滤：
- *   - 地块：GET /landPlot（后端仅返回当前账号创建的地块）
+ *   - 地块地图明细：GET /landPlot 仅第一页（≤200 条），不再走 fetchAllRows 的 20 页串行
+ *   - 地块总数：独立于地图数组，优先 /landPlot/ledger?current=1&size=1 的真实 total
  *   - 农机：POST /agriculturalMachinery/list（管理员全量，其他账号本人）
- *   - 热力：GET /landPlot/heatmap
+ *   - 热力：GET /landPlot/heatmap（独立接口，不截断）
  *   - 地块总面积：GET /screen/getLandPlotsTotalArea
  *   - 作业完成率：GET /screen/getFinishedFarmWorkPercentage
  *   - 用户活跃率：GET /screen/getActiveUserPercentage
  * 各模块独立返回 { value/list, error }，页面据此展示 loading/空/403/错误。
  */
 export async function getDashboard() {
-  const [landRes, machineRes, heatRes, areaRes, completionRes, activeRes, agentAuditRes] = await Promise.all([
-    dashboardCall(() => listLands()),
+  const [landRes, countRes, machineRes, heatRes, areaRes, completionRes, activeRes, agentAuditRes] = await Promise.all([
+    dashboardCall(() => listLandsForDashboard()),
+    dashboardCall(() => getDashboardLandCount()),
     dashboardCall(() => listMachines()),
     dashboardCall(() => remote.remoteLandHeatmap()),
     dashboardCall(() => remote.remoteScreen.totalArea()),
@@ -147,7 +152,6 @@ export async function getDashboard() {
 
   const lands = Array.isArray(landRes.value) ? landRes.value : []
   const machines = Array.isArray(machineRes.value) ? machineRes.value : []
-  const landTotal = dashboardNumber(landRes.value?.__total)
   const machineTotal = dashboardNumber(machineRes.value?.__total)
   const listedCount = machines.filter((m) => m.available).length
 
@@ -161,13 +165,17 @@ export async function getDashboard() {
     })
     .filter(Boolean)
 
+  // 地块总数与地图数组彻底分离：count 为 null 表示未知，禁止用 lands.length 充当总数
+  const countValue = countRes.value || {}
   return {
     lands: {
       list: lands,
-      total: landTotal ?? lands.length,
-      // 后端返回 total 且全量翻页后仍取不满时才标记可能不完整
-      truncated: !!landRes.value?.__truncated,
-      error: landRes.error
+      // map 展示条数与总数分别管理
+      shown: lands.length,
+      total: dashboardNumber(countValue.total),
+      totalSource: countValue.source || null,
+      error: landRes.error,
+      countError: countRes.error || (countValue.source ? null : classifyApiError(new Error('地块总数统计接口均不可用')))
     },
     machines: {
       list: machines,
@@ -186,14 +194,16 @@ export async function getDashboard() {
 }
 
 /* ================= 地块 ================= */
-export async function listLands(params = {}) {
+export async function listLands(params = {}, opts = {}) {
   const query = {}
+  // opts.timeout：调用方可为全量抓取的每一页传入请求超时（S14.40B），不传则保持原行为
+  const cfg = opts.timeout != null ? { timeout: opts.timeout } : undefined
   // district 不是后端参数：片区/行政村属于分组能力，须走 /landPlot/groups，不能当地址查询
   // GET /landPlot/query 在运行环境返回 code=500（Cannot parse null string，疑为后端对空 createBy 直接 parseLong），
   // 因此关键字改为在当前账号可见的全量结果内本地匹配，不再调用不可用接口。
   // 按后端分页全量抓取，避免固定单页导致地块统计与地图缺数据
   const raw = await fetchAllRows(
-    (pageNum, pageSize) => remote.remoteLandList({ ...query, pageNum, pageSize }),
+    (pageNum, pageSize) => remote.remoteLandList({ ...query, pageNum, pageSize }, cfg),
     { pageUntilShort: true }
   )
   const total = raw.__total
@@ -231,6 +241,53 @@ export async function getLandLedgerSummary() {
     demoCount: districts.reduce((sum, row) => sum + Number(row.demoCount ?? 0), 0),
     pendingCount: districts.reduce((sum, row) => sum + Number(row.pendingCount ?? 0), 0)
   }
+}
+
+/**
+ * Dashboard 专用：地块地图明细只取第一页（≤DASHBOARD_LAND_LIMIT），不走 fetchAllRows 的 20 页串行。
+ * 仅做字段适配，不附带 __total —— 展示条数不能充当总数；总数由 getDashboardLandCount() 单独提供。
+ * 后端 /landPlot 按 create_time DESC 排序（无次级键），这里不假设“最近 N 块”的稳定语义。
+ */
+export async function listLandsForDashboard(opts = {}) {
+  // opts.timeout：调用方可为本次请求传入超时（S14.43B），不传保持原行为
+  const config = opts.timeout != null ? { timeout: opts.timeout } : undefined
+  const raw = await remote.remoteLandList({ pageNum: 1, pageSize: DASHBOARD_LAND_LIMIT }, config)
+  return rowsOf(raw).map(landFromBackend)
+}
+
+/**
+ * 地块地图共享数据源：与 Dashboard 完全复用同一接口、分页上限和字段适配。
+ * 供地块管理页独立加载，避免地图与台账当前页数据耦合。
+ */
+export async function listLandsForMap(opts = {}) {
+  return listLandsForDashboard(opts)
+}
+
+/**
+ * Dashboard 专用：独立获取地块总数。
+ * 优先使用 /landPlot/ledger?current=1&size=1 的后端真实 total；
+ * 仅当该接口失败或返回无效 total（非安全整数、负数）时，才回退 /landPlot/ledger/summary；
+ * 两条路径都失败时 total 为 null（未知），由页面明确显示“未知”，绝不把请求失败伪装成 0。
+ * 返回 { total: number|null, source: 'ledger'|'summary'|null }，不吞掉失败原因（source=null 即失败）。
+ */
+export async function getDashboardLandCount() {
+  try {
+    const { total } = await getLandLedgerPage({ pageNum: 1, pageSize: 1 })
+    if (Number.isSafeInteger(total) && total >= 0) {
+      return { total, source: 'ledger' }
+    }
+  } catch (err) {
+    // ledger 失败：落到 summary 兜底，不伪装成 0
+  }
+  try {
+    const summary = await getLandLedgerSummary()
+    if (Number.isSafeInteger(summary.total) && summary.total >= 0) {
+      return { total: summary.total, source: 'summary' }
+    }
+  } catch (err) {
+    // summary 也失败：total 保持 null
+  }
+  return { total: null, source: null }
 }
 
 /* ================= 地块边界与分组（S14.3A） =================
@@ -401,7 +458,9 @@ export async function restoreLand(id) {
 }
 
 /* ================= 农机 / 机手 ================= */
-export async function listMachines(params = {}) {
+export async function listMachines(params = {}, opts = {}) {
+  // opts.timeout：调用方可为全量抓取的每一页传入请求超时（S14.40B），不传则保持原行为
+  const cfg = opts.timeout != null ? { timeout: opts.timeout } : undefined
   // 后端 POST /agriculturalMachinery/list 接受的筛选：name / typeId / status(0|1) /
   // phoneNumber / location / cropId / havingGrainCarrier / myAgriculturalMachinery。
   // 注意：前端 type 是“拖拉机/收割机”文案，后端 typeId 是类型表主键，语义不同不可直传；
@@ -411,7 +470,7 @@ export async function listMachines(params = {}) {
   if (params.keyword) body.name = params.keyword
   // 分页参数：remoteMachineList(data, pageNum, pageSize) 是位置参数包装，
   // 不能把 { pageNum, pageSize } 对象当第二个参数传入，否则后端收到 pageNum=[object Object]。
-  const raw = await fetchAllRows((pageNum, pageSize) => remote.remoteMachineList(body, pageNum, pageSize))
+  const raw = await fetchAllRows((pageNum, pageSize) => remote.remoteMachineList(body, pageNum, pageSize, cfg))
   const total = raw.__total
   const truncated = raw.__truncated
   let list = raw.map(machineFromBackend)
@@ -779,13 +838,15 @@ export async function listWorkTypes() {
  * 映射成页面所需的视图字段（id 由轨迹 id 派生）。它只能作为“有效作业轨迹”展示，
  * 不得用于作业单数量、完成率等业务统计，也不代表已结算作业单。
  */
-export async function listWorkorders(params = {}) {
+export async function listWorkorders(params = {}, opts = {}) {
   const query = {}
+  // opts.timeout：调用方可为全量抓取的每一页传入请求超时（S14.40B），不传则保持原行为
+  const cfg = opts.timeout != null ? { timeout: opts.timeout } : undefined
   for (const key of ['localDate', 'beginTime', 'endTime', 'workType', 'address', 'phone']) {
     if (params[key] !== undefined && params[key] !== null && params[key] !== '') query[key] = params[key]
   }
   // 按后端分页全量抓取，避免固定 pageSize=1000 截断后被当作完整统计
-  const raw = await fetchAllRows((pageNum, pageSize) => remote.remoteEffectiveTrajectory({ ...query, pageNum, pageSize }))
+  const raw = await fetchAllRows((pageNum, pageSize) => remote.remoteEffectiveTrajectory({ ...query, pageNum, pageSize }, cfg))
   const total = raw.__total
   const truncated = raw.__truncated
   let list = raw.map(workorderFromBackend)
@@ -804,6 +865,45 @@ export async function getWorkorder(id, preloadedList = null) {
   // 与 listWorkorders 相同：数据源为有效轨迹，不是独立作业单详情接口。
   const list = await listWorkorders()
   return list.find((w) => w.id === id) || null
+}
+
+/* ================= 农机最近作业位置（S14.44C） =================
+ * 依据 S14.44A / S14.44B-1 只读源码审计结论：
+ *  - 轨迹表 trajectory_info.phoneNumber 就是 App 登录账号 user_name；
+ *    农机侧唯一可靠关联键是 AgriculturalMachineryVO.createBy（后端由 userId 转成的 user_name），
+ *    自填联系人 phoneNumber 不能作为关联键。
+ *  - POST /effectiveTrajectory/conditions：phone 为单值等值过滤、无批量接口；
+ *    phone 非空时仅 admin 可查他人（Controller 403 门禁）；权限 trajectory:effective:search
+ *    对超管由通配权限 *:*:* 覆盖。
+ *  - 后端固定 orderByDesc(createdTime)（轨迹“生成”时间倒序）。
+ *    因此 pageSize 只覆盖生成时间最新的 N 条，调用方不得声称拿到“全局最新轨迹”；
+ *    最新作业位置必须由调用方按轨迹点自身 time 判断 —— 轨迹的 startTime/endTime
+ *    是生成轨迹时的查询窗口、createdTime 是生成时刻，均不代表作业发生时间（S14.44A）。
+ */
+export async function listRecentTrajectoriesByPhone(phone, opts = {}) {
+  const account = str(phone).trim()
+  if (!account) throw new Error('缺少发布账号，无法关联作业轨迹')
+  // opts.timeout：调用方为每个账号的请求传入超时（S14.43B 起的逐请求超时口径），不传保持原行为
+  const cfg = opts.timeout != null ? { timeout: opts.timeout } : undefined
+  const payload = await remote.remoteEffectiveTrajectory(
+    { phone: account, pageNum: opts.pageNum ?? 1, pageSize: opts.pageSize ?? 3 },
+    cfg
+  )
+  // 后端 total==0 时返回 AjaxResult.success("没查询到数据")，无 data 字段 → rowsOf 得空数组
+  return rowsOf(payload).map((row) => {
+    // 复用既有轨迹点解析：过滤非法经纬度，输出 track=[[lng,lat]] 与 trackTimes（一一对应，WGS84 原始坐标）
+    const parsed = trajectoryPointsFromBackend(row.points)
+    return {
+      trajectoryInfoId: toStringId(row.trajectoryInfoId),
+      phoneNumber: str(row.phoneNumber),
+      // 以下三个时间字段仅原样保留备查，禁止用于判断作业位置新旧（见上方说明）
+      startTime: row.startTime ?? '',
+      endTime: row.endTime ?? '',
+      createdTime: row.createdTime ?? '',
+      track: parsed.track,
+      trackTimes: parsed.trackTimes
+    }
+  })
 }
 
 /* ================= 复核申请 ================= */
@@ -935,12 +1035,12 @@ export async function confirmStatement(id, status) {
 
 /**
  * 单价规则列表：后端 GET /pricingRule/list
- * 扣减规则（deductRules）后端无对应表，前端不再伪造，改为空数组。
+ * 扣减规则后端无对应表与接口，S14.41B 已删除前端占位页签，不再返回 deductions 字段。
  */
 export async function listPriceRules(params = {}) {
   const payload = await remote.remotePriceRuleList(pageQuery(params))
   const { list, total } = pageOf(payload)
-  return { rules: list.map(priceRuleFromBackend), total, deductions: [] }
+  return { rules: list.map(priceRuleFromBackend), total }
 }
 
 /**
@@ -984,18 +1084,11 @@ export async function createPriceRule(rule = {}) {
 
 /* ================= 报表（B-13/B-14 主报表） ================= */
 export async function getReport(dimension = 'week', range, filters = {}) {
-  // S14.18A 修复：原代码引用了未定义的 USE_REAL（HEAD 存量 bug），导致主报表恒抛 ReferenceError。
-  // 与 L798 的开关口径保持一致：VITE_APP_USE_REAL_API=false 时才回落演示数据。
-  if (String(import.meta.env.VITE_APP_USE_REAL_API ?? 'true') === 'false') {
-    await wait(350)
-    const role = scope()
-    const report = clone(db.reportData)
-    if (role.district) {
-      report.district = report.district.filter((d) => d.name === role.district)
-      report.operator = report.operator.filter((o) => o.district === role.district)
-    }
-    return { ...report, dimension, scope: '演示数据', source: 'demo', hasData: true, warnings: [] }
-  }
+  // S14.23B：已删除原演示兜底分支。该分支在 VITE_APP_USE_REAL_API=false 时执行，
+  // 引用了未定义的 wait/scope/db（clone 虽存在但整体不可达）；
+  // 该开关在 .env.development 显式为 true，.env.production 未定义时经 ?? 'true' 亦恒为 true，
+  // 分支在所有构建模式下均不可达（S14.23A 审计确认），调用方（Report.vue / agentEngine.js）
+  // 均运行在真实 API 模式。真实链路如下：GET /report/statistics。
   const params = { dimension }
   if (range?.length === 2) {
     params.start = range[0]
@@ -1510,6 +1603,164 @@ export async function getTrajectoryAnomalies({ trajectoryId, type = 'EFFECTIVE',
   }
 }
 
+/* ---------- 轨迹人工修正只读查询（S14.27E，B-12） ----------
+ * GET /trajectory/playback/corrections?trajectoryId      修正状态（ReviewTrack）
+ * GET /trajectory/playback/corrections/history?trajectoryId&before  修正日志（History，游标分页）
+ * 两者均为纯只读；写接口 POST /trajectory/playback/corrections 本轮不接入。
+ * 权限：类级 @ss.hasPermi('agri:reviewRequest:review')；数据归属由后端 requireOrder 校验。
+ */
+const CORRECTION_ACTION_LABELS = { MARK: '标记', EXCLUDE: '剔除', RESTORE: '恢复' }
+
+/**
+ * 修正状态（S14.27F-2 数据模型修正）：
+ * - archiveSegments 完整保留后端分段结构，逐点 { point:{longitude,latitude,time}, action, ... }，
+ *   包含全部原始归档点（action=null 表示未修正），不再只保留已修正点。
+ * - 每个点的 `point` 是【POST /trajectory/playback/corrections 提交时的唯一合法来源】：
+ *   直接引用后端原始值，不做 Number() / toFixed / 日期格式化 / 字符串化。
+ *   后端 pointKey = SHA256(time|Double.toHexString(lng)|Double.toHexString(lat))，
+ *   位级不一致会被判为「归档中没有对应的轨迹点」(409)。
+ * - 地图展示点（detail.track / 抽稀 / 格式化坐标）一律不得作为提交来源。
+ * - correctedSegments 为后端「剔除后回放片段」，原样保留仅供只读展示，不是提交来源。
+ */
+export async function getTrajectoryCorrections(trajectoryId) {
+  if (!trajectoryId) throw new Error('缺少作业单 ID')
+  const payload = await remote.remoteTrajectoryCorrections({ trajectoryId })
+  const data = payload?.data || {}
+  const rawSegments = Array.isArray(data.archiveSegments) ? data.archiveSegments : []
+  const archiveSegments = []
+  const archivePoints = [] // 扁平化的全部原始归档点（含未修正），供点位选择与表格展示
+  let total = 0
+  let marked = 0
+  let restored = 0
+  let excludedDerived = 0
+  for (let si = 0; si < rawSegments.length; si++) {
+    const seg = Array.isArray(rawSegments[si]) ? rawSegments[si] : []
+    const mapped = []
+    for (let pi = 0; pi < seg.length; pi++) {
+      const rp = seg[pi] || {}
+      const p = rp.point || {}
+      const action = rp.action || null
+      total += 1
+      if (action === 'MARK') marked += 1
+      else if (action === 'EXCLUDE') excludedDerived += 1
+      else if (action === 'RESTORE') restored += 1
+      // 原始点对象：坐标/时间位级原样，POST 提交时直接取这份数据，禁止任何转换
+      const rawPoint = { longitude: p.longitude, latitude: p.latitude, time: p.time }
+      const item = {
+        key: `${si}:${pi}`, // 仅前端点位选择用的定位键，不是后端 pointKey
+        segmentIndex: si,
+        pointIndex: pi,
+        point: rawPoint, // 唯一提交来源（原始归档点）
+        longitude: p.longitude, // 原样，仅用于展示
+        latitude: p.latitude,
+        time: p.time,
+        action,
+        actionLabel: action ? (CORRECTION_ACTION_LABELS[action] || action) : '未修正'
+      }
+      mapped.push(item)
+      archivePoints.push(item)
+    }
+    archiveSegments.push(mapped)
+  }
+  // correctedSegments 原样保留（不转换、不作为 POST 来源），统计口径沿用
+  const correctedSegments = Array.isArray(data.correctedSegments) ? data.correctedSegments : []
+  let correctedPointCount = 0
+  let correctedSegmentCount = 0
+  for (const seg of correctedSegments) {
+    if (Array.isArray(seg) && seg.length) { correctedSegmentCount += 1; correctedPointCount += seg.length }
+  }
+  const excludedCount = Number(data.excludedCount)
+  return {
+    trajectoryId: data.trajectoryId || trajectoryId,
+    plotId: data.plotId == null ? null : String(data.plotId),
+    archivePointCount: total,
+    markedCount: marked,
+    excludedCount: Number.isFinite(excludedCount) ? excludedCount : excludedDerived,
+    restoredCount: restored,
+    correctedPointCount,
+    correctedSegmentCount,
+    archiveSegments, // 完整分段结构（含全部原始点）
+    archivePoints, // 扁平化全部原始点（含未修正）
+    correctedSegments, // 后端修正后回放片段（只读展示）
+    warnings: Array.isArray(data.warnings) ? data.warnings : []
+  }
+}
+
+/** 修正日志：后端每页最多 100 条，nextBefore 为下一页游标（null=已到末页），不伪造完整历史 */
+export async function getTrajectoryCorrectionHistory(trajectoryId, before) {
+  if (!trajectoryId) throw new Error('缺少作业单 ID')
+  const params = { trajectoryId }
+  const cursor = Number(before)
+  if (Number.isFinite(cursor) && cursor > 0) params.before = cursor
+  const payload = await remote.remoteTrajectoryCorrectionHistory(params)
+  const data = payload?.data || {}
+  const events = (Array.isArray(data.events) ? data.events : []).map((e) => ({
+    id: e.id == null ? null : String(e.id),
+    // S14.27F-7E：后端 Event 无 trajectory_id 列，history 接口按 trajectory_id 过滤，
+    // 返回事件必属本次查询的 trajectoryId；标注查询范围供前端五要素（trajectoryId/requestId/pointKey/action/reason）比对。
+    trajectoryId,
+    // S14.27F-7C：供 TIMEOUT_UNKNOWN 通过 GET 日志核对 requestId/pointKey，不新增接口。
+    requestId: e.requestId || '',
+    pointKey: e.pointKey || '',
+    action: e.action || '',
+    actionLabel: CORRECTION_ACTION_LABELS[e.action] || e.action || '未知',
+    reason: e.reason || '',
+    actorId: e.actorId == null ? '' : String(e.actorId),
+    pointTime: e.pointTime || '',
+    longitude: optionalNum(e.longitude),
+    latitude: optionalNum(e.latitude),
+    createdAt: e.createdAt || ''
+  }))
+  const nextBefore = Number(data.nextBefore)
+  return {
+    events,
+    nextBefore: Number.isFinite(nextBefore) && nextBefore > 0 ? nextBefore : null
+  }
+}
+
+/** S14.27F-7C：仅为点级修正 POST 增加显式超时，不改变 request.js 无 timeout 即不超时的全局契约。 */
+const CORRECTION_SUBMIT_TIMEOUT_MS = 15000
+
+/**
+ * POST /trajectory/playback/corrections —— 轨迹点级修正【真实写操作，页面门控默认关闭】
+ * 契约（S14.27F-1 源码审计）：
+ *   query : trajectoryId（必填，后端 @RequestParam）
+ *   body  : { requestId(UUID36), action('MARK'|'EXCLUDE'|'RESTORE'), reason(1-500), point{longitude,latitude,time} }
+ *   point 必须来自 getTrajectoryCorrections().archivePoints[].point（原始归档点位级原样），
+ *   禁止用地图展示点 / 抽稀点 / 格式化坐标，否则后端 409。
+ *   响应 : AjaxResult { code:200, msg, data: Event }；403/409/503 等由 request.js 按 body.code 抛出，不吞、不伪造成功。
+ * 幂等：同一 (trajectoryId, requestId) 重放返回原 Event；requestId 生命周期由页面管理（见 WorkorderList）。
+ * 本函数只做参数组装与响应字段映射；页面是否调用由 WorkorderList.vue 的 CORRECTION_SUBMIT_ENABLED 硬门控决定。
+ */
+export async function applyTrajectoryCorrection({ trajectoryId, requestId, action, reason, point }) {
+  if (!trajectoryId) throw new Error('缺少作业单 ID')
+  if (!requestId) throw new Error('缺少 requestId')
+  if (!['MARK', 'EXCLUDE', 'RESTORE'].includes(action)) throw new Error('不支持的修正动作')
+  if (!point) throw new Error('缺少原始归档点')
+  const body = {
+    requestId,
+    action,
+    reason,
+    // point 位级原样透传，不做数值转换或格式化
+    point: { longitude: point.longitude, latitude: point.latitude, time: point.time }
+  }
+  const payload = await remote.remoteTrajectoryCorrectionApply(body, { trajectoryId }, { timeout: CORRECTION_SUBMIT_TIMEOUT_MS })
+  const e = payload?.data || {}
+  return {
+    id: e.id == null ? null : String(e.id),
+    // 不回退到本次提交值，避免后端缺字段时误判响应实体校验通过。
+    requestId: e.requestId || '',
+    pointKey: e.pointKey || '',
+    longitude: e.longitude,
+    latitude: e.latitude,
+    pointTime: e.pointTime || '',
+    action: e.action || action,
+    reason: e.reason || reason,
+    actorId: e.actorId == null ? '' : String(e.actorId),
+    createdAt: e.createdAt || ''
+  }
+}
+
 /* ================= 管理端 Agent / 工具配置（前端只读注册表） =================
  * 后端暂未提供 Agent / 工具配置的 CRUD 接口，这里依据 agentEngine.js 已落地的
  * MA-01 ~ MA-05 与 T01 ~ T10 维护一份只读注册表，供工作台 / 管理页 / 工具页展示。
@@ -1607,6 +1858,99 @@ export async function searchKnowledge(question, topK = 4) {
 export async function getKnowledgeFaqs() {
   const payload = await remote.remoteKnowledgeFaqList()
   return rowsOf(payload).map(knowledgeFaqFromBackend)
+}
+
+/**
+ * RAG 自学习队列（只读，S14.28D）
+ * 后端：GET /learning/list?status -> AjaxResult.data = AgentLearningPending[]
+ * 契约（源码核对 LearningController.java / AgentLearningPending.java）：
+ *   - 无分页参数，非分页全量返回；后端已按 askCount 降序 + createTime 升序排序；
+ *   - status 可选：PENDING（待生成草稿）/ DRAFTED（待审核）/ APPROVED（已入库）/ REJECTED（已驳回）；
+ *   - id 为 Long，后端经 ToStringSerializer 序列化为字符串；
+ *   - createTime / reviewTime 格式 yyyy-MM-dd HH:mm:ss。
+ * 业务边界：审核通过的知识写入知识切片索引（/knowledge/list 可见），
+ * 不进入常见问题话术（静态 faq-base.json）；两条链路在前端分开展示。
+ * draft/approve/reject 写接口本轮不接入，本函数不调用它们。
+ */
+export async function getLearningQueue(status) {
+  const payload = await remote.remoteLearningList(status)
+  return rowsOf(payload).map((row) => ({
+    id: row?.id == null ? '' : String(row.id),
+    question: row?.question || '',
+    askCount: optionalNum(row?.askCount) ?? 0,
+    status: row?.status || '',
+    draftQuestion: row?.draftQuestion || '',
+    draftAnswer: row?.draftAnswer || '',
+    draftCategory: row?.draftCategory || '',
+    docId: row?.docId || '',
+    reviewBy: row?.reviewBy || '',
+    reviewTime: row?.reviewTime || '',
+    createTime: row?.createTime || ''
+  }))
+}
+
+/**
+ * RAG 自学习人工审核（S14.28I，管理员专用）。契约源码核对 LearningController.java / LearningReviewService.java：
+ *   - approve：POST /learning/approve/{id}，无请求体，响应仅 success msg 无 data；
+ *     副作用：记录置 APPROVED、分配 KB-AL-NNN 编号、写入 ES 知识切片索引（真实 DashScope embedding 调用，可能产生少量费用）；
+ *     仅 DRAFTED 可审核；APPROVED 为终态，不可撤销。
+ *   - reject：POST /learning/reject/{id}?reason=xxx，reason 走 query（request.js 统一 encodeURIComponent），无 JSON body；
+ *     副作用：记录置 REJECTED + 驳回原因，不写 ES、不产生费用。
+ * ID 全程数字字符串透传（DB bigint 超出 JS 安全整数，严禁 Number 转换）；approve 显式 timeout 30s（含 embedding 网络调用）。
+ * 本层不自动重试、不重发请求；错误语义（结果待确认 / 明确失败）由页面区分。
+ */
+function requireLearningId(id) {
+  const idText = String(id ?? '').trim()
+  if (!/^\d+$/.test(idText)) {
+    throw new Error('记录 ID 无效（应为数字字符串，禁止数值转换）')
+  }
+  return idText
+}
+
+export async function approveLearningDraft(id) {
+  const idText = requireLearningId(id)
+  const payload = await remote.remoteLearningApprove(idText, { timeout: 30000 })
+  return { message: payload?.msg || '已审核通过并写入知识库' }
+}
+
+export async function rejectLearningDraft(id, reason) {
+  const idText = requireLearningId(id)
+  const reasonText = String(reason ?? '').trim()
+  if (!reasonText) {
+    throw new Error('驳回原因不能为空')
+  }
+  const payload = await remote.remoteLearningReject(idText, reasonText, { timeout: 30000 })
+  return { message: payload?.msg || '已驳回该条草稿' }
+}
+
+/**
+ * RAG 自学习 AI 草稿生成（S14.28G；守卫加固 S14.28G-2，管理员专用）
+ * 后端：POST /learning/draft?limit=N -> AjaxResult.data = int[]{成功条数, 失败条数}
+ * 契约（源码核对 LearningController.java / LearningDraftService.java / LlmClient.java）：
+ *   - 每条 PENDING 记录触发一次真实 DeepSeek 调用，产生实际 API 费用（运行态尚未验证）；
+ *   - 成功：草稿回写并置 DRAFTED；LLM 失败/解析失败：保留 PENDING，可重试；
+ *   - 后端无幂等/无并发锁：重复或并发触发会重复计费并可能覆盖草稿，
+ *     前端以 localStorage 任务守卫（页面侧）降低风险，但守卫不能彻底解决后端并发问题；
+ *   - limit 暂时限制为 1 条（后端整批同步串行执行，每条最坏 ≈182s，批量会显著放大
+ *     前端超时误报与重复提交风险）；timeout 固定 180s，不自动重试、不擅自延长。
+ * 异常语义由页面区分：timeout/网络异常/HTTP 5xx/业务 500 属"结果待确认"（后端可能已执行），
+ * 403/401/400 属执行前失败可安全解除；本层不自动重试、不重发请求。
+ */
+export async function generateLearningDrafts(limit = 1) {
+  // S14.28G-2：单次数量暂时固定为 1 条，忽略调用方传入的其他档位
+  const n = 1
+  const payload = await remote.remoteLearningDraft(n, { timeout: 180000 })
+  const data = Array.isArray(payload?.data) ? payload.data : null
+  if (!data || !Number.isFinite(Number(data[0])) || !Number.isFinite(Number(data[1]))) {
+    const err = new Error('草稿生成响应格式异常：未返回 [成功条数, 失败条数]')
+    err.code = 'INVALID_DRAFT_RESULT'
+    throw err
+  }
+  return {
+    success: Number(data[0]),
+    fail: Number(data[1]),
+    message: typeof payload?.msg === 'string' && payload.msg.trim() ? payload.msg : ''
+  }
 }
 
 export async function askKnowledge() {

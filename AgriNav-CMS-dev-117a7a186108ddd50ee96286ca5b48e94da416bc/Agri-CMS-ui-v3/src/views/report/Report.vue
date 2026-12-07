@@ -2,9 +2,7 @@
   <div class="page" v-loading="loading">
     <PageHeader
       title="统计报表"
-      code="MP-05"
-      group="业务管理"
-      desc="作业面积按核算结果统计，结算金额按结算单生成日期统计。"
+      desc="作业与结算数据统计"
     >
       <template #actions>
         <div class="seg">

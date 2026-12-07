@@ -1,6 +1,6 @@
 <template>
   <div class="page" v-loading="loading">
-    <PageHeader title="轨迹与面积核算" code="MP-03" group="业务管理" desc="轨迹裁剪 · 有效面积 · 异常可追溯：基于 GPS 轨迹、地块边界与核算规则生成作业单，异常点位可定位回放并提交人工复核。">
+    <PageHeader title="轨迹与面积核算" desc="轨迹核算与作业单管理">
       <template #actions>
         <el-button :icon="Download" @click="exportCsv">导出核算清单</el-button>
         <el-button type="primary" :icon="MagicStick" @click="openAiReview">异常研判</el-button>
@@ -15,6 +15,17 @@
     <el-alert v-if="!loadError && trajectoryTruncated" type="warning" :closable="false" show-icon class="mt-3"
       title="有效轨迹未完整加载，以下统计仅基于已加载部分"
       :description="`后端总数 ${trajectoryTotal} 条，已加载 ${allRows.length} 条`" />
+    <el-alert v-if="pendingSubmission.status !== 'READY'" :type="pendingAlertType" :closable="false" show-icon class="mt-3"
+      :title="`轨迹修正提交状态：${pendingStatusLabel}`">
+      <template #default>
+        <div style="font-size: 12px; line-height: 1.7">
+          {{ pendingSubmission.message }}
+          <span v-if="pendingSubmission.requestId" class="mono"> · requestId {{ pendingSubmission.requestId }}</span>
+          <div>下一步：{{ pendingNextAction }}</div>
+          <el-button v-if="canStartNewCorrectionIntent" size="small" style="margin-top: 6px" @click="startNewCorrectionIntent">开始新的修正意图</el-button>
+        </div>
+      </template>
+    </el-alert>
 
     <div class="grid cols-4">
       <StatCard label="有效轨迹总数" :value="loadError ? '—' : stats.total" unit="条" icon="Tickets" foot="来自有效轨迹接口，非作业单" />
@@ -68,7 +79,7 @@
       <el-pagination v-show="!loadError" v-model:current-page="page" :page-size="pageSize" :total="filtered.length" layout="total, prev, pager, next" background />
     </PanelCard>
 
-    <el-drawer v-model="detailVisible" title="作业单详情" size="76%">
+    <el-drawer v-model="detailVisible" title="作业单详情" size="76%" :before-close="handleDetailBeforeClose">
       <div v-if="detail" class="wo-detail">
         <div class="detail-head">
           <div style="min-width: 0">
@@ -174,6 +185,60 @@
                 </div>
               </el-tab-pane>
 
+              <el-tab-pane label="轨迹修正" name="correction">
+                <div class="acct-actions" style="margin-bottom: 8px">
+                  <el-button size="small" :loading="corrLoading" @click="retryCorrectionStatus">{{ corrData ? '刷新修正状态' : '查询修正状态' }}</el-button>
+                  <span class="hint">GET /trajectory/playback/corrections · 只读，不修改任何归档数据</span>
+                </div>
+                <el-alert v-if="corrError" :type="corrError.kind === 'forbidden' ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 8px"
+                  :title="corrError.kind === 'forbidden' ? '无权限：轨迹点级修正查询需 agri:reviewRequest:review 权限' : corrError.message" />
+                <template v-else-if="corrData">
+                  <div class="calc-list" style="margin-bottom: 10px">
+                    <div class="calc-row"><span>归档轨迹点</span><b class="num">{{ corrData.archivePointCount }} 点</b></div>
+                    <div class="calc-row"><span>已标记 / 已剔除 / 已恢复</span><b class="num">{{ corrData.markedCount }} / {{ corrData.excludedCount }} / {{ corrData.restoredCount }}</b></div>
+                    <div class="calc-row"><span>剔除后分段 / 点位</span><b class="num">{{ corrData.correctedSegmentCount }} 段 / {{ corrData.correctedPointCount }} 点</b></div>
+                  </div>
+                  <div v-if="corrData.warnings.length" class="hint" style="margin-bottom: 6px">
+                    <div v-for="(w, i) in corrData.warnings" :key="i">· {{ w }}</div>
+                  </div>
+                  <div class="acct-actions" style="margin-bottom: 4px">
+                    <span class="formula-title" style="margin: 0">归档轨迹点（原始归档，含未修正）</span>
+                    <el-button link type="primary" size="small" style="margin-left: auto" @click="corrShowAllPoints = !corrShowAllPoints">
+                      {{ corrShowAllPoints ? '仅看已修正' : `查看全部 ${corrData.archivePoints.length} 点` }}
+                    </el-button>
+                  </div>
+                  <el-table v-if="corrTablePoints.length" :data="corrTablePoints" size="small" style="width: 100%" max-height="220">
+                    <el-table-column label="段-点" width="72"><template #default="{ row }"><span class="mono" style="font-size: 11px">#{{ row.segmentIndex + 1 }}-{{ row.pointIndex + 1 }}</span></template></el-table-column>
+                    <el-table-column label="状态" width="72"><template #default="{ row }"><span class="tag no-dot" :class="row.action === 'EXCLUDE' ? 'red' : (row.action ? 'amber' : '')">{{ row.actionLabel }}</span></template></el-table-column>
+                    <el-table-column label="点位时间(原始)" width="150"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.time || '—' }}</span></template></el-table-column>
+                    <el-table-column label="经度(原始)" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.longitude ?? '—' }}</span></template></el-table-column>
+                    <el-table-column label="纬度(原始)" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.latitude ?? '—' }}</span></template></el-table-column>
+                  </el-table>
+                  <div v-else class="empty">{{ corrShowAllPoints ? '后端未返回归档轨迹点' : '该作业单归档点当前均无修正记录（可切换查看全部原始点）' }}</div>
+                  <div class="hint" style="font-size: 11px; margin-top: 4px">表中坐标/时间为后端原值、仅作展示；点级修正提交只取 archivePoints[].point 原对象，不使用地图展示点。</div>
+                </template>
+                <div v-else class="empty">尚未查询。修正状态由后端按归档轨迹实时计算，点击上方按钮读取。</div>
+
+                <div class="acct-actions" style="margin: 12px 0 8px">
+                  <el-button size="small" :loading="corrHistoryLoading" :disabled="!detail?.id" @click="retryCorrectionHistory(true)">{{ corrHistory.length ? '刷新修正日志' : '查询修正日志' }}</el-button>
+                  <span class="hint">GET /history · 后端游标分页（每页最多 100 条）<template v-if="corrHistoryLoaded"> · 已加载 {{ corrHistory.length }} 条 · {{ corrHistoryComplete ? '完整历史' : '分页未完成，仍有更早记录' }}</template></span>
+                </div>
+                <el-alert v-if="corrHistoryError" :type="corrHistoryError.kind === 'forbidden' ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 8px"
+                  :title="corrHistoryError.kind === 'forbidden' ? '无权限：修正日志查询需 agri:reviewRequest:review 权限' : corrHistoryError.message" />
+                <el-table v-if="corrHistory.length" :data="corrHistory" size="small" style="width: 100%" max-height="240">
+                <el-table-column label="操作时间" width="150"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.createdAt || '—' }}</span></template></el-table-column>
+                <el-table-column label="请求标识" min-width="150"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.requestId || '—' }}</span></template></el-table-column>
+                <el-table-column label="动作" width="64"><template #default="{ row }"><span class="tag no-dot" :class="row.action === 'EXCLUDE' ? 'red' : 'amber'">{{ row.actionLabel }}</span></template></el-table-column>
+                  <el-table-column label="原因" min-width="140"><template #default="{ row }"><span style="font-size: 11.5px">{{ row.reason || '—' }}</span></template></el-table-column>
+                  <el-table-column label="操作人ID" width="76"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.actorId || '—' }}</span></template></el-table-column>
+                  <el-table-column label="点位时间" width="130"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.pointTime || '—' }}</span></template></el-table-column>
+                </el-table>
+                <div v-if="corrHistoryLoaded && !corrHistory.length && !corrHistoryError" class="empty">后端暂无该作业单的修正日志（日志表未初始化时会在此提示错误）</div>
+                <div v-if="corrHistoryNextBefore" class="acct-actions" style="margin-top: 6px">
+                  <el-button size="small" :loading="corrHistoryLoading" @click="retryCorrectionHistory(false)">加载更早记录（游标 {{ corrHistoryNextBefore }}）</el-button>
+                </div>
+              </el-tab-pane>
+
               <el-tab-pane label="复核流转记录" name="logs">
                 <el-timeline v-if="reviewTimeline.length" style="padding-left: 2px; margin-top: 4px">
                   <el-timeline-item v-for="(l, i) in reviewTimeline" :key="i" :timestamp="l.at">
@@ -202,23 +267,110 @@
       </div>
     </el-drawer>
 
-    <el-dialog v-model="correctVisible" title="人工修正有效面积" width="480px">
-      <div class="hint-line" style="margin-bottom: 12px"><el-icon :size="13"><Warning /></el-icon><span>后端没有直接修正有效面积的接口；轨迹点级修正接口（POST /trajectory/playback/corrections，需 agri:reviewRequest:review 权限）只记录点位标记、剔除与恢复，不会改写已归档面积。面积异议请驳回后重新核算，本面板仅用于查看。</span></div>
-      <el-form label-width="82px">
+    <!-- S14.27F-2：轨迹点级人工修正「准备态」。只规划数据结构与交互，不接入 POST /corrections，
+         任何按钮都不发送写请求；提交入口保持不可执行，待后续明确授权。 -->
+    <el-dialog v-model="correctVisible" title="轨迹点人工修正（准备态 · 暂不可提交）" width="600px" :before-close="handleCorrectBeforeClose">
+      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px" title="点级修正 ≠ 面积修改">
+        <template #default>
+          <div style="font-size: 12px; line-height: 1.7">
+            后端没有「直接修正有效面积」的接口。POST /trajectory/playback/corrections 只记录单个归档轨迹点的
+            标记(MARK) / 剔除(EXCLUDE) / 恢复(RESTORE)，不会改写已归档面积或面积核算结果。<br />
+            面积异议请通过「驳回复核」退回片区重新核算。本弹窗仅准备点级修正的数据结构与交互，
+            <b>本轮不接入提交，任何按钮都不会发送写请求</b>。
+          </div>
+        </template>
+      </el-alert>
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px" title="权限与业务锁单（以后端为准）">
+        <template #default>
+          <div style="font-size: 12px; line-height: 1.7">
+            · 权限：后端类级 @PreAuthorize('agri:reviewRequest:review') 强制校验；前端禁用/展示仅为交互保护，
+            <b>不作为安全判断依据，不绕过后端</b>。<br />
+            · 业务锁单：现有 reviewLocked（复核单非待初核）保护保留；但后端源码目前仅排除 status=2 逻辑删除，
+            <b>终审 / 结算后是否允许修正尚未由后端确认</b>，接入提交前必须确认。<br />
+            · 点位来源：仅用 GET /trajectory/playback/corrections 返回的 archiveSegments 原始归档点，
+            <b>不使用地图展示点 / 抽稀点 / 格式化坐标</b>。
+          </div>
+        </template>
+      </el-alert>
+
+      <el-alert v-if="pendingSubmission.status !== 'READY'" :type="pendingAlertType" :closable="false" show-icon style="margin-bottom: 12px"
+        :title="`提交状态：${pendingStatusLabel}`">
+        <template #default>
+          <div style="font-size: 12px; line-height: 1.7">
+            {{ pendingSubmission.message }}
+            <div v-if="pendingSubmission.requestId" class="mono">requestId：{{ pendingSubmission.requestId }}</div>
+            <div v-if="pendingSubmission.localPointKey">本地点位：{{ pendingSubmission.localPointKey }} · {{ pendingSubmission.action }} · {{ pendingSubmission.reason }}</div>
+            <div>下一步：{{ pendingNextAction }}</div>
+            <el-button v-if="canStartNewCorrectionIntent" size="small" style="margin-top: 6px" @click="startNewCorrectionIntent">开始新的修正意图</el-button>
+          </div>
+        </template>
+      </el-alert>
+
+      <el-form label-width="96px">
         <el-form-item label="作业单"><span class="mono">{{ detail?.id }}</span></el-form-item>
-        <el-form-item label="修正面积"><el-input-number v-model="correct.area" :min="0" :precision="1" :step="0.1" style="width: 100%" /></el-form-item>
-        <el-form-item label="修正原因" required><el-input v-model="correct.reason" type="textarea" :rows="3" maxlength="120" show-word-limit placeholder="请说明修正依据，如：补充边界测绘截图，超界扣除 2.3 亩" /></el-form-item>
+        <el-form-item label="选择轨迹点" required>
+          <template v-if="corrData && corrData.archivePoints.length">
+            <el-select v-model="correctionDraft.pointKey" filterable clearable :disabled="hasUnconfirmedSubmission" placeholder="从归档原始点中选择（含未修正点）" style="width: 100%">
+              <el-option v-for="p in corrData.archivePoints" :key="p.key"
+                :label="`#${p.segmentIndex + 1}-${p.pointIndex + 1} · ${p.time || '(无时间)'} · ${p.actionLabel}`" :value="p.key" />
+            </el-select>
+            <div class="hint" style="font-size: 11px">共 {{ corrData.archivePointCount }} 个原始归档点（含未修正），需先在「轨迹修正」页签查询修正状态。</div>
+          </template>
+          <div v-else class="hint">尚未取得归档原始点。请先在详情页「轨迹修正」页签点击「查询修正状态」，点位仅取自后端 archiveSegments。</div>
+        </el-form-item>
+
+        <!-- 当前点原始信息：位级原样展示，不转换、不格式化；提交唯一来源是 archivePoints[].point -->
+        <div v-if="selectedCorrectionPoint" style="border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 4px 0 10px">
+          <div class="formula-title" style="margin-bottom: 4px">当前点原始信息（提交唯一数据来源，原样）</div>
+          <div class="calc-list">
+            <div class="calc-row"><span>原始经度 longitude</span><b class="mono">{{ selectedCorrectionPoint.longitude }}</b></div>
+            <div class="calc-row"><span>原始纬度 latitude</span><b class="mono">{{ selectedCorrectionPoint.latitude }}</b></div>
+            <div class="calc-row"><span>完整时间 time</span><b class="mono" style="font-size: 11px">{{ selectedCorrectionPoint.time }}</b></div>
+            <div class="calc-row"><span>当前修正状态</span><b>{{ selectedCorrectionPoint.actionLabel }}</b></div>
+          </div>
+          <div class="hint" style="font-size: 11px; margin-top: 4px">以上为后端归档原值，仅作展示；提交时直接取该点的 point 原对象，不经任何坐标/时间转换。</div>
+        </div>
+        <div v-else class="empty" style="margin: 4px 0 10px">未选择轨迹点。</div>
+
+        <el-form-item label="修正动作" required>
+          <el-radio-group v-model="correctionDraft.action" :disabled="hasUnconfirmedSubmission">
+            <el-radio value="MARK">标记 MARK</el-radio>
+            <el-radio value="EXCLUDE">剔除 EXCLUDE</el-radio>
+            <el-radio value="RESTORE">恢复 RESTORE</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="修正原因" required>
+          <el-input v-model="correctionDraft.reason" type="textarea" :rows="3" maxlength="500" show-word-limit
+            :disabled="hasUnconfirmedSubmission" placeholder="1–500 字，必填；与后端 strip() 后 1–500 校验一致" />
+          <div class="hint" style="font-size: 11px">当前 {{ correctionDraft.reason.trim().length }}/500 字（去空白后）；后端按 1–500 校验，超长或空白将被拒绝。</div>
+        </el-form-item>
+        <el-form-item label="请求标识">
+          <div>
+            <div class="mono" style="font-size: 12px">{{ correctionDraft.requestId || '（未生成）' }}</div>
+            <el-button size="small" :disabled="!canLockCorrectionIntent || hasUnconfirmedSubmission || pendingSubmission.status !== 'READY'" @click="lockCorrectionIntent">生成本次操作标识（本地预演）</el-button>
+            <div class="hint" style="font-size: 11px; margin-top: 4px">
+              每次新操作意图生成 1 个 UUID；同一意图重试复用、不同意图不复用；仅存内存，页面刷新即丢弃，不自动重放。
+            </div>
+          </div>
+        </el-form-item>
       </el-form>
-      <template #footer><el-button @click="correctVisible = false">取消</el-button><el-button type="primary" @click="submitCorrect">提交修正</el-button></template>
+
+      <template #footer>
+        <el-button @click="requestCloseCorrect">关闭</el-button>
+        <!-- 双保险：disabled 恒定不随任何状态变化；submitCorrect 内还有 CORRECTION_SUBMIT_ENABLED=false 硬门控。
+             loading 仅绑定提交中状态（本轮门控关闭不会触发）；任何路径都不会执行真实 POST。 -->
+        <el-button type="primary" disabled :loading="correctionSubmitting" @click="submitCorrect" title="提交功能待后续明确授权后接入">提交修正（待授权，不可执行）</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, MagicStick, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, getTrajectoryAnomalies, getTrajectoryPlayback, getLand } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
 import { isAdminUser } from '@/stores/permission'
 import { optionalNum } from '@/utils/adapter'
 import PageHeader from '@/components/PageHeader.vue'
@@ -451,6 +603,549 @@ const anomalyLoading = ref(false)
 const anomalyError = ref('')
 const anomalyData = ref(null)
 const replayLoading = ref(false)
+/* 轨迹修正只读查询（S14.27E）：状态与日志分两组状态管理，均按需加载 */
+const corrLoading = ref(false)
+const corrError = ref(null) // classifyApiError 结构 { kind, message } | null
+const corrData = ref(null)
+const corrHistoryLoading = ref(false)
+const corrHistoryError = ref(null)
+const corrHistory = ref([])
+const corrHistoryNextBefore = ref(null)
+const corrHistoryLoaded = ref(false)
+/* S14.27F-7E：日志分页的可确认性标记。
+ * corrHistoryScopeTrajectoryId —— 最近一次成功 GET /history 的 trajectoryId（后端按 trajectory_id 过滤，
+ *   返回事件必属该单）；确认条件要求它与 pendingSubmission.trajectoryId 一致，防止跨单误确认。
+ * corrHistoryComplete —— 最近一次成功分页后 nextBefore 为空即视为"完整历史已加载"；
+ *   分页未完成时找不到目标事件只能提示继续翻页，不得解除未确认状态、不得允许重新 POST。 */
+const corrHistoryScopeTrajectoryId = ref(null)
+const corrHistoryComplete = ref(false)
+/* S14.27F-2：archivePoints 现在保留全部原始归档点（含未修正）。
+ * 默认只渲染已修正点，避免上千点一次性铺开；可切换查看全部原始点点位。 */
+const corrShowAllPoints = ref(false)
+const corrTablePoints = computed(() => {
+  const list = corrData.value?.archivePoints || []
+  return corrShowAllPoints.value ? list : list.filter((p) => p.action)
+})
+
+/* ---------- S14.27F-2/F-7A 轨迹点级人工修正「准备态 + 提交链路准备」 ----------
+ * 目标：准备数据结构、交互与完整提交链路代码，但真实写操作保持关闭。
+ * 硬约束：
+ *   1) 提交按钮恒 disabled（模板中已固定 disabled）；submitCorrect 内 CORRECTION_SUBMIT_ENABLED=false 硬门控，
+ *      默认不执行 applyTrajectoryCorrection；任何按钮/快捷键/watch/生命周期/自动任务都不得触发 POST。
+ *   2) S14.27F-7A 已 import applyTrajectoryCorrection 并实现完整提交逻辑，但仅作为"待授权代码"存在：
+ *      硬门控关闭时第一行即返回，绝不发请求；后续需明确授权才由人工开启开关。
+ *   3) requestId 只在「一次新的用户操作意图」时生成；同一次意图重试复用、不同意图不复用；
+ *      仅存内存（不写 sessionStorage/localStorage），页面刷新即丢弃，绝不自动重放；
+ *      超时/结果不确定时保留原 requestId，不自动生成新 ID 盲目重试。
+ *   4) 点位与坐标/时间只取自 getTrajectoryCorrections() 的 archivePoints[].point（后端原始归档点），
+ *      不使用地图展示点 / 抽稀点 / 格式化坐标，避免后端 409。
+ *   5) 后端权限 agri:reviewRequest:review 由后端强制校验；前端不做安全判断、不绕过。
+ *   6) 业务锁单规则待后端确认；现有 reviewLocked 保护保留不动。
+ */
+const CORRECTION_DRAFT_DEFAULT = () => ({ pointKey: '', action: 'MARK', reason: '', requestId: '', intentFingerprint: '' })
+const correctVisible = ref(false)
+const correctionDraft = reactive(CORRECTION_DRAFT_DEFAULT())
+
+/* ---------- S14.27F-7C 提交状态机与安全恢复 ---------- */
+const CORRECTION_STATUS = Object.freeze({
+  READY: 'READY',
+  POSTING: 'POSTING',
+  POST_SUCCESS_REFRESH_FAILED: 'POST_SUCCESS_REFRESH_FAILED',
+  TIMEOUT_UNKNOWN: 'TIMEOUT_UNKNOWN',
+  CONFIRMED: 'CONFIRMED',
+  FAILED: 'FAILED'
+})
+const UNCONFIRMED_CORRECTION_STATUSES = new Set([
+  CORRECTION_STATUS.POSTING,
+  CORRECTION_STATUS.POST_SUCCESS_REFRESH_FAILED,
+  CORRECTION_STATUS.TIMEOUT_UNKNOWN
+])
+const PENDING_SUBMISSION_DEFAULT = () => ({
+  status: CORRECTION_STATUS.READY,
+  trajectoryId: null,
+  localPointKey: '',
+  pointKey: '', // 后端 SHA-256 pointKey，由原始 point 计算，不依赖 corrData
+  point: null,
+  requestId: '',
+  action: '',
+  reason: '',
+  intentFingerprint: '',
+  event: null,
+  message: '',
+  error: null,
+  responseValidationError: null,
+  statusRefreshOk: false,
+  historyRefreshOk: false
+})
+const pendingSubmission = reactive(PENDING_SUBMISSION_DEFAULT())
+const hasUnconfirmedSubmission = computed(() => UNCONFIRMED_CORRECTION_STATUSES.has(pendingSubmission.status))
+const canStartNewCorrectionIntent = computed(() =>
+  pendingSubmission.status === CORRECTION_STATUS.CONFIRMED || pendingSubmission.status === CORRECTION_STATUS.FAILED
+)
+const pendingStatusLabel = computed(() => ({
+  READY: 'READY · 等待提交',
+  POSTING: 'POSTING · POST 发送中',
+  POST_SUCCESS_REFRESH_FAILED: 'POST_SUCCESS_REFRESH_FAILED · 提交已成功但刷新失败',
+  TIMEOUT_UNKNOWN: 'TIMEOUT_UNKNOWN · 超时/网络中断，结果不确定',
+  CONFIRMED: 'CONFIRMED · 提交已确认',
+  FAILED: 'FAILED · 提交已明确失败'
+})[pendingSubmission.status] || pendingSubmission.status)
+const pendingAlertType = computed(() => ({
+  READY: 'info',
+  POSTING: 'info',
+  POST_SUCCESS_REFRESH_FAILED: 'warning',
+  TIMEOUT_UNKNOWN: 'warning',
+  CONFIRMED: 'success',
+  FAILED: 'error'
+})[pendingSubmission.status] || 'info')
+const pendingNextAction = computed(() => ({
+  READY: '可生成 requestId 并提交；真实提交仍待授权开启。',
+  POSTING: '等待 POST 响应；不要关闭弹窗、切换作业单或离开页面。',
+  POST_SUCCESS_REFRESH_FAILED: '仅在「轨迹修正」页签重试 GET 刷新（含「加载更早记录」翻页核对）；禁止重复 POST。',
+  TIMEOUT_UNKNOWN: '结果不确定；仅重试 GET 并逐页核对日志中的 requestId（分页未完成时请继续加载更早记录），禁止更换 requestId 或重复 POST。',
+  CONFIRMED: '已确认；点击「开始新的修正意图」后重新选择点位并生成 requestId。',
+  FAILED: '已明确失败；调整点位/动作/原因后重新生成 requestId，或点击「开始新的修正意图」。'
+})[pendingSubmission.status] || '无可用操作提示。')
+
+function resetPendingSubmission() {
+  Object.assign(pendingSubmission, PENDING_SUBMISSION_DEFAULT())
+}
+function setPendingStatus(status, message, extra = {}) {
+  pendingSubmission.status = status
+  pendingSubmission.message = message
+  Object.assign(pendingSubmission, extra)
+}
+function setRefreshFailureMessage(kind, error) {
+  const reason = error?.message || '未知错误'
+  if (pendingSubmission.status === CORRECTION_STATUS.TIMEOUT_UNKNOWN) {
+    pendingSubmission.message = `POST 结果不确定；${kind} GET 刷新失败：${reason}。禁止重复 POST，仅可重试 GET。`
+  } else {
+    pendingSubmission.message = `修正已提交；${kind} GET 刷新失败：${reason}。禁止重复 POST，仅可重试 GET。`
+  }
+}
+
+/** 选中点的原始归档点对象；提交后即使 corrData 被刷新/清空，也回退到 pendingSubmission 的独立快照。 */
+const selectedCorrectionPoint = computed(() => {
+  const key = correctionDraft.pointKey
+  if (!key) return null
+  const fromData = corrData.value?.archivePoints?.find((p) => p.key === key)
+  if (fromData) return fromData
+  if (pendingSubmission.localPointKey === key && pendingSubmission.point) {
+    const p = pendingSubmission.point
+    return {
+      key,
+      point: p,
+      longitude: p.longitude,
+      latitude: p.latitude,
+      time: p.time,
+      action: pendingSubmission.event?.action || null,
+      actionLabel: '已锁定提交快照'
+    }
+  }
+  return null
+})
+
+/** 一次操作意图的指纹：作业单 + 点位 + 动作 + 去空白后的原因。
+ *  后端幂等重放校验会比对 actorId/pointKey/action/reason，任一变化都视为不同操作，不能复用 requestId。 */
+function correctionIntentFingerprint() {
+  return [detail.value?.id || '', correctionDraft.pointKey, correctionDraft.action, correctionDraft.reason.trim()].join('|')
+}
+const correctionReasonValid = computed(() => {
+  const n = correctionDraft.reason.trim().length
+  return n >= 1 && n <= 500
+})
+const canLockCorrectionIntent = computed(() =>
+  !!selectedCorrectionPoint.value && ['MARK', 'EXCLUDE', 'RESTORE'].includes(correctionDraft.action) && correctionReasonValid.value
+)
+
+/** Java Double.toHexString 等价格式：0x1.<fraction>p<exp>；用于复算后端 pointKey。 */
+function javaDoubleToHexString(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return ''
+  if (n === 0) return Object.is(n, -0) ? '-0x0.0p0' : '0x0.0p0'
+  const buffer = new ArrayBuffer(8)
+  const view = new DataView(buffer)
+  view.setFloat64(0, n, false)
+  const bits = (BigInt(view.getUint32(0)) << 32n) | BigInt(view.getUint32(4))
+  const negative = (bits >> 63n) === 1n
+  const exponentBits = Number((bits >> 52n) & 0x7ffn)
+  const fractionBits = bits & 0xfffffffffffffn
+  const leading = exponentBits === 0 ? '0' : '1'
+  const exponent = exponentBits === 0 ? -1022 : exponentBits - 1023
+  const fraction = fractionBits.toString(16).padStart(13, '0').replace(/0+$/, '') || '0'
+  return `${negative ? '-' : ''}0x${leading}.${fraction}p${exponent}`
+}
+
+/** 复算后端 pointKey = SHA256(time|Double.toHexString(lng)|Double.toHexString(lat))。
+ *  浏览器不支持 WebCrypto 时返回空串，提交前置校验会阻止 POST，不伪造校验通过。 */
+async function computeBackendPointKey(point) {
+  if (!point || !Number.isFinite(point.longitude) || !Number.isFinite(point.latitude) || !point.time) return ''
+  if (!globalThis.crypto?.subtle || !globalThis.TextEncoder) return ''
+  const value = `${String(point.time)}|${javaDoubleToHexString(point.longitude)}|${javaDoubleToHexString(point.latitude)}`
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function buildPendingSnapshot({ trajectoryId, point, requestId, action, reason }) {
+  const backendPointKey = await computeBackendPointKey(point)
+  return {
+    status: CORRECTION_STATUS.READY,
+    trajectoryId,
+    localPointKey: correctionDraft.pointKey,
+    pointKey: backendPointKey,
+    point: { longitude: point.longitude, latitude: point.latitude, time: point.time },
+    requestId,
+    action,
+    reason,
+    intentFingerprint: correctionIntentFingerprint(),
+    event: null,
+    message: '已锁定独立提交快照，尚未发出 POST。',
+    error: null,
+    responseValidationError: null,
+    statusRefreshOk: false,
+    historyRefreshOk: false
+  }
+}
+
+function verifyCorrectionEvent(event, snapshot) {
+  const problems = []
+  if (!event?.id) problems.push('Event.id 缺失')
+  if (!event?.requestId || event.requestId !== snapshot.requestId) problems.push('Event.requestId 与快照不一致')
+  if (!snapshot.pointKey) problems.push('无法计算后端 pointKey（浏览器不支持 SHA-256），不能确认')
+  else if (!event?.pointKey || event.pointKey !== snapshot.pointKey) problems.push('Event.pointKey 与快照不一致')
+  return { ok: problems.length === 0, problems }
+}
+
+function tryConfirmPendingFromRefresh() {
+  if (!hasUnconfirmedSubmission.value || pendingSubmission.status === CORRECTION_STATUS.POSTING) return
+  if (!pendingSubmission.statusRefreshOk || !pendingSubmission.historyRefreshOk) return
+  // S14.27F-7E：确认依据必须来自同一作业单的日志，跨单日志不能作为确认依据
+  if (corrHistoryScopeTrajectoryId.value !== pendingSubmission.trajectoryId) {
+    pendingSubmission.message = '已加载的修正日志不属于待确认的作业单，不能作为确认依据；请先刷新该作业单的修正日志（禁止重复 POST）。'
+    return
+  }
+  // 五要素比对：trajectoryId + requestId + pointKey + action + reason，全部一致才可确认
+  const matched = corrHistory.value.find((e) =>
+    e.requestId && e.requestId === pendingSubmission.requestId
+    && e.trajectoryId === pendingSubmission.trajectoryId
+  )
+  if (!matched) {
+    const n = corrHistory.value.length
+    if (!corrHistoryComplete.value) {
+      // 分页未完成：还有更早记录未核对，只能继续翻页，绝不据此判定失败或允许重新 POST
+      pendingSubmission.message = pendingSubmission.status === CORRECTION_STATUS.TIMEOUT_UNKNOWN
+        ? `GET 已刷新，但日志分页未完成（已加载 ${n} 条，仍有更早记录未核对）；POST 结果仍不确定，请继续「加载更早记录」核对，禁止重复 POST。`
+        : `GET 已刷新，但日志分页未完成（已加载 ${n} 条，仍有更早记录未核对）；提交结果未确认，请继续核对，禁止重复 POST。`
+      return
+    }
+    if (!n) {
+      // 空结果：不得仅凭一次空历史解除 TIMEOUT_UNKNOWN / 判定失败
+      pendingSubmission.message = pendingSubmission.status === CORRECTION_STATUS.TIMEOUT_UNKNOWN
+        ? 'GET 已刷新，该作业单当前没有任何修正日志；POST 结果仍不确定（可能落库延迟或写库失败），不得据空结果重新 POST，仅可稍后重试 GET。'
+        : 'GET 已刷新，该作业单当前没有任何修正日志；提交结果未确认，禁止重复 POST，请人工核对。'
+      return
+    }
+    pendingSubmission.message = pendingSubmission.status === CORRECTION_STATUS.TIMEOUT_UNKNOWN
+      ? `GET 已刷新，完整历史（${n} 条）中未找到同一 requestId 的记录；POST 结果仍不确定，禁止重复 POST，仅可稍后重试 GET 或人工核对后端。`
+      : `GET 已刷新，完整历史（${n} 条）中未找到同一 requestId 的记录；提交结果未确认，禁止重复 POST，请人工核对。`
+    return
+  }
+  const keyOk = !!matched.pointKey && matched.pointKey === pendingSubmission.pointKey
+  const actionOk = matched.action === pendingSubmission.action
+  const reasonOk = matched.reason === pendingSubmission.reason
+  const trajOk = matched.trajectoryId === pendingSubmission.trajectoryId
+  if (!trajOk || !keyOk || !actionOk || !reasonOk) {
+    pendingSubmission.message = 'GET 日志中 requestId 存在，但 trajectoryId/pointKey/动作/原因与快照不完全一致；结果未确认，禁止重复 POST。'
+    return
+  }
+  setPendingStatus(CORRECTION_STATUS.CONFIRMED, 'GET 刷新已确认日志中存在匹配的 trajectoryId、requestId、pointKey、动作与原因，提交结果已确认。', {
+    event: matched,
+    responseValidationError: null
+  })
+}
+
+function isTrackingCorrectionRefresh() {
+  return pendingSubmission.status === CORRECTION_STATUS.POSTING
+    || pendingSubmission.status === CORRECTION_STATUS.POST_SUCCESS_REFRESH_FAILED
+    || pendingSubmission.status === CORRECTION_STATUS.TIMEOUT_UNKNOWN
+}
+
+async function retryCorrectionStatus() {
+  const res = await loadCorrections()
+  if (isTrackingCorrectionRefresh()) {
+    pendingSubmission.statusRefreshOk = res.ok
+    if (!res.ok) setRefreshFailureMessage('状态', res.error)
+    tryConfirmPendingFromRefresh()
+  }
+  return res
+}
+
+async function retryCorrectionHistory(reset = true) {
+  const res = await loadCorrectionsHistory(reset)
+  // S14.27F-7E：追加分页（reset=false）成功后同样触发确认核对——
+  // 目标事件可能在第 100 条之后，只有翻页后继续核对才能完成 TIMEOUT_UNKNOWN 的恢复。
+  if (isTrackingCorrectionRefresh()) {
+    pendingSubmission.historyRefreshOk = res.ok
+    if (!res.ok) setRefreshFailureMessage('日志', res.error)
+    tryConfirmPendingFromRefresh()
+  }
+  return res
+}
+
+/** 生成 36 位标准 UUID（后端 UUID.fromString + length==36 校验）。仅本地使用，非网络请求。 */
+function newCorrectionRequestId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
+  const bytes = new Uint8Array(16)
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes)
+  else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+/** 用户显式「锁定一次操作意图」时才生成 requestId；未确认结果与终态结果未重置时禁止复用。 */
+function lockCorrectionIntent() {
+  if (hasUnconfirmedSubmission.value) {
+    ElMessage.warning('存在未确认提交结果，禁止修改或复用 requestId。')
+    return
+  }
+  if (pendingSubmission.status !== CORRECTION_STATUS.READY) {
+    ElMessage.warning('请先点击「开始新的修正意图」，再生成新的 requestId。')
+    return
+  }
+  if (!canLockCorrectionIntent.value) return
+  const fp = correctionIntentFingerprint()
+  if (correctionDraft.requestId && correctionDraft.intentFingerprint === fp) {
+    ElMessage.info('同一操作意图，复用已生成的 requestId（未发送任何请求）')
+    return
+  }
+  correctionDraft.requestId = newCorrectionRequestId()
+  correctionDraft.intentFingerprint = fp
+  ElMessage.info('已为本次操作意图生成 requestId（仅内存，不持久化、不自动重放；提交未开放）')
+}
+
+/** 未确认结果时禁止意图变化；终态结果下意图变化才重置为 READY。 */
+watch(
+  () => [detail.value?.id, correctionDraft.pointKey, correctionDraft.action, correctionDraft.reason],
+  () => {
+    if (hasUnconfirmedSubmission.value) return
+    const fp = correctionIntentFingerprint()
+    if (correctionDraft.requestId && correctionDraft.intentFingerprint !== fp) {
+      correctionDraft.requestId = ''
+      correctionDraft.intentFingerprint = ''
+    }
+    if (pendingSubmission.status !== CORRECTION_STATUS.READY) resetPendingSubmission()
+  }
+)
+
+function startNewCorrectionIntent() {
+  if (hasUnconfirmedSubmission.value) return
+  Object.assign(correctionDraft, CORRECTION_DRAFT_DEFAULT())
+  resetPendingSubmission()
+  ElMessage.info('已重置为新的修正意图；请重新选择点位并生成 requestId。')
+}
+
+function openCorrect() {
+  if (hasUnconfirmedSubmission.value) {
+    correctVisible.value = true
+    ElMessage.warning('存在未确认提交结果，已保留原快照；请先按页面提示仅重试 GET 刷新。')
+    return
+  }
+  // READY 状态每次打开重置草稿；CONFIRMED/FAILED 保留结果与草稿供核对。
+  if (pendingSubmission.status === CORRECTION_STATUS.READY) {
+    Object.assign(correctionDraft, CORRECTION_DRAFT_DEFAULT())
+  }
+  correctVisible.value = true
+}
+
+async function confirmUnconfirmedOperation(actionLabel, willClear) {
+  if (pendingSubmission.status === CORRECTION_STATUS.POSTING) {
+    ElMessage.warning('POST 正在发送，不能关闭、切换或离开，请等待响应。')
+    return false
+  }
+  if (!hasUnconfirmedSubmission.value) return true
+  const suffix = willClear
+    ? '继续后内存中的 pendingSubmission 将被清除且不会持久化；请确认已记录 requestId 后再继续。'
+    : '该操作不会清除内存快照；请按页面提示仅重试 GET。'
+  try {
+    await ElMessageBox.confirm(
+      `存在未确认的轨迹修正提交（${pendingStatusLabel.value}，requestId ${pendingSubmission.requestId || '—'}）。${actionLabel}。${suffix}`,
+      '未确认提交结果',
+      { type: 'warning', confirmButtonText: '我已记录并继续', cancelButtonText: '留在当前页' }
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function requestCloseCorrect() {
+  if (!(await confirmUnconfirmedOperation('关闭修正弹窗', false))) return
+  correctVisible.value = false
+}
+function handleCorrectBeforeClose(done) {
+  confirmUnconfirmedOperation('关闭修正弹窗', false).then((ok) => { if (ok) done() })
+}
+function handleDetailBeforeClose(done) {
+  confirmUnconfirmedOperation('关闭作业单详情', false).then((ok) => { if (ok) done() })
+}
+async function guardUnconfirmedAction(actionLabel) {
+  return confirmUnconfirmedOperation(actionLabel, true)
+}
+function handleBeforeUnload(event) {
+  if (!hasUnconfirmedSubmission.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload))
+onBeforeRouteLeave(async () => {
+  if (!(await guardUnconfirmedAction('离开当前页面'))) return false
+  return true
+})
+
+/* ===== 真实写操作硬门控（S14.27F-7A/F-7C）=====
+ * 默认 false：任何路径（按钮/快捷键/watch/生命周期/自动任务）都不得执行 applyTrajectoryCorrection。
+ * F-7C 额外要求：只有 READY 状态才允许进入提交准备；未确认状态一律禁止 POST。
+ */
+const CORRECTION_SUBMIT_ENABLED = false
+const correctionSubmitting = ref(false)
+
+/** 提交错误分类（S14.27F-7G 修订：严格区分 HTTP status 与 AjaxResult body code）。
+ *  request.js 错误契约：
+ *  - HTTP 层错误（!res.ok，request.js:135-146）：err.status=HTTP状态（非200），err.code=payload?.code ?? res.status
+ *    —— code 会被网关 body 污染，不可作为业务码依据。
+ *  - 业务层错误（HTTP 200 + body code≠200，request.js:185-190 与 401 专属分支 :175-184）：
+ *    err.status=res.status（恒为 200），err.code=jsonObject.code（真实 AjaxResult 业务码）。
+ *  因此「err.status===200 && err.code 为有限数字」是后端 AjaxResult 业务错误的唯一可靠判别式。
+ *
+ *  FAILED 白名单（仅 HTTP 200 + body code，源码可证发生在 append 之前）：
+ *  - 503：TrajectoryCorrectionService.apply() 中 requireOrder→ensureTable→lockOrder 均在 append 之前，
+ *    ensureTable 是全后端唯一 503 源（:127），未执行任何写入。
+ *  - 401：AuthenticationEntryPointImpl / token 校验（过滤器层，controller 之前）。
+ *  - 403：@PreAuthorize（controller 方法前）或 lockOrder 数据归属校验（append 前）。
+ *  - 409：归档无此点 / 已剔除需先恢复 / verifyReplay（:56/:58/:69）。
+ *    【理论风险】verifyReplay 在 append 之后调用（apply :62），若其抛 409 则写入已发生；
+ *    但源码证明该路径不可达（插入值即请求值、同事务、唯一约束，读取异常抛 500 而非 409），
+ *    此处按后端明确拒绝处理，F-8 运行态验证时需留意。
+ *
+ *  其余一切（HTTP 408/429/502/503/504/其他 5xx、其他 4xx 如 400/404/408/429——来源无法证明未写入、
+ *  无状态码、响应格式异常、未知业务码）一律 uncertain=true → TIMEOUT_UNKNOWN：
+ *  保留原 requestId，禁止修改意图、生成新 requestId 或重复 POST，仅可重试 GET 后核对。 */
+function classifyCorrectionSubmitError(err) {
+  if (err?.timeout) return { kind: 'timeout', uncertain: true, message: '提交请求超时（15 秒），POST 结果不确定；已保留原 requestId，禁止重复提交。' }
+  if (err?.raw || /连接异常/.test(err?.message || '')) return { kind: 'network', uncertain: true, message: '网络中断，POST 结果不确定；已保留原 requestId，禁止重复提交。' }
+  const status = Number(err?.status)
+  const code = Number(err?.code)
+  // 仅 HTTP 200 + body 业务码（后端 AjaxResult）才可能进入 FAILED 白名单
+  if (status === 200 && Number.isFinite(code)) {
+    if (code === 503) return { kind: 'unavailable', message: '轨迹修正日志表尚未初始化（后端业务码 503，HTTP 200）；校验发生在写入之前，请求未执行任何写入。请联系后端/运维。' }
+    if (code === 401) return { kind: 'unauthorized', message: '登录状态已过期（后端业务码 401，HTTP 200）；请求未执行任何写入。请重新登录后再提交。' }
+    if (code === 403) return { kind: 'forbidden', message: '当前账号没有修正该作业单的权限（后端业务码 403，HTTP 200）；校验发生在写入之前，请求未执行任何写入。' }
+    if (code === 409) return { kind: 'conflict', message: err?.msg || '操作冲突（后端业务码 409，HTTP 200）：点位不在归档、该点已剔除需先恢复，或操作标识已用于其他操作；校验发生在写入之前，请求未执行任何写入。' }
+  }
+  // 兜底一律结果不确定：HTTP 408/429/502/503/504/其他 5xx/其他 4xx（400/404 等来源无法证明未写入）、
+  // 无状态码、响应格式异常、未知业务码——不得当作明确失败，不得允许更换 requestId 重试。
+  return { kind: 'server-uncertain', uncertain: true, message: `提交结果不确定（HTTP ${Number.isFinite(status) ? status : '未知'}${Number.isFinite(code) ? ` / 业务码 ${code}` : ''}）：无法证明请求未被后端处理；已保留原 requestId，禁止重复提交。` }
+}
+
+/**
+ * 提交轨迹点修正处理函数【真实写操作，硬门控默认关闭】。
+ * 状态流转：READY → POSTING → (CONFIRMED | POST_SUCCESS_REFRESH_FAILED | TIMEOUT_UNKNOWN | FAILED)。
+ * 未确认态只重试 GET，不重复 POST，不生成新 requestId，不修改提交意图。
+ */
+async function submitCorrect() {
+  // 硬门控：默认关闭，立即返回，任何情况下本轮都不执行写操作
+  if (!CORRECTION_SUBMIT_ENABLED) {
+    ElMessage.warning('轨迹点修正提交功能尚未授权接入，本轮不执行任何写操作。')
+    return false
+  }
+  if (correctionSubmitting.value) return false
+  if (hasUnconfirmedSubmission.value) {
+    ElMessage.warning('存在未确认提交结果，禁止再次 POST；请仅重试 GET 刷新。')
+    return false
+  }
+  if (pendingSubmission.status !== CORRECTION_STATUS.READY) {
+    ElMessage.warning('请先点击「开始新的修正意图」，再生成 requestId 并提交。')
+    return false
+  }
+
+  const d = detail.value
+  const point = selectedCorrectionPoint.value?.point
+  const requestId = correctionDraft.requestId
+  const action = correctionDraft.action
+  const reason = correctionDraft.reason.trim()
+  if (!d?.id) { ElMessage.error('缺少作业单，无法提交'); return false }
+  if (!point || !Number.isFinite(point.longitude) || !Number.isFinite(point.latitude) || !point.time) {
+    ElMessage.error('缺少原始归档点，请重新选择'); return false
+  }
+  if (!requestId || requestId.length !== 36) { ElMessage.error('请先生成操作标识'); return false }
+  if (!['MARK', 'EXCLUDE', 'RESTORE'].includes(action)) { ElMessage.error('不支持的修正动作'); return false }
+  if (reason.length < 1 || reason.length > 500) { ElMessage.error('修正原因需为 1–500 字'); return false }
+
+  const snapshot = await buildPendingSnapshot({ trajectoryId: d.id, point, requestId, action, reason })
+  if (!snapshot.pointKey) {
+    ElMessage.error('当前浏览器不支持 SHA-256，无法复算后端 pointKey；已阻止提交。')
+    return false
+  }
+  Object.assign(pendingSubmission, snapshot)
+  setPendingStatus(CORRECTION_STATUS.POSTING, 'POST 正在发送，结果尚未确认。')
+  correctionSubmitting.value = true
+  try {
+    // point 位级原样来自快照；trajectoryId 走 query，body 走 request body。
+    const event = await applyTrajectoryCorrection({ trajectoryId: d.id, requestId, action, reason, point })
+    const validation = verifyCorrectionEvent(event, pendingSubmission)
+    if (!validation.ok) {
+      setPendingStatus(CORRECTION_STATUS.POST_SUCCESS_REFRESH_FAILED,
+        `POST 已返回成功，但响应实体校验失败：${validation.problems.join('；')}。未确认结果，禁止重复 POST；仅可重试 GET。`,
+        { event, responseValidationError: validation.problems })
+      ElMessage.warning('POST 已响应，但返回实体校验未通过；已保留原快照，禁止重复提交。')
+    } else {
+      pendingSubmission.event = event
+      pendingSubmission.responseValidationError = null
+    }
+
+    // POST 成功后只执行双 GET 刷新，不再发起第二次 POST。
+    const statusRes = await retryCorrectionStatus()
+    if (!statusRes.ok) {
+      setPendingStatus(CORRECTION_STATUS.POST_SUCCESS_REFRESH_FAILED, pendingSubmission.message || '修正已提交，但状态刷新失败。')
+      return false
+    }
+    const historyRes = await retryCorrectionHistory(true)
+    if (!historyRes.ok) {
+      setPendingStatus(CORRECTION_STATUS.POST_SUCCESS_REFRESH_FAILED, pendingSubmission.message || '修正已提交，但日志刷新失败。')
+      return false
+    }
+
+    if (pendingSubmission.responseValidationError?.length) {
+      pendingSubmission.message = `响应实体校验失败：${pendingSubmission.responseValidationError.join('；')}。GET 已刷新，仍需按 requestId 人工核对；禁止重复 POST。`
+      return false
+    }
+    if (pendingSubmission.status !== CORRECTION_STATUS.CONFIRMED) {
+      setPendingStatus(CORRECTION_STATUS.CONFIRMED, '修正已记录，响应实体校验通过，状态与日志已刷新。')
+    }
+    ElMessage.success('修正已记录，状态与日志已刷新')
+    return true
+  } catch (e) {
+    const info = classifyCorrectionSubmitError(e)
+    // S14.27F-7E：超时/网络/网关/其余 5xx 一律结果不确定（TIMEOUT_UNKNOWN）；
+    // 该状态下禁止修改意图、生成新 requestId、再次 POST（由 hasUnconfirmedSubmission 全链路阻断）。
+    if (info.uncertain) {
+      setPendingStatus(CORRECTION_STATUS.TIMEOUT_UNKNOWN,
+        `${info.message} 已保留原 requestId 与完整快照；禁止修改意图或重复 POST，仅可重试 GET 后核对。`,
+        { error: info })
+      ElMessage.warning(info.message)
+    } else {
+      setPendingStatus(CORRECTION_STATUS.FAILED,
+        `${info.message} 本次提交已明确失败；请调整意图后重新生成 requestId。`,
+        { error: info })
+      ElMessage.error(info.message)
+    }
+    return false
+  } finally {
+    correctionSubmitting.value = false
+  }
+}
 
 /** 用当前作业单真实轨迹点构造分段，不生成任何坐标 */
 function accountingSegments(d) {
@@ -513,6 +1208,64 @@ async function loadAnomalies() {
     anomalyError.value = e?.message || '异常识别失败'
   } finally {
     anomalyLoading.value = false
+  }
+}
+/** 轨迹修正状态：显式返回 { ok, error }；失败时保留上次成功 corrData，避免刷新失败丢失原始点位。 */
+async function loadCorrections() {
+  const d = detail.value
+  if (!d) return { ok: false, error: { kind: 'error', message: '缺少作业单，无法刷新修正状态' } }
+  if (corrLoading.value) return { ok: false, error: { kind: 'error', message: '修正状态刷新正在进行中' } }
+  corrLoading.value = true
+  corrError.value = null
+  try {
+    corrData.value = await getTrajectoryCorrections(d.id)
+    return { ok: true, error: null }
+  } catch (e) {
+    corrError.value = classifyApiError(e, e?.message || '修正状态查询失败')
+    return { ok: false, error: corrError.value }
+  } finally {
+    corrLoading.value = false
+  }
+}
+/** 合并已加载事件与本次返回（按 id 去重，按 id 降序展示）。
+ *  S14.27F-7E：reset 重查第一页时不得丢弃已加载的更早记录——它们是未确认提交的核对依据；
+ *  日志表为 append-only（后端 ON CONFLICT DO NOTHING），已加载事件不会消失，合并安全。 */
+function mergeCorrectionEvents(existing, incoming) {
+  const seen = new Map()
+  for (const e of [...existing, ...incoming]) {
+    if (e && e.id != null && !seen.has(e.id)) seen.set(e.id, e)
+  }
+  return Array.from(seen.values()).sort((a, b) => {
+    const an = Number(a.id)
+    const bn = Number(b.id)
+    if (Number.isFinite(an) && Number.isFinite(bn)) return bn - an
+    return String(b.id).localeCompare(String(a.id))
+  })
+}
+
+/** 修正日志：显式返回 { ok, error }；reset=true 重查第一页（与已加载记录合并去重），false 追加更早记录。
+ *  成功时记录 corrHistoryScopeTrajectoryId（本次查询的作业单）与 corrHistoryComplete（nextBefore 为空=完整历史）。 */
+async function loadCorrectionsHistory(reset = true) {
+  const d = detail.value
+  if (!d) return { ok: false, error: { kind: 'error', message: '缺少作业单，无法刷新修正日志' } }
+  if (corrHistoryLoading.value) return { ok: false, error: { kind: 'error', message: '修正日志刷新正在进行中' } }
+  if (!reset && !corrHistoryNextBefore.value) return { ok: false, error: { kind: 'error', message: '没有更早记录游标' } }
+  corrHistoryLoading.value = true
+  corrHistoryError.value = null
+  try {
+    const res = await getTrajectoryCorrectionHistory(d.id, reset ? null : corrHistoryNextBefore.value)
+    // 失败路径不改写既有日志（保留核对依据）；只有成功才更新范围/完整性标记
+    corrHistory.value = mergeCorrectionEvents(corrHistory.value, res.events)
+    corrHistoryScopeTrajectoryId.value = d.id
+    corrHistoryComplete.value = res.nextBefore == null
+    corrHistoryNextBefore.value = res.nextBefore
+    corrHistoryLoaded.value = true
+    return { ok: true, error: null }
+  } catch (e) {
+    corrHistoryError.value = classifyApiError(e, e?.message || '修正日志查询失败')
+    return { ok: false, error: corrHistoryError.value }
+  } finally {
+    corrHistoryLoading.value = false
   }
 }
 async function loadEffectiveReplay() {
@@ -591,6 +1344,7 @@ const pointTime = computed(() => {
 })
 
 async function openDetail(row, defaultTab = 'calc') {
+  if (!(await guardUnconfirmedAction('切换作业单'))) return
   const data = await getWorkorder(row.id, allRows.value)
   if (!data) return ElMessage.warning('作业单不存在')
   showDetail(data, defaultTab)
@@ -622,6 +1376,20 @@ function showDetail(data, defaultTab) {
   acctError.value = ''
   anomalyData.value = null
   anomalyError.value = ''
+  // 修正状态/日志随作业单切换重置，避免上一单数据串显（S14.27E）
+  corrData.value = null
+  corrError.value = null
+  corrHistory.value = []
+  corrHistoryError.value = null
+  corrHistoryNextBefore.value = null
+  corrHistoryLoaded.value = false
+  corrHistoryScopeTrajectoryId.value = null
+  corrHistoryComplete.value = false
+  // S14.27F-7C：切换作业单在二次确认后清空点位显示开关、修正草稿、requestId 与 pendingSubmission
+  corrShowAllPoints.value = false
+  Object.assign(correctionDraft, CORRECTION_DRAFT_DEFAULT())
+  resetPendingSubmission()
+  correctVisible.value = false
   stopPlay()
   detailVisible.value = true
 }
@@ -659,7 +1427,10 @@ async function openAiReview() {
   await openDetail(first, 'ai')
   ElMessage.info('已打开 MA-02 异常研判助手，可结合轨迹点位与地块边界进行分析')
 }
-onBeforeUnmount(stopPlay)
+onBeforeUnmount(() => {
+  stopPlay()
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+})
 
 /* ---------------- 复核与人工修正 ---------------- */
 async function doReview(action) {
@@ -755,18 +1526,8 @@ async function doFinalReview(action) {
   finalLoading.value = false
 }
 
-const correctVisible = ref(false)
-const correct = reactive({ area: 0, reason: '' })
-function openCorrect() {
-  correct.area = Number.isFinite(Number(detail.value?.effectiveArea)) ? Number(detail.value.effectiveArea) : 0
-  correct.reason = ''
-  correctVisible.value = true
-}
-function submitCorrect() {
-  // 后端无"人工修正面积"接口，禁止前端模拟提交成功
-  ElMessage.warning('后端暂无"人工修正面积"接口。若面积确有异议，请通过「驳回复核」退回片区重新核算后再提交。')
-  correctVisible.value = false
-}
+/* 注：S14.27F-2 起，correctVisible / openCorrect / submitCorrect 与修正草稿状态
+ * 统一定义在文件上方的「轨迹点级人工修正准备态」区块，此处不再重复声明。 */
 </script>
 
 <style scoped>

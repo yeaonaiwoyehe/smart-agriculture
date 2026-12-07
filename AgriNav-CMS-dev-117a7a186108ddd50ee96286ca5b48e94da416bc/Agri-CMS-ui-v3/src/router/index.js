@@ -53,7 +53,7 @@ export const constantRoutes = [
         path: 'dashboard',
         name: 'dashboard',
         component: () => import('@/views/dashboard/Dashboard.vue'),
-        meta: { title: '数据总览', code: 'MP-00', group: '运营总览', menuKey: 'dashboard' }
+        meta: { title: '运营总览', code: 'MP-00', group: '运营中心', menuKey: 'dashboard' }
       }
     ]
   }

@@ -2,9 +2,7 @@
   <div class="page">
     <PageHeader
       title="Agent 工具管理"
-      code="AI-CENTER"
-      group="AI 智能体"
-      desc="以可视化方式维护 Agent 可调用的业务工具，支持参数定义、权限范围、调用测试与全量日志。"
+      desc="智能体工具配置管理"
     >
       <template #actions>
         <el-button :icon="Refresh" @click="load">刷新</el-button>

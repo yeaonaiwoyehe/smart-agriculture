@@ -1,6 +1,6 @@
 <template>
   <div class="page" v-loading="loading">
-    <PageHeader class="dashboard-head" title="运营总览" desc="地块 · 农机 · 作业数据概览">
+    <PageHeader title="运营总览" desc="地块 · 农机 · 作业数据概览">
       <template #actions>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
         <el-button type="primary" :icon="MagicStick" @click="store.openAssistant('MA-04')">AI 运营分析</el-button>
@@ -69,23 +69,6 @@
       </PanelCard>
     </div>
 
-    <div class="grid grid-2 mt-3">
-      <PanelCard title="数据范围说明">
-        <ul class="note-list">
-          <li>地块：接口仅返回当前账号创建的地块，不代表全系统地块总量。</li>
-          <li>农机：管理员可见全量，其他账号仅可见本人发布；已上架不等于实时在线。</li>
-          <li>地块总面积、作业完成率、用户活跃率来自大屏统计接口，需要具备大屏展示权限。</li>
-        </ul>
-      </PanelCard>
-      <PanelCard title="更多统计能力待接入">
-        <ul class="note-list">
-          <li>今日 / 累计作业面积、任务数、作业效率</li>
-          <li>7 日趋势、片区排行、农机效率 TOP5</li>
-          <li>AI 运营洞察、业务动态、待办与风险、结算汇总</li>
-        </ul>
-        <div class="hint-line mt-2">上述指标后端暂无对应统计接口，本页不使用模拟或估算数据。</div>
-      </PanelCard>
-    </div>
   </div>
 </template>
 
@@ -118,10 +101,20 @@ function fmtNumber(value, digits = 1) {
   return n.toLocaleString('zh-CN', { maximumFractionDigits: digits })
 }
 
-const landCount = computed(() => (data.value?.lands?.error ? '—' : String(data.value?.lands?.total ?? lands.value.length)))
+// 地块总数来自独立统计接口（ledger total 优先、summary 回退），未知时明确显示“未知”，
+// 禁止用地图已加载条数（lands.length）代替总数
+const landCount = computed(() => {
+  if (data.value?.lands?.error) return '—'
+  const total = data.value?.lands?.total
+  if (total === null || total === undefined) return '未知'
+  return String(total)
+})
 const landsFoot = computed(() => {
   if (data.value?.lands?.error) return '不可用'
-  if (data.value?.lands?.truncated) return '数据未完整加载，实际可能更多'
+  const total = data.value?.lands?.total
+  if (total === null || total === undefined) {
+    return data.value?.lands?.countError?.message || '地块总数暂不可用'
+  }
   return '数据范围：当前账号可见地块'
 })
 
@@ -174,6 +167,7 @@ const moduleErrors = computed(() => {
   if (!data.value) return []
   const items = [
     { key: 'lands', label: '地块', error: data.value.lands?.error },
+    { key: 'landCount', label: '地块总数', error: data.value.lands?.countError },
     { key: 'machines', label: '农机', error: data.value.machines?.error },
     { key: 'heat', label: '热力', error: data.value.heat?.error },
     { key: 'area', label: '地块总面积', error: data.value.totalArea?.error },
@@ -187,8 +181,12 @@ const moduleErrors = computed(() => {
 const mapErrors = computed(() => moduleErrors.value.filter((i) => ['lands', 'machines', 'heat'].includes(i.key)))
 
 const mapSub = computed(() => {
+  if (!data.value) return '地图加载中'
   if (data.value?.lands?.error && data.value?.machines?.error) return '地图数据暂不可用'
-  return `${lands.value.length} 个可见地块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机 · ${heatPoints.value.length} 个热力点`
+  // 展示条数与总数分别声明；总数未知时明确写“未知”，不伪造数字
+  const total = data.value?.lands?.total
+  const totalText = (total === null || total === undefined) ? '未知' : String(total)
+  return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机 · ${heatPoints.value.length} 个热力点`
 })
 
 async function load() {
@@ -214,10 +212,6 @@ onMounted(load)
 </script>
 
 <style scoped>
-/* 首页标题区：去掉小标签后收紧垂直间距，标题与右侧操作按钮横向居中对齐 */
-.dashboard-head { margin-bottom: 12px; align-items: center; flex-wrap: wrap; }
-.dashboard-head :deep(.page-title) { font-size: 22px; letter-spacing: -0.1px; }
-.dashboard-head :deep(.page-desc) { margin-top: 4px; }
 .stat-grid { grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
 .quick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .quick-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; transition: border-color .15s; }
@@ -226,12 +220,10 @@ onMounted(load)
 .quick-icon.blue { color: #2563eb; background: #eff6ff; }
 .quick-title { font-size: 13px; font-weight: 600; }
 .quick-desc { font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
-.grid-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .err-list { margin: 6px 0; padding-left: 18px; font-size: 12px; line-height: 1.7; }
-.note-list { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.9; color: var(--text-2); }
 .pad-alert { padding: 10px 14px; }
 .pad-empty { padding: 18px 14px; }
 @media (max-width: 900px) {
-  .quick-actions, .grid-2 { grid-template-columns: 1fr; }
+  .quick-actions { grid-template-columns: 1fr; }
 }
 </style>

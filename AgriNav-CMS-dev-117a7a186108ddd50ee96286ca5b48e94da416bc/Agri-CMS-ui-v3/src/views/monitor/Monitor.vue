@@ -1,10 +1,8 @@
 <template>
-  <div class="page" v-loading="loading">
+  <div class="page">
     <PageHeader
       title="实时作业监控"
-      code="MP-03"
-      group="业务管理"
-      desc="基于农机档案与真实上报轨迹，展示有效轨迹、原始轨迹及作业时长，支持轨迹回放与作业单追溯。"
+      desc="农机实时位置与轨迹回放"
     >
       <template #actions>
         <span class="live-badge">
@@ -17,7 +15,18 @@
 
     <el-alert v-if="truncatedNote" type="warning" :closable="false" show-icon class="mt-3" :title="truncatedNote" />
 
-    <div class="grid cols-4 compact-stats">
+    <!-- S14.40B：实时数据失败单独提示，不遮挡已成功区域 -->
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon class="mt-3" :title="`实时数据加载失败：${loadError}`">
+      <template #default><el-button size="small" type="primary" @click="refresh">重试</el-button></template>
+    </el-alert>
+
+    <!-- 地块关联索引（低频静态数据）加载失败：明确降级口径，允许手动重试 -->
+    <el-alert v-if="landIndexError" type="warning" :closable="false" show-icon class="mt-3"
+      title="地块关联索引加载失败：作业单将回退显示原始作业地点；面积/边界以轨迹接口自带字段为准，地块名显示为空">
+      <template #default><el-button size="small" @click="loadLandIndex">重试</el-button></template>
+    </el-alert>
+
+    <div class="grid cols-4 compact-stats" v-loading="loading">
       <StatCard label="轨迹农机" :value="stats.tracked" unit="台" icon="Van" :foot="`农机档案共 ${stats.total} 台`" />
       <StatCard label="有效轨迹" :value="stats.records" unit="条" icon="VideoPlay" foot="按有效轨迹记录统计" />
       <StatCard label="有效作业面积" :value="stats.effectiveArea" unit="亩" icon="DataLine" foot="按有效轨迹面积汇总" />
@@ -25,22 +34,29 @@
     </div>
 
     <div class="monitor-grid mt-3">
-      <PanelCard title="农机轨迹分布" :sub="`${monitoredMachines.length} 台有轨迹 · ${lands.length} 个地块 · 仅展示真实上报点`">
-        <template #extra><span class="tag green">{{ trackMode === 'original' ? '原始' : '有效' }}轨迹 · {{ activeTrack.length }} 点</span></template>
-        <FarmMap
-          :lands="lands"
-          :machines="monitoredMachines"
-          :active-track="activeTrack"
-          :play-index="playIndex"
-          :anomalies="anomalies"
-          :height="560"
-          show-labels
-          :live="nowText"
-          @select-machine="selectMachine"
-        />
+      <PanelCard title="农机轨迹分布" sub="独立加载最多 200 条可用边界，点击可聚焦边界">
+        <template #extra><span class="tag green">{{ mapLands.length }} 块 · {{ trackMode === 'original' ? '原始' : '有效' }}轨迹 {{ activeTrack.length }} 点</span></template>
+        <div v-loading="mapLoading">
+          <el-alert v-if="mapError" type="error" :closable="false" show-icon class="mb-2" :title="mapError">
+            <el-button size="small" @click="loadMapLands">重新加载</el-button>
+          </el-alert>
+          <el-empty v-else-if="!mapLoading && !mapLands.length" description="暂无可展示的地块边界数据" />
+          <FarmMap
+            v-else
+            :lands="mapLands"
+            :machines="monitoredMachines"
+            :active-track="activeTrack"
+            :play-index="playIndex"
+            :anomalies="anomalies"
+            :height="560"
+            show-labels
+            :live="nowText"
+            @select-machine="selectMachine"
+          />
+        </div>
       </PanelCard>
 
-      <div class="side-stack">
+      <div class="side-stack" v-loading="loading">
         <PanelCard title="轨迹农机" :sub="`点击切换监控对象 · ${monitoredMachines.length} 台`" tight>
           <div class="m-list">
             <div v-if="!monitoredMachines.length" class="hint" style="padding: 8px">暂无关联有效轨迹点位的农机</div>
@@ -133,7 +149,7 @@ import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted,
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { listMachines, listLands, listWorkorders, getOriginalTrajectory } from '@/services/api'
+import { listMachines, listLands, listLandsForMap, listWorkorders, getOriginalTrajectory } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -152,7 +168,19 @@ const pollIntervalSec = POLL_INTERVAL_MS / 1000
 
 const loading = ref(false)
 const machines = ref([])
+// S14.40B：地块拆成两份 —— 地图展示用 Dashboard 共享 200 条；关联索引用于作业单 landName/landArea/landPoints
 const lands = ref([])
+const mapLands = ref([])
+const mapLoading = ref(false)
+const mapError = ref('')
+const landIndexLoading = ref(false)
+const landIndexError = ref('')
+const loadError = ref('')
+let mapRequest = 0
+let landIndexLoaded = false
+const landIndexById = ref(new Map())
+// 关键请求逐页超时：任一页挂起不再导致整页永久 Loading（S14.40A P0）
+const DATA_REQUEST_TIMEOUT = 20000
 const workorders = ref([])
 const selectedId = ref('')
 const selectedOrderId = ref('')
@@ -310,45 +338,114 @@ function machineLabel(workorder) {
 }
 const abnormalOrders = computed(() => workorders.value.filter((w) => w.status === '异常' || (w.anomalies?.length || 0) > 1))
 
+function reqErrorText(e) {
+  return e?.payload?.msg || e?.msg || e?.message || '未知错误'
+}
+
+function isValidMapPoint(point) {
+  if (!Array.isArray(point) || point.length < 2) return false
+  const lng = Number(point[0])
+  const lat = Number(point[1])
+  return Number.isFinite(lng) && Number.isFinite(lat) &&
+    Math.abs(lng) <= 180 && Math.abs(lat) <= 90 && !(lng === 0 && lat === 0)
+}
+
+// 只统计地图组件真正能绘制的多边形地块，禁止用中心点占位或伪造坐标凑数
+function hasRenderableBoundary(land) {
+  const points = Array.isArray(land?.points) ? land.points : []
+  return points.filter(isValidMapPoint).length >= 3
+}
+
+/* ---------- 地图数据：复用 Dashboard 共享入口 listLandsForMap（单请求 ≤200 条，S14.40B） ---------- */
+async function loadMapLands() {
+  const request = ++mapRequest
+  mapLoading.value = true
+  mapError.value = ''
+  try {
+    const rows = await listLandsForMap()
+    if (request !== mapRequest) return
+    mapLands.value = rows.filter(hasRenderableBoundary)
+  } catch (e) {
+    if (request !== mapRequest) return
+    mapLands.value = []
+    mapError.value = `地块地图加载失败：${reqErrorText(e)}`
+  } finally {
+    if (request === mapRequest) mapLoading.value = false
+  }
+}
+
+/* ---------- 地块关联索引：低频静态数据，仅首次加载与失败重试，不随 30 秒轮询重复抓取 ---------- */
+async function loadLandIndex() {
+  if (landIndexLoading.value) return
+  landIndexLoading.value = true
+  landIndexError.value = ''
+  try {
+    const ls = await listLands({}, { timeout: DATA_REQUEST_TIMEOUT })
+    lands.value = ls
+    landIndexById.value = new Map(ls.map((l) => [String(l.id), l]))
+    landIndexLoaded = true
+  } catch (e) {
+    // 索引失败不阻塞实时数据：作业单回退使用轨迹自带的 landArea/landPoints 与 location（已在模板提示）
+    lands.value = []
+    landIndexById.value = new Map()
+    landIndexLoaded = false
+    landIndexError.value = reqErrorText(e)
+  } finally {
+    landIndexLoading.value = false
+  }
+}
+
 async function load(showTip = false, silent = false) {
   if (requestPending) return
   requestPending = true
   if (!silent) loading.value = true
   try {
-    const [ms, ls, ws] = await Promise.all([listMachines(), listLands(), listWorkorders()])
-    const rows = ws.map((w) => {
-      const land = ls.find((item) => item.id === w.landId)
-      return land
-        ? { ...w, landName: land.name || '', landArea: land.area, landPoints: land.points || [] }
-        : w
-    })
-    machines.value = ms
-    lands.value = ls
-    workorders.value = rows
-    // 若后端分页全量抓取仍达到上限，明确提示“仅展示部分”，不把截断数据当完整结果
-    const parts = []
-    if (ms.__truncated) parts.push(`农机 ${ms.length}/${ms.__total}`)
-    if (ls.__truncated) parts.push(`地块 ${ls.length}/${ls.__total}`)
-    if (ws.__truncated) parts.push(`轨迹 ${ws.length}/${ws.__total}`)
-    truncatedNote.value = parts.length ? `数据未完整加载，当前仅展示部分：${parts.join('、')}` : ''
-    if (selectedOrderId.value && !rows.some((w) => w.id === selectedOrderId.value)) selectedOrderId.value = ''
-    if (!monitoredMachines.value.some((m) => m.id === selectedId.value)) {
-      selectedId.value = monitoredMachines.value[0]?.id || ''
-      selectedOrderId.value = ''
+    // Promise.allSettled：农机/轨迹任一路失败不影响另一路已成功数据（S14.40B）
+    const [machineRes, orderRes] = await Promise.allSettled([
+      listMachines({}, { timeout: DATA_REQUEST_TIMEOUT }),
+      listWorkorders({}, { timeout: DATA_REQUEST_TIMEOUT })
+    ])
+    const errors = []
+    if (machineRes.status === 'rejected') errors.push(`农机：${reqErrorText(machineRes.reason)}`)
+    if (orderRes.status === 'rejected') errors.push(`作业轨迹：${reqErrorText(orderRes.reason)}`)
+    loadError.value = errors.join('；')
+
+    const ms = machineRes.status === 'fulfilled' ? machineRes.value : null
+    const ws = orderRes.status === 'fulfilled' ? orderRes.value : null
+    if (ms) machines.value = ms
+    if (ws) {
+      const rows = ws.map((w) => {
+        const land = landIndexById.value.get(String(w.landId))
+        if (!land) return w
+        return {
+          ...w,
+          landName: land.name || '',
+          landArea: land.area ?? w.landArea,
+          landPoints: land.points?.length ? land.points : (w.landPoints || [])
+        }
+      })
+      workorders.value = rows
+      // 若后端分页全量抓取仍达到上限，明确提示“仅展示部分”，不把截断数据当完整结果
+      const parts = []
+      if (ms?.__truncated) parts.push(`农机 ${ms.length}/${ms.__total}`)
+      if (ws.__truncated) parts.push(`轨迹 ${ws.length}/${ws.__total}`)
+      truncatedNote.value = parts.length ? `数据未完整加载，当前仅展示部分：${parts.join('、')}` : ''
+      if (selectedOrderId.value && !rows.some((w) => w.id === selectedOrderId.value)) selectedOrderId.value = ''
+      if (!monitoredMachines.value.some((m) => m.id === selectedId.value)) {
+        selectedId.value = monitoredMachines.value[0]?.id || ''
+        selectedOrderId.value = ''
+      }
+      if (!loadedOnce) {
+        playIndex.value = sliderMax.value
+        loadedOnce = true
+      } else {
+        playIndex.value = Math.min(playIndex.value, sliderMax.value)
+      }
     }
-    if (!loadedOnce) {
-      playIndex.value = sliderMax.value
-      loadedOnce = true
-    } else {
-      playIndex.value = Math.min(playIndex.value, sliderMax.value)
-    }
-    nowText.value = `${fmtTime(new Date())} 更新`
-    if (showTip) ElMessage.success('实时监控数据已刷新')
-  } catch (error) {
-    truncatedNote.value = ''
-    nowText.value = '刷新失败'
-    if (!silent || showTip) {
-      ElMessage.error('实时监控数据加载失败：' + (error?.payload?.msg || error?.msg || error?.message || '未知错误'))
+    nowText.value = errors.length ? (ms || ws ? '部分刷新失败' : '刷新失败') : `${fmtTime(new Date())} 更新`
+    if (showTip) {
+      if (errors.length) ElMessage.error('实时监控数据刷新失败：' + errors.join('；'))
+      else ElMessage.success('实时监控数据已刷新')
     }
   } finally {
     requestPending = false
@@ -362,6 +459,9 @@ function refresh() {
   // 手动刷新后也重置下一次自动刷新的起点
   if (tickTimer) nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
   load(true)
+  // 静态低频数据仅在失败/未加载时随手动刷新重试，成功则不重复请求
+  if (mapError.value) loadMapLands()
+  if (landIndexError.value || !landIndexLoaded) loadLandIndex()
 }
 
 async function loadOriginalTrajectory() {
@@ -487,7 +587,10 @@ watch(() => activeWorkorder.value?.id, () => {
 
 onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
+  // S14.40B：三路数据独立加载——实时（农机+轨迹）、地图 200 条、地块关联索引互不阻塞
   load()
+  loadMapLands()
+  loadLandIndex()
   startRealtime()
   mountedLoaded = true
 })
@@ -511,6 +614,7 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   clearRealtime()
   stopPlay()
+  mapRequest++
   mountedLoaded = false
 })
 </script>

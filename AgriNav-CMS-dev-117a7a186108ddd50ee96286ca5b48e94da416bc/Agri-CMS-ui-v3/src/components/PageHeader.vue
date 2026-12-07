@@ -1,7 +1,6 @@
 <template>
   <header class="page-head">
     <div>
-      <div v-if="code" class="eyebrow">{{ code }} · {{ group }}</div>
       <h1 class="page-title">{{ title }}</h1>
       <p v-if="desc" class="page-desc">{{ desc }}</p>
     </div>
@@ -14,8 +13,6 @@
 <script setup>
 defineProps({
   title: { type: String, required: true },
-  desc: { type: String, default: '' },
-  code: { type: String, default: '' },
-  group: { type: String, default: '业务管理' }
+  desc: { type: String, default: '' }
 })
 </script>

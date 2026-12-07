@@ -1,7 +1,6 @@
 <template>
   <div class="page" v-loading="loading">
-    <PageHeader title="内部结算管理" code="MP-04" group="业务管理"
-      desc="按核算结果生成结算单并跟踪付款。面积 / 单价 / 金额全部来自业务库 · Agent 只解释不计算。">
+    <PageHeader title="内部结算管理" desc="结算单生成与付款跟踪">
       <template #actions>
         <el-button :icon="Download" @click="exportCsv">导出当前页 CSV</el-button>
         <el-button type="primary" :icon="Plus" @click="openGenerate">生成结算单</el-button>
@@ -84,24 +83,6 @@
               @current-change="loadRules" @size-change="onRuleSize" />
           </div>
         </PanelCard>
-      </el-tab-pane>
-
-      <el-tab-pane label="扣减规则" name="deduct">
-        <div class="hint-line" style="margin-bottom: 12px">
-          <el-icon :size="13"><Document /></el-icon>
-          <span>后端暂无扣减规则表与接口；本页不使用模拟扣减记录，扣减规则待接入。</span>
-        </div>
-        <el-alert v-if="rulesError" :type="rulesError.kind === 'forbidden' ? 'warning' : 'error'"
-          :closable="false" show-icon :title="rulesError.message" />
-        <div v-else-if="deductions.length" class="grid cols-2">
-          <div v-for="d in deductions" :key="d.id" class="card deduct-card">
-            <div class="flex between center"><span class="strong">{{ d.name }}</span><span class="tag violet no-dot">{{ d.id }}</span></div>
-            <p class="hint mt-2">{{ d.desc }}</p>
-            <div class="deduct-row"><span class="hint">扣减方式</span><b>{{ d.value }}</b></div>
-            <div class="deduct-source"><el-icon :size="12"><Document /></el-icon>{{ d.source }}</div>
-          </div>
-        </div>
-        <el-empty v-else description="后端暂无扣减规则接口，扣减规则待接入" />
       </el-tab-pane>
 
       <el-tab-pane label="结算周期" name="cycle">
@@ -238,7 +219,6 @@ const statements = ref([])
 const total = ref(null)
 const rules = ref([])
 const rulesTotal = ref(null)
-const deductions = ref([])
 const detail = ref(null)
 const detailItems = ref([])
 const detailOpen = ref(false)
@@ -340,12 +320,10 @@ const loadRules = async () => {
     const res = await listPriceRules({ pageNum: rulePage.value, pageSize: ruleSize.value })
     rules.value = res.rules
     rulesTotal.value = res.total
-    deductions.value = res.deductions
     rulesError.value = null
   } catch (err) {
     rules.value = []
     rulesTotal.value = null
-    deductions.value = []
     rulesError.value = toError(err)
   }
 }
@@ -593,9 +571,6 @@ function exportCsv() {
 <style scoped>
 .panel-pager { padding: 4px 14px 10px; }
 .warn { color: var(--amber-600); }
-.deduct-card { padding: 14px 16px; }
-.deduct-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; margin-top: 4px; border-top: 1px dashed var(--border); font-size: 12px; }
-.deduct-source { display: flex; align-items: center; gap: 5px; padding: 7px 9px; border-radius: 7px; background: var(--surface-2); color: var(--text-3); font-size: 11px; }
 .row-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .formula { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
 .formula-title { font-size: 12px; font-weight: 650; margin-bottom: 7px; }

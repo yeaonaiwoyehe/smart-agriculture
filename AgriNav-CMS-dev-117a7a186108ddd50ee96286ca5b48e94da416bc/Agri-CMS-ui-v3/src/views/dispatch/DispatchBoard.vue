@@ -1,6 +1,6 @@
 <template>
   <div class="page" v-loading="loading">
-    <PageHeader title="作业调度管理" code="MP-03" group="业务管理" desc="作业需求来自 /farmWork，派单记录来自 /dispatch：管理员可派单、批量派单、取消与刷新超时；机手只能查看并接单/完成分配给自己的派单。">
+    <PageHeader title="作业调度管理" desc="作业派单与调度跟踪">
       <template #actions>
         <el-button :icon="Plus" @click="openCreate">发布作业需求</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
