@@ -1,14 +1,17 @@
 package com.agri.cms.ai.conversation;
 
 import com.agri.cms.ai.conversation.mapper.AgentConversationMapper;
+import com.agri.cms.ai.conversation.mapper.AgentConversationMessageMapper;
 import com.agri.cms.ai.routing.RoutedAnswer;
 import com.agri.cms.common.utils.SecurityUtils;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 智能体会话留存服务（A-10）。
@@ -31,11 +34,14 @@ public class ConversationService {
     private static final int TITLE_MAX_LEN = 20;
 
     private final AgentConversationMapper conversationMapper;
+    private final AgentConversationMessageMapper messageMapper;
     private final ConversationAsyncWriter asyncWriter;
 
     public ConversationService(AgentConversationMapper conversationMapper,
+                               AgentConversationMessageMapper messageMapper,
                                ConversationAsyncWriter asyncWriter) {
         this.conversationMapper = conversationMapper;
+        this.messageMapper = messageMapper;
         this.asyncWriter = asyncWriter;
     }
 
@@ -100,6 +106,29 @@ public class ConversationService {
      */
     public void touchAfterRound(Long conversationId) {
         asyncWriter.increaseCount(conversationId, 2, LocalDateTime.now());
+    }
+
+    /**
+     * 取会话最近若干条消息（按创建时间正序），用于多轮上下文续接。
+     * 任何异常返回空列表，不影响主流程。
+     *
+     * @param conversationId 会话 ID
+     * @param limit          最多返回条数
+     */
+    public List<AgentConversationMessage> getRecentMessages(Long conversationId, int limit) {
+        if (conversationId == null) {
+            return List.of();
+        }
+        try {
+            LambdaQueryWrapper<AgentConversationMessage> wrapper = new LambdaQueryWrapper<>();
+            wrapper.eq(AgentConversationMessage::getConversationId, conversationId)
+                    .orderByAsc(AgentConversationMessage::getCreateTime)
+                    .last("LIMIT " + Math.max(1, limit));
+            return messageMapper.selectList(wrapper);
+        } catch (Exception e) {
+            log.warn("查询会话历史失败：id={} {}", conversationId, e.getMessage());
+            return List.of();
+        }
     }
 
     /**

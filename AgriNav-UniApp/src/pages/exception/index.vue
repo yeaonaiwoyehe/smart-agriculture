@@ -14,6 +14,8 @@ import { FEEDBACK_STATUS_TEXT } from '@/utils/constants'
 import { relativeTime } from '@/utils/format'
 import { go, goBack } from '@/utils/nav'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import { showDialog } from '@/utils/dialog'
+import SfDialog from '@/components/SfDialog.vue'
 
 const labels = ref<ExceptionLabel[]>([])
 const activeType = ref('machine')
@@ -102,14 +104,14 @@ async function handleSubmit() {
     hideLoading()
     content.value = ''
     images.value = []
-    uni.showModal({
+    showDialog({
       title: '提交成功',
       content: `工单编号：${item.receiptNo}\n类型：${item.typeName}\n\n可点击「查看工单」跟踪处理进度。`,
       showCancel: false,
-      success: () => {
-        void load()
-        go(`/pages/exception/detail?id=${item.id}`)
-      }
+      confirmText: '好的'
+    }).then(() => {
+      void load()
+      go(`/pages/exception/detail?id=${item.id}`)
     })
   } catch (e) {
     hideLoading()
@@ -287,6 +289,7 @@ function scrollToForm() {
     <view class="tiny muted" style="text-align: center; margin: 36rpx 48rpx 48rpx; line-height: 1.7">
       工单提交后会通知机耕队队长，处理进度可在工单详情中查看。
     </view>
+    <SfDialog />
   </view>
 </template>
 

@@ -25,7 +25,10 @@ function inline(text: string): string {
 }
 
 const PARAGRAPH = 'margin:10px 0;line-height:1.85;color:#1a2e25;font-size:15px;'
-const LIST_ITEM = 'margin:6px 0;line-height:1.8;color:#1a2e25;font-size:15px;padding-left:2px;'
+const LIST_ITEM =
+  'margin:6px 0;line-height:1.8;color:#1a2e25;font-size:15px;padding-left:18px;text-indent:-18px;'
+const ORDERED_ITEM =
+  'margin:6px 0;line-height:1.8;color:#1a2e25;font-size:15px;padding-left:24px;text-indent:-24px;'
 const HEADING =
   'margin:18px 0 10px;font-size:17px;font-weight:700;line-height:1.5;color:#14513d;border-left:4px solid #14513d;padding-left:10px;'
 /** 小节标题（**可接任务** 这种整行加粗）：带一个绿色圆点 */
@@ -166,16 +169,30 @@ function assembleTask(task: RawTask): AnswerBlock {
   if (title.indexOf(code) === 0) {
     title = title.slice(code.length).replace(/^[\s:：、.·\-—]+/, '')
   }
+  // 去掉标题尾部的「（工单 F005）」备注，编号已在 chip 展示
+  if (code) {
+    title = title.replace(new RegExp(`[（(]\\s*工单\\s*${code}\\s*[）)]`), '').trim()
+  }
   if (!title) title = '作业任务'
 
   // 标题里也可能带明细（"F005 xxx — 地块，面积"拆分失败时）
   const allText = [...task.metas]
+  // 复合明细行拆分：「面积：60 亩，单价 38 元/亩，预计金额 2280 元」一行含多类信息
+  const expandedText: string[] = []
+  for (const raw of allText) {
+    const plain = raw.replace(/\*\*/g, '').trim()
+    if (/^面积[：:]/.test(plain) && /(单价|金额)/.test(plain)) {
+      expandedText.push(...splitTopLevel(plain, /[，,]/))
+      continue
+    }
+    expandedText.push(raw)
+  }
   const fields: TaskField[] = []
   const seen = new Set<TaskFieldKind>()
   let badge = ''
   let location = ''
 
-  for (const raw of allText) {
+  for (const raw of expandedText) {
     const f = classifyField(raw)
     if (f.kind === 'location') {
       if (!location) location = f.value
@@ -274,9 +291,13 @@ export function parseAnswerBlocks(markdown: string): AnswerBlock[] {
       continue
     }
 
-    // 整行加粗视为小节标题
+    // 整行加粗视为小节标题；若含任务编号，则作为任务卡片标题处理（模型常用「**任务名（工单 F005）**」+ 列表明细的写法）
     const section = line.trim().match(/^\*\*(.+)\*\*$/)
     if (section) {
+      if (matchTaskId(section[1])) {
+        startTask(section[1])
+        continue
+      }
       flushAll()
       blocks.push({
         kind: 'html',
@@ -310,7 +331,7 @@ export function parseAnswerBlocks(markdown: string): AnswerBlock[] {
         if (!listBuffer) listBuffer = { ordered: true, items: [] }
         const num = ordered[1]
         listBuffer.items.push(
-          `<div style="${LIST_ITEM}"><span style="color:#14513d;font-weight:700;margin-right:6px;">${num}.</span>${inline(
+          `<div style="${ORDERED_ITEM}"><span style="color:#14513d;font-weight:700;margin-right:6px;">${num}.</span>${inline(
             content
           )}</div>`
         )

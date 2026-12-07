@@ -3,8 +3,10 @@ package com.agri.cms.ai.agent;
 import com.agri.cms.ai.agent.mapper.WorkOrderGeoMapper;
 import com.agri.cms.ai.tool.ReceiptGenerator;
 import com.agri.cms.system.domain.FieldWork;
+import com.agri.cms.system.domain.FarmWorkLandPlot;
 import com.agri.cms.system.domain.LandPlot;
 import com.agri.cms.system.domain.TrajectoryInfo;
+import com.agri.cms.system.mapper.FarmWorkLandPlotMapper;
 import com.agri.cms.system.mapper.FieldWorkMapper;
 import com.agri.cms.system.mapper.LandPlotMapper;
 import com.agri.cms.system.mapper.TrajectoryInfoMapper;
@@ -54,17 +56,20 @@ public class WorkOrderService {
     private final WorkOrderGeoMapper geoMapper;
     private final LandPlotMapper landPlotMapper;
     private final FieldWorkMapper fieldWorkMapper;
+    private final FarmWorkLandPlotMapper farmWorkLandPlotMapper;
     private final ReceiptGenerator receiptGenerator;
 
     public WorkOrderService(TrajectoryInfoMapper trajectoryInfoMapper,
                             WorkOrderGeoMapper geoMapper,
                             LandPlotMapper landPlotMapper,
                             FieldWorkMapper fieldWorkMapper,
+                            FarmWorkLandPlotMapper farmWorkLandPlotMapper,
                             ReceiptGenerator receiptGenerator) {
         this.trajectoryInfoMapper = trajectoryInfoMapper;
         this.geoMapper = geoMapper;
         this.landPlotMapper = landPlotMapper;
         this.fieldWorkMapper = fieldWorkMapper;
+        this.farmWorkLandPlotMapper = farmWorkLandPlotMapper;
         this.receiptGenerator = receiptGenerator;
     }
 
@@ -205,6 +210,34 @@ public class WorkOrderService {
                         .eq(TrajectoryInfo::getStatus, STATUS_IN_PROGRESS)
                         .orderByDesc(TrajectoryInfo::getStartTime)
                         .last("limit 1"));
+    }
+
+    /**
+     * 根据农活/工单编号（如 F005）解析对应的地块 ID。
+     *
+     * @param workNo 农活编号
+     * @return 地块 ID，找不到返回 null
+     */
+    public Long resolvePlotIdByWorkNo(String workNo) {
+        if (workNo == null || workNo.isBlank()) {
+            return null;
+        }
+        FarmWorkLandPlot relation = farmWorkLandPlotMapper.selectOne(
+                new LambdaQueryWrapper<FarmWorkLandPlot>()
+                        .eq(FarmWorkLandPlot::getFarmWorkId, workNo.trim())
+                        .last("limit 1"));
+        return relation == null ? null : relation.getLandPlotId();
+    }
+
+    /**
+     * 查询地块名称，找不到返回 null（确认摘要展示用）。
+     */
+    public String plotName(Long plotId) {
+        if (plotId == null) {
+            return null;
+        }
+        LandPlot plot = landPlotMapper.selectById(plotId);
+        return plot == null ? null : plot.getLandName();
     }
 
     /**

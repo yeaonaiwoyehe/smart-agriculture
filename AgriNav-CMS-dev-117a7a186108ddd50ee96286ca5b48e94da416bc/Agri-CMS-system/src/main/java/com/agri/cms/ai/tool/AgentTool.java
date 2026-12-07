@@ -58,6 +58,14 @@ public interface AgentTool {
     }
 
     /**
+     * 写操作的确认摘要，面向农机手的口语化文案（如"确认开始作业？地块：XX，类型：旋耕。"）。
+     * 返回 null 时框架使用通用格式。
+     */
+    default String buildSummary(Map<String, Object> arguments) {
+        return null;
+    }
+
+    /**
      * 执行工具，参数已通过框架校验。
      *
      * @param arguments 调用参数

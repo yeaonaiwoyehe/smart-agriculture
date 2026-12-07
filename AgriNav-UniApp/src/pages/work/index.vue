@@ -7,12 +7,13 @@ import { WORK_SESSION_SUPPORTED_IN_REAL } from '@/api/work'
 import type { Plot, WorkOrder } from '@/types'
 import type { TrackPoint } from '@/mock/trajectory'
 import { pointsBefore } from '@/mock/trajectory'
-import { fetchPlots } from '@/api/user'
+import { fetchPlotById, fetchPlots } from '@/api/user'
 import { useAppStore } from '@/stores/app'
 import { useWorkStore } from '@/stores/work'
 import { WORK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDuration, formatMoney, formatTime } from '@/utils/format'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import SfDialog from '@/components/SfDialog.vue'
 import { go, goAgent, goBack } from '@/utils/nav'
 
 const app = useAppStore()
@@ -66,6 +67,11 @@ async function load() {
   try {
     if (!plots.value.length) plots.value = await fetchPlots()
     await store.refresh()
+    // 当前作业的地块可能不在列表首页（前 50 条），按 ID 单独补拉
+    if (order.value && !plots.value.some((p) => p.plotId === order.value!.plotId)) {
+      const hit = await fetchPlotById(order.value.plotId).catch(() => null)
+      if (hit) plots.value.push(hit)
+    }
     startTick()
   } catch (e) {
     toast(errorMessage(e, '作业数据加载失败'))
@@ -134,6 +140,12 @@ async function endWork() {
   showLoading('提交中')
   try {
     const finished = await store.finish(order.value.trajectoryInfoId)
+    if (!app.mockEnabled) {
+      hideLoading()
+      result.value = finished
+      return
+    }
+
     uni.showLoading({ title: '面积核算中', mask: true })
     await new Promise((r) => setTimeout(r, 1500))
     const settled = await store.settle(finished.trajectoryInfoId)
@@ -155,6 +167,13 @@ function closeResult() {
 function goSettlement() {
   result.value = null
   go('/pages/settlement/index')
+}
+
+function openResultDetail() {
+  if (!result.value) return
+  const id = result.value.trajectoryInfoId
+  result.value = null
+  go(`/pages/work/detail?id=${encodeURIComponent(id)}`)
 }
 </script>
 
@@ -366,16 +385,22 @@ function goSettlement() {
             <SfIcon name="check" :size="48" color="#0e3b2e" />
           </view>
           <view class="grow">
-            <view class="sheet-title" style="font-size: 38rpx">本次作业已完成</view>
+            <view class="sheet-title" style="font-size: 38rpx">
+              {{ result.status === 2 ? '本次作业已结束' : '本次作业已完成' }}
+            </view>
             <view class="sheet-sub">{{ result.plotName }} · {{ result.trajectoryInfoId }}</view>
           </view>
         </view>
 
         <view style="margin-top: 28rpx">
-          <view class="tiny muted">平台核算面积</view>
-          <view class="amount-big" style="font-size: 80rpx">
+          <view class="tiny muted">{{ result.status === 2 ? '当前核算状态' : '平台核算面积' }}</view>
+          <view v-if="result.status === 2" class="amount-big" style="font-size: 58rpx">待核算</view>
+          <view v-else class="amount-big" style="font-size: 80rpx">
             {{ formatArea(result.area) }}
             <text>亩</text>
+          </view>
+          <view v-if="result.status === 2" class="tiny muted" style="margin-top: 10rpx">
+            平台归档完成后，到作业详情刷新查看有效轨迹和面积。
           </view>
         </view>
 
@@ -386,11 +411,11 @@ function goSettlement() {
           </view>
           <view class="confirm-line">
             <text>轨迹点</text>
-            <text>{{ result.trajectory.length }} 个</text>
+            <text>{{ result.status === 2 ? '待归档' : `${result.trajectory.length} 个` }}</text>
           </view>
           <view class="confirm-line">
             <text>核算金额</text>
-            <text>¥{{ formatMoney(result.amount) }}</text>
+            <text>{{ result.status === 2 ? '待核算' : `¥${formatMoney(result.amount)}` }}</text>
           </view>
           <view class="confirm-line">
             <text>回执编号</text>
@@ -403,11 +428,17 @@ function goSettlement() {
         </view>
 
         <view class="sheet-actions">
-          <view class="btn btn--ghost" @tap="goSettlement">结算明细</view>
+          <view
+            class="btn btn--ghost"
+            @tap="result.status === 2 ? openResultDetail() : goSettlement()"
+          >
+            {{ result.status === 2 ? '查看详情' : '结算明细' }}
+          </view>
           <view class="btn btn--primary" @tap="closeResult">完成</view>
         </view>
       </view>
     </template>
+    <SfDialog />
   </view>
 </template>
 

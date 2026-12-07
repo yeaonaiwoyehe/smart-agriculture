@@ -13,12 +13,14 @@ import { fetchTodayTasks, fetchTaskCounts } from '@/api/task'
 import { fetchWorkStats } from '@/api/work'
 import { fetchSettlementList, fetchSettlementSummary } from '@/api/settlement'
 import { fetchFeedbackList } from '@/api/exception'
-import { fetchPlots } from '@/api/user'
+import { fetchPlotById, fetchPlots } from '@/api/user'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
 import { useWorkStore } from '@/stores/work'
 import { formatArea, formatMoney, formatDuration, formatTime } from '@/utils/format'
-import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import SfDialog from '@/components/SfDialog.vue'
+import { confirmAction, askWorkWidth, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import { showDialog } from '@/utils/dialog'
 import { goAgent, go } from '@/utils/nav'
 
 const app = useAppStore()
@@ -35,10 +37,15 @@ const tickets = ref<FeedbackItem[]>([])
 const nowTs = ref(Date.now())
 const loading = ref(false)
 const error = ref('')
+const selectedTaskId = ref('')
 let timer: ReturnType<typeof setInterval> | null = null
 
 const isWorking = computed(() => work.current?.status === 1)
-const currentTask = computed(() => tasks.value.find((t) => t.status === 'claimed') || tasks.value[0] || null)
+const claimedTasks = computed(() => tasks.value.filter((t) => t.status === 'claimed'))
+const currentTask = computed(() => {
+  const selected = claimedTasks.value.find((t) => t.id === selectedTaskId.value)
+  return selected || claimedTasks.value[0] || tasks.value[0] || null
+})
 const currentPlot = computed<Plot | null>(() => {
   const id = work.current?.plotId || currentTask.value?.plot.plotId
   return plots.value.find((p) => p.plotId === id) || null
@@ -104,6 +111,12 @@ async function load() {
       fetchPlots().then((v) => (plots.value = v))
     ]
     await Promise.all(jobs)
+    // 当前作业的地块可能不在列表首页（前 50 条），按 ID 单独补拉
+    const currentPlotId = work.current?.plotId
+    if (currentPlotId && !plots.value.some((p) => p.plotId === currentPlotId)) {
+      const hit = await fetchPlotById(currentPlotId).catch(() => null)
+      if (hit) plots.value.push(hit)
+    }
     if (!user.profile) await user.loadProfile()
     await app.refreshUnread()
     startTick()
@@ -122,8 +135,19 @@ function startTick() {
   }, 1000)
 }
 
+function chooseStartTask(candidates: Task[]): Promise<Task | null> {
+  return new Promise((resolve) => {
+    uni.showActionSheet({
+      title: '选择要开始的任务',
+      itemList: candidates.map((t) => `${t.plot.plotName} · ${t.workTypeName}`),
+      success: (res) => resolve(candidates[res.tapIndex] || null),
+      fail: () => resolve(null)
+    })
+  })
+}
+
 async function handleStart() {
-  const task = currentTask.value
+  let task = currentTask.value
   if (!task) {
     go('/pages/task/index')
     return
@@ -132,12 +156,27 @@ async function handleStart() {
     go('/pages/work/index')
     return
   }
+
+  // 多条已接任务时，必须明确选择本次开工的任务，不能默认拿第一条
+  if (claimedTasks.value.length > 1) {
+    const selected = await chooseStartTask(claimedTasks.value)
+    if (!selected) return
+    task = selected
+  } else if (claimedTasks.value.length === 1) {
+    task = claimedTasks.value[0]
+  }
+  selectedTaskId.value = task.id
+
   const ok = await confirmAction({
     title: '确认开始作业',
-    content: `地块：${task.plot.plotName}\n作业：${task.workTypeName}\n面积：${task.area} 亩\n单价：${task.unitPrice} 元/亩`,
-    confirmText: '开始作业'
+    content: `任务：${task.taskNo}\n地块：${task.plot.plotName}\n作业：${task.workTypeName}\n面积：${task.area} 亩\n单价：${task.unitPrice} 元/亩`,
+    confirmText: '下一步'
   })
   if (!ok) return
+
+  const widthCm = await askWorkWidth(200)
+  if (widthCm === null) return
+
   showLoading('开工中')
   try {
     await app.requestGps()
@@ -146,16 +185,17 @@ async function handleStart() {
       plotId: task.plot.plotId,
       plotName: task.plot.plotName,
       workTypeId: task.workTypeId,
-      workTypeName: task.workTypeName
+      workTypeName: task.workTypeName,
+      widthCm
     })
     hideLoading()
     toast('开工成功')
-    uni.showModal({
+    showDialog({
       title: '开工成功',
       content: `作业单号：${order.trajectoryInfoId}\n回执编号：${order.receiptNo || '--'}`,
       showCancel: false,
-      success: () => go('/pages/work/index')
-    })
+      confirmText: '好的'
+    }).then(() => go('/pages/work/index'))
     void load()
   } catch (e) {
     hideLoading()
@@ -175,14 +215,31 @@ async function handleFinish() {
   showLoading('提交中')
   try {
     const finished = await work.finish(work.current.trajectoryInfoId)
+    if (!app.mockEnabled) {
+      hideLoading()
+      showDialog({
+        title: '作业已结束',
+        content: `作业单号：${finished.trajectoryInfoId}\n\n当前为待核算。平台归档完成后，可在作业详情刷新查看有效轨迹和面积。`,
+        confirmText: '查看详情',
+        cancelText: '知道了'
+      }).then((v) => {
+        if (v === true) {
+          go(`/pages/work/detail?id=${encodeURIComponent(finished.trajectoryInfoId)}`)
+        }
+      })
+      void load()
+      return
+    }
+
     uni.showLoading({ title: '面积核算中', mask: true })
     await new Promise((r) => setTimeout(r, 1500))
     const settled = await work.settle(finished.trajectoryInfoId)
     hideLoading()
-    uni.showModal({
+    showDialog({
       title: '作业核算完成',
       content: `面积：${formatArea(settled.area)} 亩\n金额：${formatMoney(settled.amount)} 元\n\n已写入结算单。`,
-      showCancel: false
+      showCancel: false,
+      confirmText: '好的'
     })
     void load()
   } catch (e) {
@@ -512,6 +569,7 @@ function openSync() {
       @end="handleFinish"
     />
     <AppTabBar active="home" :running="isWorking" />
+    <SfDialog />
   </view>
 </template>
 

@@ -25,6 +25,10 @@
       "style": { "navigationStyle": "custom" }
     },
     {
+      "path": "pages/work/history",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
       "path": "pages/agent/index",
       "style": { "navigationStyle": "custom" }
     },

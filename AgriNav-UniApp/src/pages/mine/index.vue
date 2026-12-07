@@ -9,6 +9,7 @@ import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
 import { formatArea, formatMoney, maskPhone } from '@/utils/format'
 import { confirmAction, toast } from '@/utils/ui'
+import SfDialog from '@/components/SfDialog.vue'
 import { go, goBack } from '@/utils/nav'
 
 const user = useUserStore()
@@ -153,6 +154,7 @@ async function handleLogout() {
     </view>
 
     <AppTabBar active="profile" />
+    <SfDialog />
   </view>
 </template>
 
