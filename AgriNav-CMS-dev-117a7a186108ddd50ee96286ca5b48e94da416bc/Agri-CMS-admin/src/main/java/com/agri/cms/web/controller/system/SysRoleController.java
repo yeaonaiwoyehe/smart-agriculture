@@ -61,7 +61,7 @@ public class SysRoleController extends BaseController {
     @GetMapping("/list")
     public TableDataInfo list(SysRole role) {
         startPage();
-        List<SysRole> list = roleService.selectRoleListWithoutDept(role);
+        List<SysRole> list = roleService.selectRoleList(role);
         return getDataTable(list);
     }
 

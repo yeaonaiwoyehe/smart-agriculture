@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import type { Plot, WorkOrder } from '@/types'
@@ -16,7 +16,9 @@ const store = useWorkStore()
 const order = ref<WorkOrder | null>(null)
 const plot = ref<Plot | null>(null)
 const loading = ref(true)
+const refreshing = ref(false)
 const error = ref('')
+const orderId = ref('')
 
 const duration = computed(() => {
   if (!order.value) return 0
@@ -35,23 +37,41 @@ const statusClass = computed(() => {
   return 'status--done'
 })
 
-onLoad(async (query) => {
-  const id = String(query?.id || '')
-  if (!id) {
+onLoad((query) => {
+  orderId.value = String(query?.id || '')
+  if (!orderId.value) {
     error.value = '缺少作业单号'
     loading.value = false
-    return
   }
+})
+
+// 每次返回本页都重新请求，平台手动归档后无需杀掉 App 才能看到面积
+onShow(() => {
+  if (orderId.value) void load()
+})
+
+async function load() {
+  if (!orderId.value || refreshing.value) return
+  if (order.value) refreshing.value = true
+  else loading.value = true
+  error.value = ''
   try {
-    const [detail, plots] = await Promise.all([fetchWorkDetail(id), fetchPlots().catch(() => [])])
+    const statusHint =
+      store.current?.trajectoryInfoId === orderId.value ? store.current.status : undefined
+    const [detail, plots] = await Promise.all([
+      fetchWorkDetail(orderId.value, statusHint),
+      fetchPlots().catch(() => [])
+    ])
     order.value = detail
     plot.value = plots.find((p) => p.plotId === detail.plotId) || null
   } catch (e) {
     error.value = errorMessage(e, '作业单加载失败')
+    if (order.value) toast(error.value)
   } finally {
     loading.value = false
+    refreshing.value = false
   }
-})
+}
 
 function openMap() {
   if (!order.value) return
@@ -80,6 +100,9 @@ async function handleSync() {
         <SfIcon name="back" :size="40" color="#10231b" />
       </view>
       <text class="page-title grow">作业单详情</text>
+      <view class="icon-btn" @tap="load">
+        <SfIcon name="sync" :size="36" color="#10231b" />
+      </view>
       <view class="icon-btn" @tap="openMap">
         <SfIcon name="map" :size="38" color="#10231b" />
       </view>
@@ -90,7 +113,7 @@ async function handleSync() {
       <view class="skeleton" style="height: 460rpx; border-radius: 40rpx; margin-top: 24rpx" />
     </view>
 
-    <view v-else-if="error" class="card empty" style="margin: 40rpx 32rpx; padding: 60rpx 40rpx">
+    <view v-else-if="error && !order" class="card empty" style="margin: 40rpx 32rpx; padding: 60rpx 40rpx">
       <view class="empty-ico"><SfIcon name="alert" :size="56" color="#c47a0a" /></view>
       <text class="empty-title">{{ error }}</text>
       <view style="margin-top: 24rpx">
@@ -99,6 +122,10 @@ async function handleSync() {
     </view>
 
     <template v-else-if="order">
+      <view v-if="error" class="detail-error">
+        <text class="grow">{{ error }}</text>
+        <text class="detail-retry" @tap="load">重试</text>
+      </view>
       <view style="padding: 32rpx 32rpx 0">
         <view class="card" style="padding: 30rpx">
           <view class="row-between">
@@ -160,8 +187,11 @@ async function handleSync() {
           <view class="info-row"><text>作业手机号</text><text>{{ order.phoneNumber }}</text></view>
           <view class="info-row"><text>开始时间</text><text>{{ order.startTime }}</text></view>
           <view class="info-row"><text>结束时间</text><text>{{ order.endTime || '--' }}</text></view>
-          <view class="info-row"><text>作业幅宽</text><text>{{ order.width }} m</text></view>
-          <view class="info-row"><text>轨迹点数</text><text>{{ order.totalPoints }}</text></view>
+          <view class="info-row"><text>作业幅宽</text><text>{{ order.width ? `${order.width} m` : '--' }}</text></view>
+          <view class="info-row">
+            <text>轨迹点数</text>
+            <text>{{ order.status === 2 ? '待归档' : order.totalPoints }}</text>
+          </view>
           <view class="info-row"><text>待同步点数</text><text>{{ order.pendingPoints }}</text></view>
           <view class="info-row"><text>回执编号</text><text>{{ order.receiptNo || '--' }}</text></view>
         </view>
@@ -178,17 +208,42 @@ async function handleSync() {
         <view v-if="order.status === 1" class="btn btn--primary grow" @tap="go('/pages/work/index')">
           前往作业控制台
         </view>
-        <view v-else-if="order.status === 2" class="btn btn--soft grow dock-btn--disabled">核算中</view>
+        <view v-else-if="order.status === 2" class="btn btn--primary grow" @tap="load">
+          {{ refreshing ? '刷新中…' : '刷新核算结果' }}
+        </view>
       </view>
 
       <view class="tiny muted footnote">
-        作业轨迹与核算结果由平台统一生成，助手不会自行计算。
+        {{
+          order.status === 2
+            ? '平台尚未完成有效轨迹归档，面积和轨迹点数暂不显示；归档完成后点击刷新。'
+            : '作业轨迹与核算结果由平台统一生成，助手不会自行计算。'
+        }}
       </view>
     </template>
   </view>
 </template>
 
 <style scoped>
+.detail-error {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin: 24rpx 32rpx 0;
+  padding: 20rpx 24rpx;
+  border-radius: 24rpx;
+  background: #fff1ed;
+  color: #a13c2d;
+  font-size: 25rpx;
+  line-height: 1.5;
+}
+
+.detail-retry {
+  flex-shrink: 0;
+  color: #14513d;
+  font-weight: 700;
+}
+
 .empty-ico {
   display: flex;
   justify-content: center;

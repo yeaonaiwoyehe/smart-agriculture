@@ -9,7 +9,11 @@ import com.agri.cms.system.mapper.PricingRuleMapper;
 import com.agri.cms.system.mapper.SettlementItemMapper;
 import com.agri.cms.system.mapper.SettlementMapper;
 import com.agri.cms.system.mapper.TrajectoryInfoMapper;
+import com.agri.cms.system.service.DataScopeService;
 import com.agri.cms.system.service.SettlementService;
+import com.agri.cms.common.utils.LoginScope;
+import com.agri.cms.common.utils.SecurityUtils;
+import com.agri.cms.common.exception.ServiceException;
 import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.Resource;
@@ -39,6 +43,8 @@ public class SettlementServiceImpl implements SettlementService {
     private TrajectoryInfoMapper trajectoryInfoMapper;
     @Resource
     private PricingRuleMapper pricingRuleMapper;
+    @Resource
+    private DataScopeService dataScopeService;
 
     @Override
     public List<Settlement> selectList(Settlement query) {
@@ -58,7 +64,29 @@ public class SettlementServiceImpl implements SettlementService {
             }
         }
         wrapper.orderByDesc(Settlement::getCreateTime);
+        applyDataScope(wrapper);
         return settlementMapper.selectList(wrapper);
+    }
+
+    /**
+     * 数据范围：admin/company_admin/finance 全量；队长限本片区机手手机号；机手仅本人。
+     */
+    private void applyDataScope(LambdaQueryWrapper<Settlement> wrapper) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope() || scope.isFinance()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            List<String> phones = dataScopeService.listPhonesByDept(scope.getDeptId());
+            if (phones.isEmpty()) {
+                wrapper.eq(Settlement::getPhoneNumber, "-1");
+            } else {
+                wrapper.in(Settlement::getPhoneNumber, phones);
+            }
+        } else {
+            String phone = SecurityUtils.getLoginUser().getUser().getPhonenumber();
+            wrapper.eq(Settlement::getPhoneNumber, phone);
+        }
     }
 
     @Override
@@ -78,6 +106,7 @@ public class SettlementServiceImpl implements SettlementService {
     @Transactional(rollbackFor = Exception.class)
     public Settlement generate(Short periodType, LocalDate periodStart, LocalDate periodEnd,
                                String phoneNumber, String username) {
+        assertSettlementWritable();
         if (periodStart == null || periodEnd == null || periodEnd.isBefore(periodStart)) {
             throw new IllegalArgumentException("结算周期不合法");
         }
@@ -149,6 +178,7 @@ public class SettlementServiceImpl implements SettlementService {
 
     @Override
     public void updateStatus(Long id, Short status) {
+        assertSettlementWritable();
         Settlement settlement = settlementMapper.selectById(id);
         if (settlement == null) {
             throw new IllegalArgumentException("结算单不存在");
@@ -160,7 +190,18 @@ public class SettlementServiceImpl implements SettlementService {
 
     @Override
     public List<SettlementExportVO> buildExportData(Long settlementId) {
+        assertSettlementWritable();
         return settlementItemMapper.selectExportData(settlementId);
+    }
+
+    /**
+     * 结算写操作仅超管与财务可执行。
+     */
+    private void assertSettlementWritable() {
+        LoginScope scope = LoginScope.current();
+        if (!scope.isAdmin() && !scope.isFinance()) {
+            throw new ServiceException("无权进行结算操作");
+        }
     }
 
     /**

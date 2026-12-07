@@ -4,7 +4,11 @@ import com.agri.cms.system.domain.ReviewRequest;
 import com.agri.cms.system.domain.TrajectoryInfo;
 import com.agri.cms.system.mapper.ReviewRequestMapper;
 import com.agri.cms.system.mapper.TrajectoryInfoMapper;
+import com.agri.cms.system.service.DataScopeService;
 import com.agri.cms.system.service.ReviewRequestService;
+import com.agri.cms.common.utils.LoginScope;
+import com.agri.cms.common.utils.SecurityUtils;
+import com.agri.cms.common.exception.ServiceException;
 import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.Resource;
@@ -30,6 +34,9 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
     @Resource
     private TrajectoryInfoMapper trajectoryInfoMapper;
 
+    @Resource
+    private DataScopeService dataScopeService;
+
     @Override
     public List<ReviewRequest> selectList(ReviewRequest query) {
         LambdaQueryWrapper<ReviewRequest> wrapper = new LambdaQueryWrapper<>();
@@ -45,7 +52,29 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
             }
         }
         wrapper.orderByDesc(ReviewRequest::getCreateTime);
+        applyDataScope(wrapper);
         return reviewRequestMapper.selectList(wrapper);
+    }
+
+    /**
+     * 数据范围：全量角色不加条件；队长限本片区机手手机号；机手仅本人手机号。
+     */
+    private void applyDataScope(LambdaQueryWrapper<ReviewRequest> wrapper) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope() || scope.isFinance()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            List<String> phones = dataScopeService.listPhonesByDept(scope.getDeptId());
+            if (phones.isEmpty()) {
+                wrapper.eq(ReviewRequest::getPhoneNumber, "-1");
+            } else {
+                wrapper.in(ReviewRequest::getPhoneNumber, phones);
+            }
+        } else {
+            String phone = SecurityUtils.getLoginUser().getUser().getPhonenumber();
+            wrapper.eq(ReviewRequest::getPhoneNumber, phone);
+        }
     }
 
     @Override
@@ -75,6 +104,10 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void initialReview(Long id, boolean pass, String comment, String reviewer) {
+        LoginScope scope = LoginScope.current();
+        if (!scope.isAdmin() && !scope.isCompanyAdmin() && !scope.isTeamLeader()) {
+            throw new ServiceException("无权进行初核");
+        }
         ReviewRequest request = mustGet(id);
         if (request.getStatus() != 0) {
             throw new IllegalStateException("当前复核单不是待初核状态，无法初核");
@@ -94,6 +127,10 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void finalReview(Long id, boolean pass, String comment, String reviewer) {
+        LoginScope scope = LoginScope.current();
+        if (!scope.isAdmin() && !scope.isCompanyAdmin()) {
+            throw new ServiceException("无权进行终审");
+        }
         ReviewRequest request = mustGet(id);
         if (request.getStatus() != 1) {
             throw new IllegalStateException("当前复核单未通过初核，无法终审");

@@ -2,6 +2,7 @@ package com.agri.cms.system.service;
 
 import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.common.exception.ServiceException;
+import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.system.domain.FarmWork;
 import com.agri.cms.system.domain.FarmWorkLandPlot;
 import com.agri.cms.system.domain.WorkDispatch;
@@ -49,15 +50,18 @@ public class DispatchService {
     private final FarmWorkInfoMapper farmWorkMapper;
     private final FarmWorkLandPlotMapper workLandPlotMapper;
     private final SysUserMapper sysUserMapper;
+    private final DataScopeService dataScopeService;
 
     public DispatchService(WorkDispatchMapper dispatchMapper,
                            FarmWorkInfoMapper farmWorkMapper,
                            FarmWorkLandPlotMapper workLandPlotMapper,
-                           SysUserMapper sysUserMapper) {
+                           SysUserMapper sysUserMapper,
+                           DataScopeService dataScopeService) {
         this.dispatchMapper = dispatchMapper;
         this.farmWorkMapper = farmWorkMapper;
         this.workLandPlotMapper = workLandPlotMapper;
         this.sysUserMapper = sysUserMapper;
+        this.dataScopeService = dataScopeService;
     }
 
     /**
@@ -133,6 +137,13 @@ public class DispatchService {
         SysUser assignee = sysUserMapper.selectUserById(assigneeId);
         if (assignee == null) {
             throw new ServiceException("机手 " + assigneeId + " 不存在");
+        }
+
+        // 队长只能向本片区机手派单；admin/company_admin 不受限
+        LoginScope scope = LoginScope.current();
+        if (scope.isTeamLeader()
+                && (assignee.getDeptId() == null || !assignee.getDeptId().equals(scope.getDeptId()))) {
+            throw new ServiceException("只能向本片区的机手派单");
         }
 
         // 农活关联地块（地图定位用）
@@ -249,8 +260,29 @@ public class DispatchService {
                 wrapper.eq(WorkDispatch::getFarmWorkId, query.getFarmWorkId());
             }
         }
+        applyDataScope(wrapper);
         wrapper.orderByDesc(WorkDispatch::getDispatchTime);
         return dispatchMapper.selectList(wrapper);
+    }
+
+    /**
+     * 数据范围：全量角色不加条件；队长限本片区机手；机手仅本人。
+     */
+    private void applyDataScope(LambdaQueryWrapper<WorkDispatch> wrapper) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope() || scope.isFinance()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            List<String> assigneeIds = dataScopeService.listUserIdsByDept(scope.getDeptId());
+            if (assigneeIds.isEmpty()) {
+                wrapper.eq(WorkDispatch::getAssigneeId, "-1");
+            } else {
+                wrapper.in(WorkDispatch::getAssigneeId, assigneeIds);
+            }
+        } else {
+            wrapper.eq(WorkDispatch::getAssigneeId, String.valueOf(scope.getUserId()));
+        }
     }
 
     /**

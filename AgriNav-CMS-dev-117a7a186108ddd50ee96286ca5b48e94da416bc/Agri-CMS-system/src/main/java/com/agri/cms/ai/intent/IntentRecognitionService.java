@@ -1,6 +1,7 @@
 package com.agri.cms.ai.intent;
 
 import com.agri.cms.ai.client.LlmClient;
+import com.agri.cms.ai.conversation.AgentConversationMessage;
 import com.agri.cms.ai.prompt.PromptTemplateManager;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,7 +56,7 @@ public class IntentRecognitionService {
      * 识别用户输入，不限制所属端。
      */
     public IntentResult recognize(String userText) {
-        return recognize(userText, null);
+        return recognize(userText, null, List.of());
     }
 
     /**
@@ -65,6 +66,17 @@ public class IntentRecognitionService {
      * @param side     所属端 ag / ma，为 null 时加载全部意图
      */
     public IntentResult recognize(String userText, String side) {
+        return recognize(userText, side, List.of());
+    }
+
+    /**
+     * 识别用户输入，携带会话历史以支持多轮追问的补参理解。
+     *
+     * @param userText 用户原话
+     * @param side     所属端 ag / ma，为 null 时加载全部意图
+     * @param history  最近若干轮会话消息（按时间正序），可空
+     */
+    public IntentResult recognize(String userText, String side, List<AgentConversationMessage> history) {
         if (userText == null || userText.isBlank()) {
             return IntentResult.unknown(userText);
         }
@@ -72,6 +84,7 @@ public class IntentRecognitionService {
             Map<String, Object> variables = new HashMap<>();
             variables.put("current_date", LocalDate.now().format(DATE_FORMATTER));
             variables.put("intent_catalog", buildCatalog(side));
+            variables.put("conversation_history", formatHistory(history));
             String systemPrompt = promptTemplateManager.renderTemplate(TEMPLATE_PATH, variables);
 
             // LlmClient 已内置重试与兜底，这里拿到的是模型输出或兜底文案
@@ -92,6 +105,21 @@ public class IntentRecognitionService {
                     userText, e.getMessage());
             return IntentResult.unknown(userText);
         }
+    }
+
+    /**
+     * 把会话历史格式化为提示词可读的文本，帮助模型理解用户当前这句话是在回答上一轮追问。
+     */
+    private String formatHistory(List<AgentConversationMessage> history) {
+        if (history == null || history.isEmpty()) {
+            return "（无）";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (AgentConversationMessage msg : history) {
+            String role = "assistant".equalsIgnoreCase(msg.getRole()) ? "助手" : "用户";
+            sb.append(role).append("：").append(msg.getContent()).append('\n');
+        }
+        return sb.toString().stripTrailing();
     }
 
     /**

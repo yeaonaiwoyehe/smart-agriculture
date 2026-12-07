@@ -13,6 +13,7 @@ import com.agri.cms.system.mapper.TrajectoryInfoMapper;
 import com.agri.cms.system.service.IUserBehaviorAnalysisService;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Resource;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -26,6 +27,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/analysis/user")
 @Tag(name = "用户行为分析")
+@PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
 public class UserBehaviorController {
     @Resource
     private IUserBehaviorAnalysisService userBehaviorAnalysisService;

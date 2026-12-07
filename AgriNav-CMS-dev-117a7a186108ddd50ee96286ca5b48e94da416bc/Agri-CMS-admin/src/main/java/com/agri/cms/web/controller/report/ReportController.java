@@ -32,7 +32,7 @@ public class ReportController extends BaseController {
     }
 
     @Operation(summary = "统计报表：作业进度、农机效率、异常率、复核率")
-    @PreAuthorize("@ss.hasRole('admin') or @ss.hasPermi('agri:report:list')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance')")
     @GetMapping("/statistics")
     public AjaxResult statistics(@RequestParam(defaultValue = "week") String dimension,
                                  @RequestParam(required = false)
