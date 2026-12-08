@@ -33,6 +33,7 @@ public class SettlementController extends BaseController {
 
     @Operation(summary = "查询结算单列表")
     @GetMapping("/list")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance,operator')")
     public TableDataInfo list(Settlement query) {
         startPage();
         return getDataTable(settlementService.selectList(query));
@@ -40,12 +41,14 @@ public class SettlementController extends BaseController {
 
     @Operation(summary = "查询结算单详情")
     @GetMapping("/{id}")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance,operator')")
     public AjaxResult getInfo(@PathVariable Long id) {
         return success(settlementService.selectById(id));
     }
 
     @Operation(summary = "查询结算单明细")
     @GetMapping("/items/{id}")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance,operator')")
     public AjaxResult getItems(@PathVariable Long id) {
         return success(settlementService.selectItems(id));
     }

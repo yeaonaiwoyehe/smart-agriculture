@@ -3,6 +3,7 @@ package com.agri.cms.system.service;
 import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.common.utils.StringUtils;
 import com.agri.cms.system.mapper.SysUserMapper;
+import com.baomidou.dynamic.datasource.annotation.DS;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
@@ -12,12 +13,14 @@ import java.util.stream.Collectors;
 /**
  * 数据范围支撑服务。
  *
- * 走默认主库（MySQL），按片区部门查询人员。业务 Service（多在 pg 数据源）
- * 跨 bean 调用本类时，动态数据源会切回主库，避免跨库查不到 sys_user。
+ * 显式走主库 master（MySQL）按片区部门查询人员。业务 Service 多在 pg 数据源，
+ * 若不加 @DS，内层调用会复用外层 ThreadLocal 的 pg，导致在 PG 里查不到 sys_user。
+ * 类级 @DS 会在进入本类方法时切到 master、返回后恢复外层数据源。
  *
  * @author agrinav
  */
 @Service
+@DS("master")
 public class DataScopeService {
 
     private final SysUserMapper userMapper;

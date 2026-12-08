@@ -6,7 +6,6 @@ import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.system.service.NotificationService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -18,7 +17,7 @@ import org.springframework.web.bind.annotation.*;
  */
 @RestController
 @RequestMapping("/system/notification")
-@PreAuthorize("ss.hasRole('admin')")
+// 通知为个人功能，所有方法均按 getUsername() 本人隔离，登录用户即可访问，不再做角色硬限制
 @Tag(name = "通知管理")
 public class SysNotificationController extends BaseController {
 

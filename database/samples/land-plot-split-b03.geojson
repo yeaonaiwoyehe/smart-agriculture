@@ -1,0 +1,26 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "plotCode": "B03-SPLIT-TEST-01",
+        "landName": "B03 测试矩形",
+        "address": "河北省石家庄市 B03 测试区域",
+        "landType": "普通地"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [114.5000, 38.0000],
+            [114.5010, 38.0000],
+            [114.5010, 38.0006],
+            [114.5000, 38.0006],
+            [114.5000, 38.0000]
+          ]
+        ]
+      }
+    }
+  ]
+}

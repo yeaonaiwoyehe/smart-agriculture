@@ -81,6 +81,16 @@ public class ToolCallingService {
      */
     public ToolConversation handle(String systemPrompt, String userMessage,
                                    List<AgentConversationMessage> history) {
+        return handle(systemPrompt, userMessage, history, null);
+    }
+
+    /**
+     * 处理用户消息，并在系统提示词后追加本轮业务上下文（如当前用户名下的任务清单），
+     * 让模型能直接补齐地块、作业类型等参数，而不是反问用户。
+     */
+    public ToolConversation handle(String systemPrompt, String userMessage,
+                                   List<AgentConversationMessage> history,
+                                   String extraContext) {
         long startNanos = System.nanoTime();
         List<ChatMessage> messages = new ArrayList<>();
         // 未显式提供系统提示词时，加载默认工具调度提示词，让纯自然语言也能准确选工具
@@ -89,6 +99,10 @@ public class ToolCallingService {
                 : promptTemplateManager.renderTemplate(DEFAULT_TOOL_PROMPT_PATH, Map.of());
         if (effectivePrompt != null && !effectivePrompt.isBlank()) {
             messages.add(ChatMessage.system(effectivePrompt));
+        }
+        // 业务上下文（确定性数据）放在用户消息前，降低模型臆造概率
+        if (extraContext != null && !extraContext.isBlank()) {
+            messages.add(ChatMessage.system(extraContext));
         }
         // 拼接历史消息，让模型理解用户当前输入是在回答上一轮追问
         if (history != null) {
@@ -114,6 +128,13 @@ public class ToolCallingService {
      * 用户确认后执行写操作，返回执行结果与回执编号。
      */
     public ToolConversation confirm(String confirmToken) {
+        return confirm(confirmToken, Map.of());
+    }
+
+    /**
+     * 用户确认后执行写操作，可用 overrides 覆盖确认卡片上编辑过的参数（如作业幅宽）。
+     */
+    public ToolConversation confirm(String confirmToken, Map<String, Object> overrides) {
         long startNanos = System.nanoTime();
         PendingConfirmation pending = confirmationManager.consume(confirmToken);
         if (pending == null) {
@@ -136,21 +157,58 @@ public class ToolCallingService {
             return result;
         }
 
-        ToolResult result = tool.execute(pending.arguments());
+        // 合并用户在确认卡片上修改过的参数
+        Map<String, Object> arguments = new java.util.LinkedHashMap<>(pending.arguments());
+        if (overrides != null) {
+            overrides.forEach((k, v) -> {
+                if (v != null) {
+                    arguments.put(k, v);
+                }
+            });
+        }
+
+        ToolResult result = tool.execute(arguments);
         if (!result.success()) {
             ToolConversation conv = ToolConversation.failed(
                     "操作未成功：" + result.errorMessage())
-                    .withTool(tool.name(), writeArguments(pending.arguments()));
+                    .withTool(tool.name(), writeArguments(arguments));
             writeAudit(pending.summary(), conv, elapsedMillis(startNanos));
             return conv;
         }
 
         log.info("写操作确认执行完成：{} 回执={}", tool.name(), result.receiptNo());
         ToolConversation conv = new ToolConversation(
-                "REPLY", result.content(), null, null,
-                result.receiptNo(), tool.name(), writeArguments(pending.arguments()));
+                "REPLY", result.content(), null, null, null,
+                result.receiptNo(), tool.name(), writeArguments(arguments));
         writeAudit(pending.summary(), conv, elapsedMillis(startNanos));
         return conv;
+    }
+
+    /**
+     * 直接登记一笔待确认的写操作（不经过大模型），用于业务服务确定性预填参数后请求用户确认。
+     *
+     * @param toolName  工具名
+     * @param arguments 已填好的调用参数
+     * @return 携带确认令牌与确认卡片数据的会话结果；参数非法时返回失败
+     */
+    public ToolConversation proposeWrite(String toolName, Map<String, Object> arguments) {
+        AgentTool tool = toolRegistry.getTool(toolName);
+        if (tool == null) {
+            return ToolConversation.failed("待执行的工具不存在");
+        }
+        if (!accessControl.canAccess(tool)) {
+            return ToolConversation.failed(accessControl.denyReason(tool));
+        }
+        String summary = tool.buildSummary(arguments);
+        if (summary == null || summary.isBlank()) {
+            summary = buildSummary(tool, arguments);
+        }
+        Map<String, Object> detail = tool.buildConfirmDetail(arguments);
+        String token = confirmationManager
+                .register(PendingConfirmation.of(tool.name(), arguments, summary));
+        log.info("确定性写操作等待确认：{} 确认令牌={}", tool.name(), token);
+        return ToolConversation.needConfirm(token, summary, detail)
+                .withTool(tool.name(), writeArguments(arguments));
     }
 
     /**
@@ -202,15 +260,19 @@ public class ToolCallingService {
             if (summary == null || summary.isBlank()) {
                 summary = buildSummary(tool, arguments);
             }
+            Map<String, Object> detail = tool.buildConfirmDetail(arguments);
             String token = confirmationManager
                     .register(PendingConfirmation.of(tool.name(), arguments, summary));
             log.info("写操作等待确认：{} 确认令牌={}", tool.name(), token);
-            return ToolConversation.needConfirm(token, summary).withTool(tool.name(), rawArguments);
+            return ToolConversation.needConfirm(token, summary, detail)
+                    .withTool(tool.name(), rawArguments);
         }
 
-        // 读操作：直接执行并把结果回传模型
+        // 读操作：直接执行并把结果回传模型；约定固定格式的工具直接用原文答复，避免模型改写导致样式漂移
         ToolResult result = tool.execute(arguments);
-        ToolConversation conversation = finalizeWithToolResult(messages, call.id(), result);
+        ToolConversation conversation = (tool.usesRawResult() && result.success())
+                ? ToolConversation.reply(result.content())
+                : finalizeWithToolResult(messages, call.id(), result);
         return conversation.withTool(tool.name(), rawArguments);
     }
 

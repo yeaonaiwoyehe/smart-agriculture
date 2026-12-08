@@ -57,11 +57,11 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
     }
 
     /**
-     * 数据范围：全量角色不加条件；队长限本片区机手手机号；机手仅本人手机号。
+     * 数据范围：全量角色不加条件；队长限本片区机手手机号；其余角色（含 finance、机手）仅本人手机号。
      */
     private void applyDataScope(LambdaQueryWrapper<ReviewRequest> wrapper) {
         LoginScope scope = LoginScope.current();
-        if (scope.isFullScope() || scope.isFinance()) {
+        if (scope.isFullScope()) {
             return;
         }
         if (scope.isTeamLeader()) {
@@ -79,12 +79,17 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
 
     @Override
     public ReviewRequest selectById(Long id) {
-        return reviewRequestMapper.selectById(id);
+        ReviewRequest request = reviewRequestMapper.selectById(id);
+        if (request != null) {
+            assertCanRead(request);
+        }
+        return request;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void submit(ReviewRequest request) {
+        LoginScope scope = LoginScope.current();
         // 依据作业单回填关键信息，保证复核数据与作业单一致
         if (request.getTrajectoryInfoId() != null && !request.getTrajectoryInfoId().isEmpty()) {
             TrajectoryInfo info = trajectoryInfoMapper.selectById(request.getTrajectoryInfoId());
@@ -93,6 +98,13 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
                 request.setPlotId(info.getPlotId());
                 request.setWorkType(info.getWorkType());
                 request.setSystemArea(info.getArea());
+            }
+        }
+        // 非全量角色只能为本人提交，防止凭他人作业单号代提复核
+        if (!scope.isFullScope()) {
+            String currentPhone = SecurityUtils.getLoginUser().getUser().getPhonenumber();
+            if (!currentPhone.equals(request.getPhoneNumber())) {
+                throw new ServiceException("只能提交本人的复核申请", 403);
             }
         }
         request.setReviewNo(generateReviewNo());
@@ -104,11 +116,8 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void initialReview(Long id, boolean pass, String comment, String reviewer) {
-        LoginScope scope = LoginScope.current();
-        if (!scope.isAdmin() && !scope.isCompanyAdmin() && !scope.isTeamLeader()) {
-            throw new ServiceException("无权进行初核");
-        }
         ReviewRequest request = mustGet(id);
+        assertCanReview(request);
         if (request.getStatus() != 0) {
             throw new IllegalStateException("当前复核单不是待初核状态，无法初核");
         }
@@ -128,7 +137,7 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
     @Transactional(rollbackFor = Exception.class)
     public void finalReview(Long id, boolean pass, String comment, String reviewer) {
         LoginScope scope = LoginScope.current();
-        if (!scope.isAdmin() && !scope.isCompanyAdmin()) {
+        if (!scope.isAdmin()) {
             throw new ServiceException("无权进行终审");
         }
         ReviewRequest request = mustGet(id);
@@ -151,6 +160,43 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
             throw new IllegalArgumentException("复核单不存在");
         }
         return request;
+    }
+
+    /**
+     * 复核单读取所有权：全量角色放行；队长限本片区手机号；其余角色仅本人。
+     */
+    private void assertCanRead(ReviewRequest request) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            if (dataScopeService.listPhonesByDept(scope.getDeptId()).contains(request.getPhoneNumber())) {
+                return;
+            }
+            throw new ServiceException("无权查看其他片区的复核单", 403);
+        }
+        String currentPhone = SecurityUtils.getLoginUser().getUser().getPhonenumber();
+        if (!currentPhone.equals(request.getPhoneNumber())) {
+            throw new ServiceException("无权查看该复核单", 403);
+        }
+    }
+
+    /**
+     * 初核管理所有权：全量角色放行；队长仅能初核本片区手机号的单；其余角色拒绝。
+     */
+    private void assertCanReview(ReviewRequest request) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            if (dataScopeService.listPhonesByDept(scope.getDeptId()).contains(request.getPhoneNumber())) {
+                return;
+            }
+            throw new ServiceException("只能初核本片区的复核单", 403);
+        }
+        throw new ServiceException("无权进行初核", 403);
     }
 
     private void notifyOperator(ReviewRequest request) {

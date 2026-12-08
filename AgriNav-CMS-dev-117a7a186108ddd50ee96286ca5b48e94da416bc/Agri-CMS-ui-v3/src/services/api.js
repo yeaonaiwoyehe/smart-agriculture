@@ -238,6 +238,11 @@ export async function getLand(id) {
   return landFromBackend(land, 0)
 }
 
+export async function getPlotWorkOrders(plotId, pageNum, pageSize) {
+  const { list, total } = pageOf(await remote.remotePlotWorkOrders({ plotId, pageNum, pageSize }))
+  return { rows: list, total }
+}
+
 export async function getLandLedgerPage(params) {
   const { list, total } = pageOf(await remote.remoteLandLedger(params))
   if (!Number.isSafeInteger(total) || total < 0) throw new Error('地块台账接口缺少有效的分页总数')
@@ -465,6 +470,32 @@ export async function removeLand(id) {
 export async function restoreLand(id) {
   return (await remote.remoteLandRestore(id)).msg
 }
+
+/* 地块拆分与合并：预览后按版本确认保存。 */
+export async function getLandSplitSource(id) {
+  const source = unwrapData(await remote.remoteLandSplitSource(id))
+  return { ...source, geometry: JSON.parse(source.geometry) }
+}
+export async function previewLandSplit(id, line) {
+  const preview = unwrapData(await remote.remoteLandSplitPreview(id, line))
+  return { ...preview, parts: preview.parts.map(part => ({ ...part, geometry: JSON.parse(part.geometry) })) }
+}
+export async function splitLand(id, line) {
+  return unwrapData(await remote.remoteLandSplit(id, line))
+}
+export async function previewLandMerge(ids) {
+  const data = unwrapData(await remote.remoteLandMergePreview({ ids }))
+  return { ...data, originals: JSON.parse(data.originals), geometry: JSON.parse(data.geometry) }
+}
+export async function mergeLands(ids, name, revision) {
+  return unwrapData(await remote.remoteLandMerge({ ids, name, revision }))
+}
+export async function getLandMergeSources(id) {
+  return rowsOf(await remote.remoteLandMergeSources(id)).map(row => ({
+    ...row, snapshot: JSON.parse(row.snapshot)
+  }))
+}
+
 
 /* ================= 农机 / 机手 ================= */
 export async function listMachines(params = {}, opts = {}) {

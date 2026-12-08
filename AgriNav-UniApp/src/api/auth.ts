@@ -44,6 +44,47 @@ export async function login(phoneNumber: string, captcha?: string): Promise<Logi
   return { token: res.token, rsa_public_key: res.rsa_public_key }
 }
 
+export interface ImageCaptcha {
+  uuid: string
+  /** base64 图片，不含 data:image 前缀 */
+  img: string
+}
+
+/** 获取登录图形验证码：GET /captchaImage（匿名访问，返回 uuid 与 base64 图） */
+export async function fetchImageCaptcha(): Promise<ImageCaptcha> {
+  const res = await request<AjaxResult & Record<string, any>>({
+    url: '/captchaImage',
+    method: 'GET',
+    auth: false
+  })
+  const uuid = (res.uuid || res.data?.uuid) as string
+  const img = (res.img || res.data?.img) as string
+  if (!uuid || !img) throw new Error('图形验证码获取失败')
+  return { uuid, img }
+}
+
+/**
+ * 手机号+密码+图形验证码登录：POST /loginByPassword。
+ * 后端使用 @RequestParam，必须用 query / 表单，不能 JSON。
+ */
+export async function loginByPassword(
+  phoneNumber: string,
+  password: string,
+  code: string,
+  uuid: string
+): Promise<LoginResult> {
+  const res = await request<AjaxResult & LoginResult>({
+    url: '/loginByPassword',
+    method: 'POST',
+    query: { phoneNumber, password, code, uuid },
+    auth: false
+  })
+  if (!res.token) {
+    throw new Error(res.msg || '登录失败：请检查账号、密码或验证码')
+  }
+  return { token: res.token, rsa_public_key: res.rsa_public_key }
+}
+
 /** 用户信息：GET /getInfo */
 export async function getInfo(): Promise<UserProfile> {
   if (isMockEnabled()) {

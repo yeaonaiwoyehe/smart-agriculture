@@ -42,6 +42,9 @@
         <el-option v-for="d in summary?.districts ?? []" :key="d" :label="d" :value="d" />
       </el-select>
       <div class="grow" />
+      <span class="filter-hint">已选 {{ selectedRows.length }} 块</span>
+      <el-button :disabled="selectedRows.length !== 1" @click="batchSplit">拆分</el-button>
+      <el-button :disabled="selectedRows.length !== 2" @click="batchMerge">合并</el-button>
     </div>
 
     <div v-if="!blocked" class="land-grid">
@@ -130,6 +133,7 @@
       </PanelCard>
     </div>
 
+    <div ref="groupsAnchor" aria-hidden="true"></div>
     <PanelCard
       v-if="!blocked"
       class="mt-3"
@@ -222,12 +226,16 @@
       </template>
     </el-dialog>
 
+    <LandSplitDialog v-if="splitTarget" :land="splitTarget" @close="splitTarget = null" @saved="onSplitSaved" />
+    <LandMergeDialog v-if="mergeTargets" :lands="mergeTargets" @close="mergeTargets = null" @saved="onMergeSaved" />
+
     <el-drawer v-model="detailVisible" title="地块详情" :size="640" destroy-on-close>
-      <div v-if="detail" v-loading="detailLoading">
+      <div v-if="detail">
         <div class="detail-head">
           <div style="min-width: 0">
             <div class="detail-title">{{ detail.name }}</div>
-            <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.address || '地址未填写' }} · 当前版本 {{ detail.version || '—' }}</div>
+            <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.address || '地址未填写' }} · {{ detail.village || '—' }} · 当前版本 {{ detail.version || '—' }}</div>
+            <div v-if="detailLoading" class="hint" role="status">补充信息加载中…</div>
           </div>
           <StatusTag v-if="detail.status" :status="detail.status" />
           <span v-if="detail.demo" class="tag">模拟地块</span>
@@ -248,19 +256,23 @@
           <div class="detail-field"><div class="detail-label">分组归属</div><div class="detail-value">{{ detailGroupText }}</div></div>
         </div>
 
-        <div v-if="detail.image && (!detail.demo || detail.raw.image)" class="detail-photo mt-3">
+        <div v-if="detail.image" class="detail-photo mt-3">
           <el-image
             :src="detail.image"
             :preview-src-list="[detail.image]"
             fit="cover"
             style="width: 100%; height: 170px; border-radius: 10px"
           >
-            <template #error><div class="photo-fallback">地块实拍图暂不可用</div></template>
+            <template #error><div class="photo-fallback">照片加载失败</div></template>
           </el-image>
           <div class="photo-caption">
             <el-icon><Picture /></el-icon>
-            <span>示意图 · 后端暂未提供地块实拍影像</span>
+            <span>地块实拍照片</span>
           </div>
+        </div>
+        <div v-else-if="!detailLoading" class="photo-caption mt-3">
+          <el-icon><Picture /></el-icon>
+          <span>暂无实拍照片</span>
         </div>
 
         <FarmMap
@@ -287,28 +299,45 @@
             </div>
           </el-tab-pane>
           <el-tab-pane label="历史版本" name="history">
-            <div class="empty" style="line-height: 1.9; text-align: left">
-              后端暂无可直接展示的「地块版本历史」页面数据：GET /landPlot/history 返回的是当前账号名下「已删除地块」列表（按更新时间倒序），
-              不含版本号、操作人与变更内容，与版本历史语义不同，因此未用于本页签。
-              <br />
-              GET /landPlot/remeasure 可返回该地块的历史快照（Elasticsearch 索引 land_plot），但该接口依赖 Elasticsearch，
-              当前环境 9200 端口无响应，接口不可用，本轮未接入。
+            <div v-if="mergeHistoryLoading" class="empty" role="status">合并来源加载中…</div>
+            <el-alert v-else-if="mergeHistoryError" :title="mergeHistoryError" type="error" :closable="false" />
+            <el-table v-else-if="mergeHistory.length" :data="mergeHistory" size="small">
+              <el-table-column label="合并前地块" min-width="130">
+                <template #default="{ row }">{{ row.snapshot.land_name }}</template>
+              </el-table-column>
+              <el-table-column label="原编码" min-width="150">
+                <template #default="{ row }">{{ row.snapshot.plot_code || row.sourceId }}</template>
+              </el-table-column>
+              <el-table-column prop="createdAt" label="合并时间" min-width="150" />
+            </el-table>
+            <el-timeline>
+              <el-timeline-item v-for="h in (detail.history || [])" :key="h.version" :timestamp="h.at" placement="top">
+                <div class="strong" style="font-size: 12.5px">{{ h.version }} · {{ h.user }}</div>
+                <div class="hint" style="font-size: 11.5px">{{ h.note }}</div>
+              </el-timeline-item>
+            </el-timeline>
+            <div v-if="!mergeHistoryLoading && !mergeHistoryError && !mergeHistory.length && !(detail.history || []).length" class="empty" style="line-height: 1.9; text-align: left">
+              暂无可展示的版本记录。GET /landPlot/history 返回的是已删除地块列表（非版本历史），GET /landPlot/remeasure 依赖 Elasticsearch（当前不可用），均未接入。
             </div>
           </el-tab-pane>
-          <el-tab-pane label="作业记录" name="orders">
-            <!-- S14.53C-6D：作业记录数据源为有效轨迹接口（hasPermi 门禁但无片区数据范围），
-                 仅管理员可加载；team_leader 显示明确暂不可用，不展示全量作业单 -->
+          <el-tab-pane label="作业记录" name="orders" lazy>
+            <!-- S14.53C-6D：作业记录数据源无片区数据范围，仅管理员加载；team_leader 显示明确暂不可用 -->
             <template v-if="adminUser">
-              <el-table v-if="landOrders.length" :data="landOrders" size="small">
+              <el-alert v-if="landOrdersError" :title="landOrdersError" :closable="false" type="error" show-icon />
+              <div v-else-if="landOrdersLoading" class="empty" role="status">作业记录加载中…</div>
+              <el-table v-else-if="landOrders.length" :data="landOrders" size="small">
                 <el-table-column prop="id" label="作业单号" width="132" />
                 <el-table-column label="作业面积" width="86">
-                  <template #default="{ row }"><span class="num">{{ row.effectiveArea }} 亩</span></template>
+                  <template #default="{ row }"><span class="num">{{ row.effectiveArea == null ? '—' : row.effectiveArea + ' 亩' }}</span></template>
                 </el-table-column>
+                <el-table-column prop="operatorName" label="农机手" min-width="76" />
                 <el-table-column label="状态" width="76">
                   <template #default="{ row }"><StatusTag :status="row.status" /></template>
                 </el-table-column>
               </el-table>
               <div v-else class="empty">该地块暂无作业记录</div>
+              <el-pagination v-if="landOrdersTotal > landOrdersPageSize" v-model:current-page="landOrdersPage"
+                :page-size="landOrdersPageSize" :total="landOrdersTotal" layout="prev, pager, next" small />
             </template>
             <div v-else class="empty">作业记录暂不可用：数据源接口未提供片区数据范围，无法确认记录归属，不加载展示。</div>
           </el-tab-pane>
@@ -403,11 +432,12 @@ import {
   getLandLedgerSummary,
   listLandsForMap,
   getLand,
-  listWorkorders,
+  getPlotWorkOrders,
   importLands,
   createLand,
   updateLand,
   removeLand,
+  getLandMergeSources,
   checkLandBoundary,
   listLandGroups,
   listLandGroupAssignments
@@ -420,6 +450,8 @@ import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
+import LandSplitDialog from './LandSplitDialog.vue'
+import LandMergeDialog from './LandMergeDialog.vue'
 import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const lands = ref([])
@@ -456,11 +488,27 @@ const tlUser = computed(() => isTeamLeader())
 // blocked：完全拒绝加载与展示（finance + 未识别角色）
 const blocked = computed(() => !adminUser.value && !tlUser.value)
 
+// 地块拆分/合并（develop 新增功能）
+const selectedRows = ref([])
+const splitTarget = ref(null)
+const mergeTargets = ref(null)
+
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
 const detailTab = ref('base')
+const mergeHistory = ref([])
+const mergeHistoryLoading = ref(false)
+const mergeHistoryError = ref('')
+let mergeHistoryRequest = 0
 const landOrders = ref([])
+const landOrdersTotal = ref(0)
+const landOrdersPage = ref(1)
+const landOrdersPageSize = 20
+const landOrdersLoading = ref(false)
+const landOrdersError = ref('')
+let detailRequest = 0
+let landOrdersRequest = 0
 
 const importVisible = ref(false)
 const importing = ref(false)
@@ -477,8 +525,11 @@ const agentVisible = ref(false)
  * 以上均失败即抛错展示真实原因，不做兜底假数据。
  */
 const groupType = ref('VILLAGE')
+const groupsAnchor = ref(null)
+let groupsObserver
+let groupsRequest = 0
 const groups = ref([])
-const groupsLoading = ref(false)
+const groupsLoading = ref(true)
 const groupsError = ref('')
 const groupsAvailable = ref(true)
 const detailGroupText = ref('—')
@@ -497,18 +548,22 @@ const boundaryForm = reactive({ plotId: '', landName: '', longitude: '', latitud
 
 async function loadGroups() {
   if (blocked.value) return // S14.53C-6D：finance/未识别角色零请求
+  groupsObserver?.disconnect()
+  const request = ++groupsRequest
   groupsLoading.value = true
   groupsError.value = ''
   try {
     const res = await listLandGroups(groupType.value)
+    if (request !== groupsRequest) return
     groupsAvailable.value = res.available
     groups.value = res.groups
   } catch (e) {
+    if (request !== groupsRequest) return
     groups.value = []
     groupsAvailable.value = false
     groupsError.value = e?.message || '未知错误'
   } finally {
-    groupsLoading.value = false
+    if (request === groupsRequest) groupsLoading.value = false
   }
 }
 
@@ -822,7 +877,14 @@ function loadLands() {
 onMounted(() => {
   if (blocked.value) return // S14.53C-6D：finance/未识别角色不发起任何地块请求
   loadLands()
-  loadGroups()
+  if (typeof IntersectionObserver === 'undefined' || !groupsAnchor.value) {
+    loadGroups()
+    return
+  }
+  groupsObserver = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) loadGroups()
+  }, { rootMargin: '200px' })
+  groupsObserver.observe(groupsAnchor.value)
 })
 
 watch([keyword, district], () => {
@@ -845,6 +907,11 @@ onBeforeUnmount(() => {
   pageRequest++
   summaryRequest++
   mapRequest++
+  groupsObserver?.disconnect()
+  groupsRequest++
+  detailRequest++
+  landOrdersRequest++
+  mergeHistoryRequest++
 })
 
 function onMapSelect(land) {
@@ -856,12 +923,27 @@ function onRowClick(row) {
 
 async function openDetail(row) {
   if (!row) return
+  const request = ++detailRequest
+  landOrdersRequest++
+  mergeHistoryRequest++
+  mergeHistory.value = []
+  mergeHistoryLoading.value = false
+  mergeHistoryError.value = ''
   selectedLandId.value = row.id
   detailTab.value = 'base'
+  detail.value = row
   detailVisible.value = true
   detailLoading.value = true
+  detailGroupText.value = '加载中…'
+  landOrders.value = []
+  landOrdersTotal.value = 0
+  landOrdersPage.value = 1
+  landOrdersLoading.value = false
+  landOrdersError.value = ''
+  loadDetailGroup(row.id, request)
   try {
     const loaded = await getLand(row.id)
+    if (request !== detailRequest) return
     detail.value = {
       ...loaded,
       code: row.code || loaded.code,
@@ -873,43 +955,71 @@ async function openDetail(row) {
       demo: row.demo
     }
   } catch (e) {
-    detail.value = null
-    landOrders.value = []
-    detailLoading.value = false
-    ElMessage.error(`地块详情加载失败：${e.message}`)
-    return
-  }
-  // 分组归属来自真实接口；失败时明确显示“—”，不用地址文本推算
-  // S14.54B：接口同时返回行政村与片区两类记录，按 groupType 分别取值，不再取数组第一条
-  detailGroupText.value = '加载中…'
-  try {
-    const assignments = await listLandGroupAssignments([row.id])
-    const fmtAssignment = (a) => (a ? `${a.groupName}（${a.groupCode}）` : '未归组')
-    const village = assignments.find((a) => a.groupType === 'VILLAGE')
-    const region = assignments.find((a) => a.groupType === 'REGION')
-    detailGroupText.value = `行政村：${fmtAssignment(village)}；片区：${fmtAssignment(region)}`
-  } catch (e) {
-    detailGroupText.value = '—'
-    ElMessage.warning(`地块分组归属加载失败：${e.message}`)
-  }
-  // 关联作业单是辅助数据：失败时明确提示，不能显示成“没有关联作业单”。
-  // S14.53C-6D：作业记录数据源（有效轨迹接口）无片区数据范围，仅管理员加载；
-  // team_leader 在页签中看到明确的“暂不可用”提示（见模板），不发起全量请求。
-  if (!adminUser.value) {
-    landOrders.value = []
-    detailLoading.value = false
-    return
-  }
-  try {
-    const orders = await listWorkorders()
-    landOrders.value = orders.filter((w) => w.landId === row.id)
-  } catch (e) {
-    landOrders.value = []
-    ElMessage.warning(`关联作业单加载失败（不影响地块基本信息）：${e.message}`)
+    // fail-closed：详情主请求失败即清空，不展示半份数据（保留 HEAD 语义）
+    if (request === detailRequest) {
+      detail.value = null
+      landOrders.value = []
+      ElMessage.error(`地块详情加载失败：${e.message}`)
+    }
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
   }
 }
+
+async function loadDetailGroup(id, request) {
+  try {
+    const [assignment] = await listLandGroupAssignments([id])
+    if (request !== detailRequest) return
+    detailGroupText.value = assignment ? `${assignment.groupName}（${assignment.groupCode}）` : '未归组'
+  } catch (e) {
+    if (request === detailRequest) detailGroupText.value = '分组加载失败'
+  }
+}
+
+async function loadLandOrders() {
+  const id = detail.value?.id
+  if (!id || !detailVisible.value || detailTab.value !== 'orders') return
+  const request = ++landOrdersRequest
+  landOrdersLoading.value = true
+  landOrdersError.value = ''
+  try {
+    const { rows, total } = await getPlotWorkOrders(id, landOrdersPage.value, landOrdersPageSize)
+    if (request !== landOrdersRequest) return
+    landOrders.value = rows
+    landOrdersTotal.value = total
+  } catch (e) {
+    if (request !== landOrdersRequest) return
+    landOrders.value = []
+    landOrdersError.value = `作业记录加载失败：${e.message}`
+  } finally {
+    if (request === landOrdersRequest) landOrdersLoading.value = false
+  }
+}
+
+async function loadMergeHistory() {
+  if (!detailVisible.value || detailTab.value !== 'history') return
+  if (!detail.value?.id) return
+  const request = ++mergeHistoryRequest
+  mergeHistoryLoading.value = true
+  mergeHistoryError.value = ''
+  try {
+    const sources = await getLandMergeSources(detail.value.id)
+    if (request === mergeHistoryRequest) mergeHistory.value = sources
+  } catch (failure) {
+    if (request === mergeHistoryRequest) mergeHistoryError.value = failure.message || '合并来源加载失败'
+  } finally {
+    if (request === mergeHistoryRequest) mergeHistoryLoading.value = false
+  }
+}
+watch(detailTab, loadMergeHistory)
+watch([detailTab, landOrdersPage], loadLandOrders)
+watch(detailVisible, visible => {
+  if (!visible) {
+    detailRequest++
+    landOrdersRequest++
+    mergeHistoryRequest++
+  }
+}, { flush: 'sync' })
 
 async function copyCode() {
   if (!detail.value) return
@@ -921,6 +1031,51 @@ async function copyCode() {
     ElMessage.warning('复制失败，请手动选择编码')
   }
 }
+
+function batchSplit() {
+  if (selectedRows.value.length === 1) splitTarget.value = selectedRows.value[0]
+}
+
+async function onSplitSaved(result) {
+  splitTarget.value = null
+  detailVisible.value = false
+  ElMessage.success(`已保存 2 个子地块 · ${result.children.map(child => child.code).join('、')}`)
+  selectedRows.value = []
+  await loadLands()
+}
+
+function batchMerge() {
+  if (selectedRows.value.length === 2) mergeTargets.value = [...selectedRows.value]
+}
+
+async function onMergeSaved(result) {
+  mergeTargets.value = null
+  detailVisible.value = false
+  ElMessage.success(`已保存合并地块 · ${result.code}`)
+  selectedRows.value = []
+  await loadLands()
+}
+
+function splitCurrent() {
+  if (detail.value) splitTarget.value = detail.value
+}
+
+function mergeCurrent() {
+  if (!detail.value) return
+  const others = selectedRows.value.filter((r) => r.id !== detail.value.id)
+  if (others.length !== 1) {
+    ElMessage.warning('请在列表中勾选另一块相邻地块')
+    return
+  }
+  mergeTargets.value = [detail.value, others[0]]
+}
+
+async function adjustBoundary() {
+  // 后端 LandPlotController 没有“单地块边界微调”接口：
+  // 导入接口只接受完整矢量文件（整文件预检/导入），不能用于就地微调，因此这里明确提示而不伪造成功。
+  ElMessage.warning('边界微调：后端暂未提供该接口（现有导入接口仅支持整份矢量文件导入）')
+}
+
 
 function pickFile() {
   if (fileInput.value) fileInput.value.value = ''

@@ -9,6 +9,8 @@
 -- ----------------------------------------------------------------------------
 -- 1. 地块表 land_plot（含空间边界与中心点）
 -- ----------------------------------------------------------------------------
+DROP TABLE IF EXISTS public.land_plot_merge_source;
+DROP TABLE IF EXISTS public.land_plot_split;
 DROP TABLE IF EXISTS public.land_plot CASCADE;
 CREATE TABLE public.land_plot (
     id                 bigint        NOT NULL,
@@ -32,6 +34,25 @@ CREATE TABLE public.land_plot (
 COMMENT ON TABLE  public.land_plot IS '地块表';
 COMMENT ON COLUMN public.land_plot.boundary IS '地块边界多边形，WGS84(4326)';
 COMMENT ON COLUMN public.land_plot.center_point IS '地块中心点，WGS84(4326)';
+
+CREATE TABLE public.land_plot_split (
+    parent_id bigint PRIMARY KEY REFERENCES public.land_plot(id),
+    first_id bigint NOT NULL UNIQUE REFERENCES public.land_plot(id),
+    second_id bigint NOT NULL UNIQUE REFERENCES public.land_plot(id),
+    created_by varchar(64) NOT NULL,
+    created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (parent_id <> first_id AND parent_id <> second_id AND first_id <> second_id)
+);
+
+CREATE TABLE public.land_plot_merge_source (
+    source_id bigint PRIMARY KEY REFERENCES public.land_plot(id),
+    merged_id bigint NOT NULL REFERENCES public.land_plot(id),
+    source_snapshot jsonb NOT NULL,
+    created_by varchar(64) NOT NULL,
+    created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (source_id <> merged_id)
+);
+CREATE INDEX ix_land_plot_merge_result ON public.land_plot_merge_source(merged_id);
 
 -- ----------------------------------------------------------------------------
 -- 2. 地块无用区域表 land_plot_exclude
@@ -264,9 +285,12 @@ CREATE TABLE public.trajectory_info (
     trajectory_img     varchar(500),
     plot_id            bigint,
     area               numeric(12, 2),
+    reported_area      numeric(12, 2),
     CONSTRAINT pk_trajectory_info PRIMARY KEY (trajectory_info_id)
 );
 COMMENT ON TABLE public.trajectory_info IS '轨迹信息表';
+COMMENT ON COLUMN public.trajectory_info.area IS '平台按轨迹核算的 GPS 实际有效覆盖面积（亩），归档时回填';
+COMMENT ON COLUMN public.trajectory_info.reported_area IS '农户/终端上报的作业面积（亩），用于和 GPS 实际面积核算差异率';
 
 -- ----------------------------------------------------------------------------
 -- 19. 轨迹点集表 trajectory_points（点集以多边形存储）
@@ -437,3 +461,22 @@ CREATE INDEX idx_traj_info_plot          ON public.trajectory_info (plot_id);
 CREATE INDEX idx_traj_exclude_info       ON public.trajectory_exclude (trajectory_info_id);
 CREATE INDEX idx_feedback_label_feedback ON public.sys_feedback_label (feedback_id);
 CREATE INDEX idx_change_log_release      ON public.sys_change_log (release_note_id);
+
+-- ============================================================================
+-- B-18 制度文档知识表：RAG 知识库源文档（切片后写入 ES 索引 agri_knowledge）
+-- ============================================================================
+CREATE TABLE public.kb_document (
+    doc_id       varchar(24)  NOT NULL,
+    title        varchar(500) NOT NULL,
+    category     varchar(64)  NOT NULL,
+    source       varchar(128) NOT NULL,
+    content      text         NOT NULL,
+    sort_order   integer      NOT NULL DEFAULT 0,
+    enabled      smallint     NOT NULL DEFAULT 1,
+    created_time timestamp    NOT NULL DEFAULT now(),
+    updated_time timestamp    NOT NULL DEFAULT now(),
+    CONSTRAINT pk_kb_document PRIMARY KEY (doc_id)
+);
+COMMENT ON TABLE public.kb_document IS 'B-18 制度文档知识表：RAG 知识库源文档';
+CREATE INDEX idx_kb_document_category ON public.kb_document (category);
+CREATE INDEX idx_kb_document_enabled  ON public.kb_document (enabled, sort_order);

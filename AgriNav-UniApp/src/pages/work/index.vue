@@ -443,6 +443,15 @@ function openResultDetail() {
 </template>
 
 <style scoped>
+/* 结果弹层固定在屏幕底部，不随页面滚动偏移（页面变长时也不会被顶到上方只露半截） */
+.backdrop {
+  position: fixed;
+}
+
+.sheet {
+  position: fixed;
+}
+
 .real-notice {
   margin: 20rpx 32rpx 0;
   padding: 20rpx 24rpx;

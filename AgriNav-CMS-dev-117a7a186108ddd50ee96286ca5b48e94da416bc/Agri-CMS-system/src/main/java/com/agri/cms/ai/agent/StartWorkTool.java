@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -27,6 +28,7 @@ public class StartWorkTool implements AgentTool {
     private static final String WORK_NO = "work_no";
     private static final String WORK_TYPE = "work_type";
     private static final String WIDTH = "width";
+    private static final String REPORTED_AREA = "reported_area";
     private static final String LONGITUDE = "longitude";
     private static final String LATITUDE = "latitude";
 
@@ -48,7 +50,7 @@ public class StartWorkTool implements AgentTool {
 
     @Override
     public String description() {
-        return "开始一项作业并生成作业单号。需要作业类型 work_type（4001-4006），地块可通过 plot_id（数字地块编号）或 work_no（农活/工单编号，如 F005）二选一提供，可选幅宽 width（厘米），用户未提供时默认按 200 厘米处理，可选当前定位经纬度。当用户说开始作业、开始干活、下地干活时调用。";
+        return "开始一项作业并生成作业单号。需要作业类型 work_type（4001-4006），地块可通过 plot_id（数字地块编号）或 work_no（农活/工单编号，如 F005）二选一提供，可选幅宽 width（厘米，未提供时默认 200 厘米）、农户/终端上报面积 reported_area（亩，用于和 GPS 实际面积核算差异率）与当前定位经纬度。当用户说开始作业、开始干活、下地干活时调用。";
     }
 
     @Override
@@ -83,6 +85,11 @@ public class StartWorkTool implements AgentTool {
         width.put("type", "integer");
         width.put("description", "作业幅宽（厘米，可选；用户未提供时默认 200 厘米）");
         properties.set(WIDTH, width);
+
+        ObjectNode reportedArea = objectMapper.createObjectNode();
+        reportedArea.put("type", "number");
+        reportedArea.put("description", "农户/终端上报的作业面积（亩，可选，用于和 GPS 实际面积核算差异率）");
+        properties.set(REPORTED_AREA, reportedArea);
 
         ObjectNode longitude = objectMapper.createObjectNode();
         longitude.put("type", "number");
@@ -152,6 +159,32 @@ public class StartWorkTool implements AgentTool {
         };
     }
 
+    /**
+     * 确认卡片结构化数据：地块、类型、幅宽（默认 200），前端据此渲染可编辑的小卡片。
+     */
+    @Override
+    public Map<String, Object> buildConfirmDetail(Map<String, Object> arguments) {
+        Long plotId = ToolArgs.toLong(ToolArgs.get(arguments, PLOT_ID));
+        String workNo = ToolArgs.toText(ToolArgs.get(arguments, WORK_NO));
+        Long workType = ToolArgs.toLong(ToolArgs.get(arguments, WORK_TYPE));
+        Integer width = ToolArgs.toInt(ToolArgs.get(arguments, WIDTH));
+        if (width == null || width <= 0) {
+            width = DEFAULT_WIDTH;
+        }
+        if (plotId == null && workNo != null && !workNo.isBlank()) {
+            plotId = workOrderService.resolvePlotIdByWorkNo(workNo);
+        }
+        Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("type", "start_work");
+        detail.put("plotId", plotId);
+        detail.put("workNo", workNo);
+        detail.put("plotName", plotId == null ? null : workOrderService.plotName(plotId));
+        detail.put("workTypeName", workTypeName(workType));
+        detail.put("width", width);
+        detail.put("widthDefault", DEFAULT_WIDTH);
+        return detail;
+    }
+
     @Override
     public ToolResult execute(Map<String, Object> arguments) {
         Long userId = SecurityUtils.getUserId();
@@ -165,6 +198,8 @@ public class StartWorkTool implements AgentTool {
         if (width == null || width <= 0) {
             width = DEFAULT_WIDTH;
         }
+        Double reportedAreaRaw = ToolArgs.toDouble(ToolArgs.get(arguments, REPORTED_AREA));
+        BigDecimal reportedArea = reportedAreaRaw == null ? null : BigDecimal.valueOf(reportedAreaRaw);
         Double longitude = ToolArgs.toDouble(ToolArgs.get(arguments, LONGITUDE));
         Double latitude = ToolArgs.toDouble(ToolArgs.get(arguments, LATITUDE));
 
@@ -177,7 +212,7 @@ public class StartWorkTool implements AgentTool {
         }
 
         WorkOrderResult result = workOrderService.startWork(
-                plotId, workType, width, longitude, latitude,
+                plotId, workType, width, reportedArea, longitude, latitude,
                 String.valueOf(userId), userName);
 
         if (!result.success()) {

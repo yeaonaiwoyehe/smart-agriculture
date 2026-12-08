@@ -308,7 +308,7 @@ async function runAnomaly(steps, mark, tool, message) {
   const a = order.anomalies || []
   const show = (v, unit = '') => (v === null || v === undefined || v === '' ? '暂无数据' : `${v}${unit}`)
   const diff = order.diffRate === null || order.diffRate === undefined ? null : `${order.diffRate}%`
-  const content = `轨迹 <b>${order.id}</b>（作业地点 ${order.location || '未填写'}）GPS 轨迹面积 <b>${show(order.gpsArea, ' 亩')}</b>，有效作业面积 <b>${show(order.effectiveArea, ' 亩')}</b>，差异率 <b>${show(diff)}</b>。<br/>` +
+  const content = `轨迹 <b>${order.id}</b>（作业地点 ${order.location || '未填写'}）上报面积 <b>${show(order.reportedArea, ' 亩')}</b>，GPS 轨迹面积 <b>${show(order.gpsArea, ' 亩')}</b>，有效作业面积 <b>${show(order.effectiveArea, ' 亩')}</b>，差异率 <b>${show(diff)}</b>。<br/>` +
     (a.length
       ? `后端返回 ${a.length} 处异常判定：<br/>${a.map((x) => `· <b>${x.type}</b>｜${x.at}（第 ${x.point} 个轨迹点）：${x.desc}`).join('<br/>')}`
       : '后端当前<b>未返回异常判定结果</b>，因此无法认定“无异常”；以上仅为轨迹面积与有效面积的原始对比，不做模型估算。')
@@ -320,8 +320,8 @@ async function runAnomaly(steps, mark, tool, message) {
       table: {
         columns: ['指标', '数值'],
         rows: [
-          ['GPS 轨迹面积', show(order.gpsArea, ' 亩')],
-          ['有效作业面积', show(order.effectiveArea, ' 亩')],
+          ['上报面积', show(order.reportedArea, ' 亩')],
+          ['GPS 实际面积', show(order.effectiveArea, ' 亩')],
           ['面积差异率', show(diff)],
           ['轨迹点数', show(order.pointCount, ' 点')],
           ['异常判定', a.length ? `${a.length} 处` : '后端未返回']

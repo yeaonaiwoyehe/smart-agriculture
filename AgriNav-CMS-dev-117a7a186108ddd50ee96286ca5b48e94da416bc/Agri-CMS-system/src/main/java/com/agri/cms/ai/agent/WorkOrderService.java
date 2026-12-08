@@ -15,7 +15,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -76,16 +78,19 @@ public class WorkOrderService {
     /**
      * 开始作业：创建作业单。
      *
-     * @param plotId     地块 ID（必填）
-     * @param workTypeId 作业类型 ID（work 表 4001-4006，必填）
-     * @param width      作业幅宽（厘米，可选）
-     * @param longitude  开始定位经度（可选）
-     * @param latitude   开始定位纬度（可选）
-     * @param userId     当前用户 ID
-     * @param userName   当前登录账号（手机号）
+     * @param plotId       地块 ID（必填）
+     * @param workTypeId   作业类型 ID（work 表 4001-4006，必填）
+     * @param width        作业幅宽（厘米，可选）
+     * @param reportedAreaMu 农户/终端上报的作业面积（亩，可选；用于和 GPS 实际面积算差异率）
+     * @param longitude    开始定位经度（可选）
+     * @param latitude     开始定位纬度（可选）
+     * @param userId       当前用户 ID
+     * @param userName     当前登录账号（手机号）
      * @return 作业单结果
      */
+    @Transactional(rollbackFor = Exception.class)
     public WorkOrderResult startWork(Long plotId, Long workTypeId, Integer width,
+                                     BigDecimal reportedAreaMu,
                                      Double longitude, Double latitude,
                                      String userId, String userName) {
         String invalidPosition=validatePosition(longitude,latitude);
@@ -96,9 +101,12 @@ public class WorkOrderService {
         if (workTypeId == null) {
             return fail(null, "开始作业需要指定作业类型（如耕地、播种、植保等）。");
         }
+        if (reportedAreaMu != null && reportedAreaMu.signum() < 0) {
+            return fail(null, "上报作业面积不能为负数，请核对后再开始作业。");
+        }
 
         // 校验地块
-        LandPlot plot = landPlotMapper.selectById(plotId);
+        LandPlot plot = landPlotMapper.lockForWork(plotId);
         if (plot == null || plot.getIsDeleted() == 1) {
             return fail(null, "未找到编号为 " + plotId + " 的地块，请核对后再试。");
         }
@@ -135,6 +143,7 @@ public class WorkOrderService {
         info.setStartTime(now);
         info.setPlotId(plotId);
         info.setArea(null); // 面积待轨迹核算，不估算
+        info.setReportedArea(reportedAreaMu == null ? null : reportedAreaMu.stripTrailingZeros());
         trajectoryInfoMapper.insert(info);
 
         String receiptNo = receiptGenerator.next();
@@ -298,10 +307,25 @@ public class WorkOrderService {
                     info.getStartTime() == null ? null : info.getStartTime().format(DT_FMT),
                     info.getEndTime() == null ? null : info.getEndTime().format(DT_FMT),
                     info.getArea(),
+                    info.getReportedArea(),
+                    diffRate(info.getReportedArea(), info.getArea()),
                     areaPending
             ));
         }
         return cards;
+    }
+
+    /**
+     * 面积差异率（百分数）：(上报面积 - GPS 实际面积) / 上报面积 * 100。
+     * 上报面积为空或 ≤0 时返回 null，由上层标注"—"，不估算、不兜底成 0。
+     */
+    private static BigDecimal diffRate(BigDecimal reported, BigDecimal effective) {
+        if (reported == null || reported.signum() <= 0 || effective == null) {
+            return null;
+        }
+        return reported.subtract(effective)
+                .divide(reported, 4, java.math.RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(100));
     }
 
     /**

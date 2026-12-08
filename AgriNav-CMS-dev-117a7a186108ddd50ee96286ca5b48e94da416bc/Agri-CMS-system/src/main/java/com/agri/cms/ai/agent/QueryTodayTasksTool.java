@@ -75,6 +75,14 @@ public class QueryTodayTasksTool implements AgentTool {
         return false;
     }
 
+    /**
+     * 任务清单固定由工具输出，保证 App 端始终按卡片样式渲染，不受模型改写影响。
+     */
+    @Override
+    public boolean usesRawResult() {
+        return true;
+    }
+
     @Override
     public ToolResult execute(Map<String, Object> arguments) {
         Long userId = SecurityUtils.getUserId();
@@ -86,13 +94,73 @@ public class QueryTodayTasksTool implements AgentTool {
         TaskQueryResult result = taskQueryService.queryTasks(
                 String.valueOf(userId), longitude, latitude);
 
-        try {
-            String json = objectMapper.writeValueAsString(result);
-            return ToolResult.ok(json);
-        } catch (Exception e) {
-            log.error("[A-11] 序列化任务查询结果失败", e);
-            return ToolResult.fail("任务结果整理失败，请稍后再试。");
+        return ToolResult.ok(render(result));
+    }
+
+    /**
+     * 只输出卡片条目，不再附加「今天没有可接的新任务」等说明文字，
+     * 让 App 端的回复样式与任务卡片保持一致（编号、名称、地块、面积、单价、金额、截止）。
+     */
+    private String render(TaskQueryResult result) {
+        List<TaskCard> available = result.availableTasks() == null ? List.of() : result.availableTasks();
+        List<TaskCard> mine = result.myTasks() == null ? List.of() : result.myTasks();
+        if (available.isEmpty() && mine.isEmpty()) {
+            return "今天没有可接的新任务，你名下也没有进行中的任务。";
         }
+
+        StringBuilder sb = new StringBuilder();
+        appendCards(sb, available, "可接单");
+        appendCards(sb, mine, "已认领");
+        return sb.toString().trim();
+    }
+
+    private void appendCards(StringBuilder sb, List<TaskCard> cards, String defaultStatus) {
+        for (TaskCard card : cards) {
+            sb.append("- **").append(card.farmWorkId()).append("** ")
+                    .append(card.workName() == null ? "作业任务" : card.workName());
+            if (card.workTypeName() != null && !card.workTypeName().isBlank()) {
+                sb.append("（").append(card.workTypeName()).append("）");
+            }
+            sb.append('\n');
+
+            if (card.landPlotName() != null && !card.landPlotName().isBlank()) {
+                sb.append("  - 地块：").append(card.landPlotName());
+                if (card.landAddress() != null && !card.landAddress().isBlank()) {
+                    sb.append("（").append(card.landAddress()).append("）");
+                }
+                sb.append('\n');
+            }
+            if (card.area() != null) {
+                sb.append("  - 面积：").append(plain(card.area())).append(" 亩\n");
+            }
+            if (card.unitPrice() != null) {
+                sb.append("  - 单价：").append(plain(card.unitPrice())).append(" 元/亩\n");
+            }
+            if (card.estimatedAmount() != null) {
+                sb.append("  - 预计金额：").append(plain(card.estimatedAmount())).append(" 元\n");
+            }
+            if (card.endTime() != null && !card.endTime().isBlank()) {
+                sb.append("  - 截止时间：").append(shortTime(card.endTime())).append('\n');
+            }
+            if (card.distanceMeters() != null) {
+                sb.append("  - 距离：")
+                        .append(card.distanceMeters() >= 1000
+                                ? String.format("%.1f 公里", card.distanceMeters() / 1000)
+                                : Math.round(card.distanceMeters()) + " 米")
+                        .append('\n');
+            }
+            sb.append("  - 状态：").append(card.claimedByMe() ? "已认领" : defaultStatus).append("\n\n");
+        }
+    }
+
+    /** 去掉小数末尾多余的 0（60.00 → 60，38.50 → 38.5） */
+    private String plain(java.math.BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
+    }
+
+    /** 截止时间只保留到分钟（去掉秒） */
+    private String shortTime(String time) {
+        return time.length() > 16 ? time.substring(0, 16) : time;
     }
 
     /**

@@ -80,6 +80,11 @@ async function handleSubmit() {
     toast('请至少填写 5 个字的问题描述')
     return
   }
+  // 真实模式下类型标签必须来自后端字典（dictCode），否则后端无法落库
+  if (realMode && !Number.isFinite(Number(activeType.value))) {
+    toast('反馈类型加载失败，请稍后重试')
+    return
+  }
   const ok = await confirmAction({
     title: '确认提交异常上报',
     content: `类型：${activeLabel.value}\n描述：${content.value.trim()}\n照片：${images.value.length} 张\n\n提交后将生成工单，工作人员会尽快处理。`,
@@ -129,6 +134,28 @@ function feedbackStatusClass(status: FeedbackItem['status']): string {
   if (status === 'resolved') return 'status--ok'
   if (status === 'processing') return 'status--review'
   return 'status--todo'
+}
+
+function ticketIcoName(status: FeedbackItem['status']): string {
+  if (status === 'resolved') return 'check'
+  if (status === 'processing') return 'sync'
+  return 'clock'
+}
+
+function ticketIcoClass(status: FeedbackItem['status']): string {
+  if (status === 'resolved') return 'ticket-ico--ok'
+  if (status === 'processing') return 'ticket-ico--doing'
+  return 'ticket-ico--todo'
+}
+
+function ticketIcoColor(status: FeedbackItem['status']): string {
+  if (status === 'processing') return '#c47a0a'
+  return '#1c6a4f'
+}
+
+/** 展示用缩略工单号（完整 id 仍用于跳转详情） */
+function shortNo(id: string): string {
+  return (id || '').slice(0, 8).toUpperCase()
 }
 
 function scrollToForm() {
@@ -269,19 +296,21 @@ function scrollToForm() {
         class="card ticket"
         @tap="openTicket(ticket.id)"
       >
-        <view class="row-between">
-          <view class="row gap-8">
+        <view class="ticket-ico" :class="ticketIcoClass(ticket.status)">
+          <SfIcon :name="ticketIcoName(ticket.status)" :size="40" :color="ticketIcoColor(ticket.status)" />
+        </view>
+        <view class="grow ticket-main">
+          <view class="row-between">
+            <text class="ticket-type">{{ ticket.typeName || '异常工单' }}</text>
             <text class="status" :class="feedbackStatusClass(ticket.status)">
               {{ FEEDBACK_STATUS_TEXT[ticket.status] }}
             </text>
-            <text class="plot-code">{{ ticket.typeName }}</text>
           </view>
-          <SfIcon name="chevron" :size="30" color="#8d9c91" />
-        </view>
-        <text class="ticket-content">{{ ticket.content }}</text>
-        <view class="ticket-foot">
-          <text>{{ ticket.receiptNo }}</text>
-          <text>{{ relativeTime(ticket.createTime) }}</text>
+          <text class="ticket-content">{{ ticket.content }}</text>
+          <view class="ticket-foot">
+            <text class="ticket-no">NO.{{ shortNo(ticket.id) }}</text>
+            <text>{{ relativeTime(ticket.createTime) }}</text>
+          </view>
         </view>
       </view>
     </view>
@@ -395,16 +424,58 @@ function scrollToForm() {
   color: var(--muted);
 }
 
+.ticket {
+  display: flex;
+  align-items: flex-start;
+  gap: 26rpx;
+  padding: 32rpx 30rpx;
+  margin-bottom: 24rpx;
+}
+
 .ticket:active {
-  transform: scale(0.995);
+  transform: scale(0.99);
+}
+
+.ticket-ico {
+  width: 84rpx;
+  height: 84rpx;
+  border-radius: 26rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-top: 2rpx;
+}
+
+.ticket-ico--todo {
+  background: rgba(28, 106, 79, 0.1);
+}
+
+.ticket-ico--doing {
+  background: rgba(196, 122, 10, 0.14);
+}
+
+.ticket-ico--ok {
+  background: rgba(28, 106, 79, 0.1);
+}
+
+.ticket-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.ticket-type {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .ticket-content {
   display: block;
-  margin-top: 16rpx;
+  margin-top: 14rpx;
   font-size: 27rpx;
   color: var(--ink-2);
-  line-height: 1.6;
+  line-height: 1.7;
   overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
@@ -417,11 +488,16 @@ function scrollToForm() {
   align-items: center;
   justify-content: space-between;
   gap: 20rpx;
-  margin-top: 18rpx;
-  padding-top: 16rpx;
+  margin-top: 22rpx;
+  padding-top: 18rpx;
   border-top: 2rpx dashed var(--line);
   font-size: 21rpx;
   color: var(--muted);
+}
+
+.ticket-no {
+  letter-spacing: 0.04em;
+  font-weight: 600;
 }
 
 .btn--disabled {

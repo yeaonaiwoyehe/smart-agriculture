@@ -22,6 +22,8 @@ import com.agri.cms.system.domain.vo.LandLedgerDistrict;
 import com.agri.cms.system.domain.vo.LandLedgerRow;
 import com.agri.cms.system.domain.vo.LandPlotVO;
 import com.agri.cms.system.mapper.LandPlotMapper;
+import com.agri.cms.system.mapper.LandPlotSplitMapper;
+import com.agri.cms.system.mapper.LandPlotMergeMapper;
 import com.agri.cms.system.mapper.GeoJsonLandPlotImportMapper;
 import com.agri.cms.system.mapper.EffectivePointBufferMapper;
 import com.agri.cms.system.service.ILandAddressService;
@@ -73,6 +75,10 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     private RedisCache redisCache;
     @Resource
     private LandPlotMapper landPlotMapper;
+    @Resource
+    private LandPlotSplitMapper landPlotSplitMapper;
+    @Resource
+    private LandPlotMergeMapper landPlotMergeMapper;
 
     @Resource
     private GeoJsonLandPlotImportMapper importMapper;
@@ -98,7 +104,7 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
         LoginScope scope = LoginScope.current();
         LambdaQueryWrapper<LandPlot> plotQueryWrapper = new LambdaQueryWrapper<>();
         plotQueryWrapper.eq(LandPlot::getIsDeleted, Constants.NOT_DELETED);
-        if (scope.isFullScope() || scope.isFinance()) {
+        if (scope.isFullScope()) {
             // 全量角色：不加归属条件
         } else if (scope.isTeamLeader()) {
             plotQueryWrapper.eq(LandPlot::getDeptId, scope.getDeptId());
@@ -113,7 +119,7 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     @Override
     public IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district) {
         LoginScope scope = LoginScope.current();
-        boolean fullScope = scope.isFullScope() || scope.isFinance();
+        boolean fullScope = scope.isFullScope();
         Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
         return landPlotMapper.selectLedgerPage(new Page<>(current, size), userId.toString(), keyword, district,
                 importMapper.hasCodeTable(), landPlotMapper.hasDemoProfiles(), fullScope, deptId);
@@ -122,7 +128,7 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     @Override
     public List<LandLedgerDistrict> summarizeLedger(Long userId) {
         LoginScope scope = LoginScope.current();
-        boolean fullScope = scope.isFullScope() || scope.isFinance();
+        boolean fullScope = scope.isFullScope();
         Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
         return landPlotMapper.summarizeLedger(userId.toString(), importMapper.hasCodeTable(),
                 landPlotMapper.hasDemoProfiles(), fullScope, deptId);
@@ -218,6 +224,12 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 .eq(LandPlot::getIsDeleted, Constants.DELETED));
         if(ObjectUtil.isNull(one)){
             throw new LandPlotException(LandPlotConstants.LAND_PLOT_NOT_EXIST_EXCEPTION);
+        }
+        if (landPlotSplitMapper.hasSplitTable() && landPlotSplitMapper.isSplitParent(id)) {
+            throw new LandPlotException("该地块已经拆分，请使用拆分后的子地块");
+        }
+        if (landPlotMergeMapper.hasTable() && landPlotMergeMapper.isMergedSource(id)) {
+            throw new LandPlotException("该地块已经合并，请使用合并后的地块");
         }
         one.setIsDeleted(Constants.NOT_DELETED);
         updateById(one);

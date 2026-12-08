@@ -64,6 +64,23 @@ export const useUserStore = defineStore('user', {
         this.loading = false
       }
     },
+    /** 手机号+密码+图形验证码登录 */
+    async loginByPassword(phoneNumber: string, password: string, code: string, uuid: string) {
+      this.loading = true
+      try {
+        const res = await authApi.loginByPassword(phoneNumber, password, code, uuid)
+        this.token = res.token
+        setToken(res.token)
+        if (res.rsa_public_key) {
+          this.rsaPublicKey = res.rsa_public_key
+          setRsaPublicKey(res.rsa_public_key)
+        }
+        await this.loadProfile()
+        setReadyAt(Date.now())
+      } finally {
+        this.loading = false
+      }
+    },
     async loadProfile() {
       const profile = await authApi.getInfo()
       this.profile = profile

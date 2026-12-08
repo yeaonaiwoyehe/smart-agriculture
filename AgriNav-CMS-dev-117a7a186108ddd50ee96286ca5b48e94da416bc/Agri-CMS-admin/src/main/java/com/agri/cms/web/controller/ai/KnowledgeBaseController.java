@@ -48,18 +48,21 @@ public class KnowledgeBaseController extends BaseController {
 
     @Operation(summary = "知识库统计")
     @GetMapping("/stats")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
     public AjaxResult stats() throws Exception {
         return AjaxResult.success("切片总数", indexService.count());
     }
 
     @Operation(summary = "全部知识切片列表")
     @GetMapping("/list")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
     public AjaxResult list() throws Exception {
         return success(indexService.listAll());
     }
 
     @Operation(summary = "检索测试（返回命中切片）")
     @GetMapping("/search")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
     public AjaxResult search(@RequestParam String question,
                              @RequestParam(defaultValue = "4") Integer topK) {
         List<KnowledgeDocument> docs = retrievalService.retrieve(question, topK);
@@ -68,12 +71,14 @@ public class KnowledgeBaseController extends BaseController {
 
     @Operation(summary = "知识问答测试（检索+生成）")
     @GetMapping("/ask")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
     public AjaxResult ask(@RequestParam String question) {
         return success(knowledgeQaService.answer(question));
     }
 
     @Operation(summary = "常见问题话术列表")
     @GetMapping("/faq/list")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
     public AjaxResult faqList() throws Exception {
         return success(faqIndexService.listAll());
     }

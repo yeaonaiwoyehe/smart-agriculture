@@ -3,14 +3,16 @@ import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import type { FeedbackItem } from '@/types'
-import { fetchFeedbackDetail } from '@/api/exception'
+import { cancelFeedback, fetchFeedbackDetail } from '@/api/exception'
 import { FEEDBACK_STATUS_TEXT } from '@/utils/constants'
 import { goBack } from '@/utils/nav'
-import { errorMessage } from '@/utils/ui'
+import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import SfDialog from '@/components/SfDialog.vue'
 
 const ticket = ref<FeedbackItem | null>(null)
 const loading = ref(true)
 const error = ref('')
+const cancelling = ref(false)
 
 onLoad(async (query) => {
   const id = String(query?.id || '')
@@ -33,6 +35,29 @@ function statusClass(): string {
   if (ticket.value.status === 'resolved') return 'status--ok'
   if (ticket.value.status === 'processing') return 'status--review'
   return 'status--todo'
+}
+
+async function onCancel() {
+  if (!ticket.value || cancelling.value) return
+  const ok = await confirmAction({
+    title: '取消上报',
+    content: '确定要取消这条上报吗？取消后工单将被删除，此操作不可恢复。',
+    confirmText: '确认取消'
+  })
+  if (!ok) return
+  cancelling.value = true
+  showLoading('取消中')
+  try {
+    await cancelFeedback(ticket.value.id)
+    hideLoading()
+    toast('已取消上报')
+    setTimeout(() => goBack('/pages/exception/index'), 600)
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '取消失败，请稍后重试'))
+  } finally {
+    cancelling.value = false
+  }
 }
 </script>
 
@@ -135,13 +160,51 @@ function statusClass(): string {
           <text>{{ ticket.reply }}</text>
         </view>
       </view>
+
+      <view v-if="ticket.status === 'submitted'" class="section">
+        <view
+          class="cancel-btn"
+          :class="{ 'cancel-btn--disabled': cancelling }"
+          @tap="onCancel"
+        >
+          <SfIcon name="trash" :size="32" color="#b4402e" />
+          <text>取消上报</text>
+        </view>
+        <text class="tiny muted" style="display: block; margin-top: 14rpx; text-align: center">
+          工单未被受理前可自主取消，受理后请联系队长处理。
+        </text>
+      </view>
     </template>
 
     <view style="height: 48rpx" />
+
+    <SfDialog />
   </view>
 </template>
 
 <style scoped>
+.cancel-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12rpx;
+  height: 96rpx;
+  border-radius: 28rpx;
+  background: #ffffff;
+  border: 2rpx solid rgba(180, 64, 46, 0.45);
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #b4402e;
+}
+
+.cancel-btn:active {
+  opacity: 0.85;
+}
+
+.cancel-btn--disabled {
+  opacity: 0.6;
+}
+
 .receipt-line {
   display: flex;
   align-items: center;

@@ -250,6 +250,7 @@ function mapTrajectoryRow(
     startTime: fmtTime(r.startTime),
     endTime: fmtTime(r.endTime),
     area: Number(r.area ?? 0),
+    reportedArea: r.reportedArea != null ? Number(r.reportedArea) : undefined,
     width: r.width ? Number((Number(r.width) / 100).toFixed(2)) : 0, // 后端为厘米，前端展示米
     totalPoints: points.length,
     pendingPoints: 0,
@@ -454,6 +455,8 @@ export interface StartWorkInput {
   workTypeName?: string
   /** 作业幅宽（厘米） */
   widthCm?: number
+  /** 农户/终端上报的作业面积（亩，可选，用于和 GPS 实际面积核算差异率） */
+  reportedAreaMu?: number
 }
 
 function nowText(): string {
@@ -569,10 +572,14 @@ export async function startWork(
   }
 
   const widthPart = input.widthCm ? `，作业幅宽 ${input.widthCm} 厘米` : ''
+  const areaPart =
+    input.reportedAreaMu != null && Number(input.reportedAreaMu) > 0
+      ? `，上报作业面积 ${Number(input.reportedAreaMu)} 亩`
+      : ''
   // 优先用作业名称（后端提示词里已有 旋耕→4002 的映射），避免旧编码被当成参数
   const message = typeName
-    ? `在地块编号 ${input.plotId} 开始${typeName}${widthPart}`
-    : `在地块编号 ${input.plotId} 开始作业，作业类型编号 ${workTypeId}${widthPart}`
+    ? `在地块编号 ${input.plotId} 开始${typeName}${widthPart}${areaPart}`
+    : `在地块编号 ${input.plotId} 开始作业，作业类型编号 ${workTypeId}${widthPart}${areaPart}`
 
   let route = await routeMessage(message)
   if (route.status !== 'NEED_CONFIRM' || !route.confirmToken) {
@@ -610,6 +617,7 @@ export async function startWork(
     phoneNumber: '',
     status: 1,
     startTime: nowText(),
+    reportedArea: input.reportedAreaMu != null ? Number(input.reportedAreaMu) : undefined,
     width: input.widthCm ? Number((input.widthCm / 100).toFixed(2)) : 0,
     totalPoints: 0,
     pendingPoints: 0,

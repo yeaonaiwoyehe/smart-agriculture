@@ -25,6 +25,9 @@ import java.util.Map;
 @DS("pg")
 public interface LandPlotMapper extends BaseMapper<LandPlot> {
 
+    @Select("SELECT id,land_name,is_deleted FROM public.land_plot WHERE id=#{id} FOR SHARE")
+    LandPlot lockForWork(@Param("id") long id);
+
     @Select("SELECT to_regclass('public.land_plot_demo_profile') IS NOT NULL")
     boolean hasDemoProfiles();
 

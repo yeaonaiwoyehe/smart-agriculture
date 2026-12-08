@@ -5,6 +5,7 @@ import com.agri.cms.common.constant.LandPlotConstants;
 import com.agri.cms.common.utils.StringUtils;
 import com.agri.cms.system.domain.*;
 import com.agri.cms.system.domain.vo.Point;
+import com.agri.cms.system.domain.vo.PlotWorkOrderRow;
 import com.agri.cms.system.domain.vo.SortMessage;
 import com.agri.cms.system.domain.vo.Trajectory;
 import com.agri.cms.system.mapper.*;
@@ -21,6 +22,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -160,12 +163,14 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
                 trajectoryChecked.setPoints(trajectoryPoints);
             }
             // 查询并设置location信息
+            LandPlot landPlot = null;
             if (info.getPlotId() != null) {
-                LandPlot landPlot = landPlotMapper.selectById(info.getPlotId());
+                landPlot = landPlotMapper.selectById(info.getPlotId());
                 if (landPlot != null) {
                     trajectoryChecked.setLocation(landPlot.getAddress());
                 }
             }
+            fillAreaMetrics(trajectoryChecked, info, landPlot);
             //查询并设置工作类型信息和作物信息
             if (info.getWorkType() != null) {
                 LambdaQueryWrapper<FieldWork> workWapper = new LambdaQueryWrapper<>();
@@ -285,12 +290,14 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
                 trajectory.setArea(info.getArea());
             }
             // 查询并设置location信息
+            LandPlot landPlot = null;
             if (info.getPlotId() != null) {
-                LandPlot landPlot = landPlotMapper.selectById(info.getPlotId());
+                landPlot = landPlotMapper.selectById(info.getPlotId());
                 if (landPlot != null) {
                     trajectory.setLocation(landPlot.getAddress());
                 }
             }
+            fillAreaMetrics(trajectory, info, landPlot);
             //查询并设置工作类型信息
             if (info.getWorkType() != null) {
                 LambdaQueryWrapper<FieldWork> workWapper = new LambdaQueryWrapper<>();
@@ -342,6 +349,28 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         return resultPage;
     }
 
+    @Override
+    public Page<PlotWorkOrderRow> listPlotWorkOrders(
+            long plotId, String phoneNumber, String operatorName, int pageNum, int pageSize) {
+        var query = new LambdaQueryWrapper<TrajectoryInfo>()
+                .select(TrajectoryInfo::getTrajectoryInfoId, TrajectoryInfo::getArea, TrajectoryInfo::getStatus)
+                .eq(TrajectoryInfo::getPlotId, plotId)
+                .eq(TrajectoryInfo::getPhoneNumber, phoneNumber)
+                .and(state -> state.isNull(TrajectoryInfo::getStatus).or().ne(TrajectoryInfo::getStatus, 2))
+                .orderByDesc(TrajectoryInfo::getCreatedTime, TrajectoryInfo::getTrajectoryInfoId);
+        var source = trajectoryInfoMapper.selectPage(new Page<>(pageNum, pageSize), query);
+        var result = new Page<PlotWorkOrderRow>(pageNum, pageSize, source.getTotal());
+        result.setRecords(source.getRecords().stream().map(order -> {
+            String status = switch (order.getStatus() == null ? -1 : order.getStatus()) {
+                case 0 -> "进行中";
+                case 1 -> "已完成";
+                default -> "";
+            };
+            return new PlotWorkOrderRow(order.getTrajectoryInfoId(), order.getArea(), status, operatorName);
+        }).toList());
+        return result;
+    }
+
     Trajectory checkNull(TrajectoryInfo info) {
         Trajectory trajectory = new Trajectory();
         if (info.getPlotId() != null) {
@@ -375,6 +404,30 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         if (info.getArea() != null) {
             trajectory.setArea(info.getArea());
         }
+        if (info.getReportedArea() != null) {
+            trajectory.setReportedArea(info.getReportedArea());
+        }
         return trajectory;
+    }
+
+    /**
+     * 回填面积口径：
+     * area = 平台按轨迹核算的 GPS 实际有效面积；reportedArea = 农户/终端上报面积；
+     * landArea = 地块登记面积；diffRate = (上报 - GPS 实际) / 上报 * 100，上报为空或 0 时为 null。
+     */
+    private void fillAreaMetrics(Trajectory trajectory, TrajectoryInfo info, LandPlot plot) {
+        if (plot != null && plot.getLandArea() != null) {
+            trajectory.setLandArea(BigDecimal.valueOf(plot.getLandArea()));
+        }
+        trajectory.setDiffRate(calcDiffRate(info.getReportedArea(), info.getArea()));
+    }
+
+    private static BigDecimal calcDiffRate(BigDecimal reported, BigDecimal effective) {
+        if (reported == null || reported.signum() <= 0 || effective == null) {
+            return null;
+        }
+        return reported.subtract(effective)
+                .divide(reported, 4, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(100));
     }
 }
