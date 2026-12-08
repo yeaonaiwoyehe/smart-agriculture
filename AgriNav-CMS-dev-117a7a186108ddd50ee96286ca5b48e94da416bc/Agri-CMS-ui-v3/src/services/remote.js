@@ -32,6 +32,9 @@ export const remoteLandCreate = (form) => api.postLandPlot(form)
 export const remoteLandUpdate = (form) => api.putLandPlot(form)
 export const remoteLandDelete = (id) => api.removeLandPlotById(id)
 export const remoteLandRestore = (id) => api.putLandPlotById(id)
+export const remoteLandSplitSource = (id) => get(`/landPlot/${id}/split`)
+export const remoteLandSplitPreview = (id, line) => post(`/landPlot/${id}/split/preview`, line)
+export const remoteLandSplit = (id, line) => post(`/landPlot/${id}/split`, line)
 /* 地块导入（写）：multipart 字段名固定为 file；dryRun=true 仅预检不写库，默认 true */
 export const remoteLandImportGeoJson = (form, params) => api.postLandPlotImportGeojson(form, params)
 export const remoteLandImportShapefile = (form, params) => api.postLandPlotImportShapefile(form, params)
@@ -153,6 +156,7 @@ export const remoteEffectiveTrajectory = (data = {}) => {
   const { pageNum = 1, pageSize = 1000, ...body } = data
   return post('/effectiveTrajectory/conditions', body, { pageNum, pageSize })
 }
+export const remotePlotWorkOrders = (params) => get('/effectiveTrajectory/byPlot', params)
 export const remoteOriginalTrajectory = (params = {}) =>
   get('/originalTrajectory/queryOriginalTrajectoryByPhoneAndTime', params)
 /** 文档：GET /landPlot/byCoordinate（按经纬度查地块） */

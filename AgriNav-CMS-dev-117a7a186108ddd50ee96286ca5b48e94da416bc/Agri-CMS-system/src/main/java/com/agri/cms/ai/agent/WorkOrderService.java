@@ -13,6 +13,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -82,6 +83,7 @@ public class WorkOrderService {
      * @param userName     当前登录账号（手机号）
      * @return 作业单结果
      */
+    @Transactional(rollbackFor = Exception.class)
     public WorkOrderResult startWork(Long plotId, Long workTypeId, Integer width,
                                      BigDecimal reportedAreaMu,
                                      Double longitude, Double latitude,
@@ -99,7 +101,7 @@ public class WorkOrderService {
         }
 
         // 校验地块
-        LandPlot plot = landPlotMapper.selectById(plotId);
+        LandPlot plot = landPlotMapper.lockForWork(plotId);
         if (plot == null || plot.getIsDeleted() == 1) {
             return fail(null, "未找到编号为 " + plotId + " 的地块，请核对后再试。");
         }

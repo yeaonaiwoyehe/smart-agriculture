@@ -115,6 +115,7 @@
       </PanelCard>
     </div>
 
+    <div ref="groupsAnchor" aria-hidden="true"></div>
     <PanelCard class="mt-3" title="地块分组统计" sub="GET /landPlot/groups · 仅统计当前账号名下未删除地块">
       <template #extra>
         <el-select v-model="groupType" size="small" style="width: 118px" @change="loadGroups">
@@ -174,12 +175,15 @@
       </template>
     </el-dialog>
 
+    <LandSplitDialog v-if="splitTarget" :land="splitTarget" @close="splitTarget = null" @saved="onSplitSaved" />
+
     <el-drawer v-model="detailVisible" title="地块详情" :size="640" destroy-on-close>
-      <div v-if="detail" v-loading="detailLoading">
+      <div v-if="detail">
         <div class="detail-head">
           <div style="min-width: 0">
             <div class="detail-title">{{ detail.name }}</div>
             <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.village || '—' }} · 当前版本 {{ detail.version || '—' }}</div>
+            <div v-if="detailLoading" class="hint" role="status">补充信息加载中…</div>
           </div>
           <StatusTag v-if="detail.status" :status="detail.status" />
           <span v-if="detail.demo" class="tag">模拟地块</span>
@@ -200,19 +204,23 @@
           <div class="detail-field"><div class="detail-label">分组归属</div><div class="detail-value">{{ detailGroupText }}</div></div>
         </div>
 
-        <div v-if="detail.image && (!detail.demo || detail.raw.image)" class="detail-photo mt-3">
+        <div v-if="detail.image" class="detail-photo mt-3">
           <el-image
             :src="detail.image"
             :preview-src-list="[detail.image]"
             fit="cover"
             style="width: 100%; height: 170px; border-radius: 10px"
           >
-            <template #error><div class="photo-fallback">地块实拍图暂不可用</div></template>
+            <template #error><div class="photo-fallback">照片加载失败</div></template>
           </el-image>
           <div class="photo-caption">
             <el-icon><Picture /></el-icon>
-            <span>示意图 · 后端暂未提供地块实拍影像</span>
+            <span>地块实拍照片</span>
           </div>
+        </div>
+        <div v-else-if="!detailLoading" class="photo-caption mt-3">
+          <el-icon><Picture /></el-icon>
+          <span>暂无实拍照片</span>
         </div>
 
         <FarmMap
@@ -246,11 +254,13 @@
               </el-timeline-item>
             </el-timeline>
           </el-tab-pane>
-          <el-tab-pane label="作业记录" name="orders">
-            <el-table v-if="landOrders.length" :data="landOrders" size="small">
+          <el-tab-pane label="作业记录" name="orders" lazy>
+            <el-alert v-if="landOrdersError" :title="landOrdersError" :closable="false" type="error" show-icon />
+            <div v-else-if="landOrdersLoading" class="empty" role="status">作业记录加载中…</div>
+            <el-table v-else-if="landOrders.length" :data="landOrders" size="small">
               <el-table-column prop="id" label="作业单号" width="132" />
               <el-table-column label="作业面积" width="86">
-                <template #default="{ row }"><span class="num">{{ row.effectiveArea }} 亩</span></template>
+                <template #default="{ row }"><span class="num">{{ row.effectiveArea == null ? '—' : row.effectiveArea + ' 亩' }}</span></template>
               </el-table-column>
               <el-table-column prop="operatorName" label="农机手" min-width="76" />
               <el-table-column label="状态" width="76">
@@ -258,6 +268,8 @@
               </el-table-column>
             </el-table>
             <div v-else class="empty">该地块暂无作业记录</div>
+            <el-pagination v-if="landOrdersTotal > landOrdersPageSize" v-model:current-page="landOrdersPage"
+              :page-size="landOrdersPageSize" :total="landOrdersTotal" layout="prev, pager, next" small />
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -346,12 +358,11 @@ import {
   getLandLedgerPage,
   getLandLedgerSummary,
   getLand,
-  listWorkorders,
+  getPlotWorkOrders,
   importLands,
   createLand,
   updateLand,
   removeLand,
-  splitLand,
   mergeLands,
   checkLandBoundary,
   listLandGroups,
@@ -362,6 +373,7 @@ import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
+import LandSplitDialog from './LandSplitDialog.vue'
 import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const lands = ref([])
@@ -379,12 +391,20 @@ let summaryRequest = 0
 let filterTimer
 const selectedLandId = ref('')
 const selectedRows = ref([])
+const splitTarget = ref(null)
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
 const detailTab = ref('base')
 const landOrders = ref([])
+const landOrdersTotal = ref(0)
+const landOrdersPage = ref(1)
+const landOrdersPageSize = 20
+const landOrdersLoading = ref(false)
+const landOrdersError = ref('')
+let detailRequest = 0
+let landOrdersRequest = 0
 
 const importVisible = ref(false)
 const importing = ref(false)
@@ -401,8 +421,11 @@ const agentVisible = ref(false)
  * 以上均失败即抛错展示真实原因，不做兜底假数据。
  */
 const groupType = ref('VILLAGE')
+const groupsAnchor = ref(null)
+let groupsObserver
+let groupsRequest = 0
 const groups = ref([])
-const groupsLoading = ref(false)
+const groupsLoading = ref(true)
 const groupsError = ref('')
 const groupsAvailable = ref(true)
 const detailGroupText = ref('—')
@@ -414,18 +437,22 @@ const boundaryResult = ref(null)
 const boundaryForm = reactive({ plotId: '', landName: '', longitude: '', latitude: '' })
 
 async function loadGroups() {
+  groupsObserver?.disconnect()
+  const request = ++groupsRequest
   groupsLoading.value = true
   groupsError.value = ''
   try {
     const res = await listLandGroups(groupType.value)
+    if (request !== groupsRequest) return
     groupsAvailable.value = res.available
     groups.value = res.groups
   } catch (e) {
+    if (request !== groupsRequest) return
     groups.value = []
     groupsAvailable.value = false
     groupsError.value = e?.message || '未知错误'
   } finally {
-    groupsLoading.value = false
+    if (request === groupsRequest) groupsLoading.value = false
   }
 }
 
@@ -632,7 +659,14 @@ function loadLands() {
 
 onMounted(() => {
   loadLands()
-  loadGroups()
+  if (typeof IntersectionObserver === 'undefined' || !groupsAnchor.value) {
+    loadGroups()
+    return
+  }
+  groupsObserver = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) loadGroups()
+  }, { rootMargin: '200px' })
+  groupsObserver.observe(groupsAnchor.value)
 })
 
 watch([keyword, district], () => {
@@ -654,6 +688,10 @@ onBeforeUnmount(() => {
   clearTimeout(filterTimer)
   pageRequest++
   summaryRequest++
+  groupsObserver?.disconnect()
+  groupsRequest++
+  detailRequest++
+  landOrdersRequest++
 })
 
 function onMapSelect(land) {
@@ -669,12 +707,23 @@ function onRowClick(row, column) {
 
 async function openDetail(row) {
   if (!row) return
+  const request = ++detailRequest
+  landOrdersRequest++
   selectedLandId.value = row.id
   detailTab.value = 'base'
+  detail.value = row
   detailVisible.value = true
   detailLoading.value = true
+  detailGroupText.value = '加载中…'
+  landOrders.value = []
+  landOrdersTotal.value = 0
+  landOrdersPage.value = 1
+  landOrdersLoading.value = false
+  landOrdersError.value = ''
+  loadDetailGroup(row.id, request)
   try {
     const loaded = await getLand(row.id)
+    if (request !== detailRequest) return
     detail.value = {
       ...loaded,
       code: row.code || loaded.code,
@@ -686,32 +735,49 @@ async function openDetail(row) {
       demo: row.demo
     }
   } catch (e) {
-    detail.value = null
-    landOrders.value = []
-    detailLoading.value = false
-    ElMessage.error(`地块详情加载失败：${e.message}`)
-    return
-  }
-  // 分组归属来自真实接口；失败时明确显示“—”，不用地址文本推算
-  detailGroupText.value = '加载中…'
-  try {
-    const [assignment] = await listLandGroupAssignments([row.id])
-    detailGroupText.value = assignment ? `${assignment.groupName}（${assignment.groupCode}）` : '未归组'
-  } catch (e) {
-    detailGroupText.value = '—'
-    ElMessage.warning(`地块分组归属加载失败：${e.message}`)
-  }
-  // 关联作业单是辅助数据：失败时明确提示，不能显示成“没有关联作业单”
-  try {
-    const orders = await listWorkorders()
-    landOrders.value = orders.filter((w) => w.landId === row.id)
-  } catch (e) {
-    landOrders.value = []
-    ElMessage.warning(`关联作业单加载失败（不影响地块基本信息）：${e.message}`)
+    if (request === detailRequest) ElMessage.warning(`补充信息加载失败：${e.message}`)
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
   }
 }
+
+async function loadDetailGroup(id, request) {
+  try {
+    const [assignment] = await listLandGroupAssignments([id])
+    if (request !== detailRequest) return
+    detailGroupText.value = assignment ? `${assignment.groupName}（${assignment.groupCode}）` : '未归组'
+  } catch (e) {
+    if (request === detailRequest) detailGroupText.value = '分组加载失败'
+  }
+}
+
+async function loadLandOrders() {
+  const id = detail.value?.id
+  if (!id || !detailVisible.value || detailTab.value !== 'orders') return
+  const request = ++landOrdersRequest
+  landOrdersLoading.value = true
+  landOrdersError.value = ''
+  try {
+    const { rows, total } = await getPlotWorkOrders(id, landOrdersPage.value, landOrdersPageSize)
+    if (request !== landOrdersRequest) return
+    landOrders.value = rows
+    landOrdersTotal.value = total
+  } catch (e) {
+    if (request !== landOrdersRequest) return
+    landOrders.value = []
+    landOrdersError.value = `作业记录加载失败：${e.message}`
+  } finally {
+    if (request === landOrdersRequest) landOrdersLoading.value = false
+  }
+}
+
+watch([detailTab, landOrdersPage], loadLandOrders)
+watch(detailVisible, visible => {
+  if (!visible) {
+    detailRequest++
+    landOrdersRequest++
+  }
+}, { flush: 'sync' })
 
 async function copyCode() {
   if (!detail.value) return
@@ -724,21 +790,14 @@ async function copyCode() {
   }
 }
 
-async function batchSplit() {
-  const row = selectedRows.value[0]
-  if (!row) return
-  try {
-    await ElMessageBox.confirm(
-      `地块 ${row.code}（${row.name}）将拆分为 2 个新地块，原版本保留历史记录，是否继续？`,
-      '拆分地块',
-      { type: 'warning', confirmButtonText: '确认拆分', cancelButtonText: '取消' }
-    )
-  } catch (e) {
-    return
-  }
-  const res = await splitLand(row.id, 2).catch((e) => { ElMessage.warning(e.message); return null })
-  if (!res) return
-  ElMessage.success(res.message)
+function batchSplit() {
+  if (selectedRows.value.length === 1) splitTarget.value = selectedRows.value[0]
+}
+
+async function onSplitSaved(result) {
+  splitTarget.value = null
+  detailVisible.value = false
+  ElMessage.success(`已保存 2 个子地块 · ${result.children.map(child => child.code).join('、')}`)
   selectedRows.value = []
   await loadLands()
 }
@@ -762,20 +821,8 @@ async function batchMerge() {
   await loadLands()
 }
 
-async function splitCurrent() {
-  if (!detail.value) return
-  try {
-    await ElMessageBox.confirm('拆分后原地块将保留版本快照，作业单按原编码追溯，是否继续？', '拆分地块', {
-      type: 'warning', confirmButtonText: '确认拆分', cancelButtonText: '取消'
-    })
-  } catch (e) {
-    return
-  }
-  const res = await splitLand(detail.value.id, 2).catch((e) => { ElMessage.warning(e.message); return null })
-  if (!res) return
-  ElMessage.success(res.message)
-  detailVisible.value = false
-  await loadLands()
+function splitCurrent() {
+  if (detail.value) splitTarget.value = detail.value
 }
 
 async function mergeCurrent() {
