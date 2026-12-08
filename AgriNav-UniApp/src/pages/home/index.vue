@@ -5,14 +5,13 @@ import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import AppTabBar from '@/components/AppTabBar.vue'
 import AppDock from '@/components/AppDock.vue'
-import type { FeedbackItem, Plot, Settlement, Task } from '@/types'
+import type { Plot, Settlement, Task } from '@/types'
 import type { SettlementSummary } from '@/mock/settlement'
 import type { TaskCounts } from '@/mock/task'
 import type { WorkStats } from '@/mock/work'
 import { fetchTodayTasks, fetchTaskCounts } from '@/api/task'
 import { fetchWorkStats } from '@/api/work'
 import { fetchSettlementList, fetchSettlementSummary } from '@/api/settlement'
-import { fetchFeedbackList } from '@/api/exception'
 import { fetchPlotById, fetchPlots } from '@/api/user'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
@@ -33,7 +32,6 @@ const counts = ref<TaskCounts>({ pending: 0, claimed: 0, working: 0, done: 0, ti
 const workStats = ref<WorkStats>({ todayArea: 0, todayOrders: 0, monthArea: 0 })
 const summary = ref<SettlementSummary | null>(null)
 const settlements = ref<Settlement[]>([])
-const tickets = ref<FeedbackItem[]>([])
 const nowTs = ref(Date.now())
 const loading = ref(false)
 const error = ref('')
@@ -50,7 +48,6 @@ const currentPlot = computed<Plot | null>(() => {
   const id = work.current?.plotId || currentTask.value?.plot.plotId
   return plots.value.find((p) => p.plotId === id) || null
 })
-const pendingTicket = computed(() => tickets.value.find((t) => t.status !== 'resolved') || null)
 const lastPaid = computed(() => settlements.value.find((s) => s.status === 'paid') || null)
 const elapsed = computed(() => {
   if (!work.current || work.current.status !== 1) return 0
@@ -107,7 +104,6 @@ async function load() {
       fetchWorkStats().then((v) => (workStats.value = v)),
       fetchSettlementSummary().then((v) => (summary.value = v)),
       fetchSettlementList().then((v) => (settlements.value = v)),
-      fetchFeedbackList().then((v) => (tickets.value = v)),
       fetchPlots().then((v) => (plots.value = v))
     ]
     await Promise.all(jobs)
@@ -486,21 +482,6 @@ function openSync() {
       </view>
     </view>
 
-    <view v-if="pendingTicket" class="section">
-      <view class="alert-banner" @tap="go('/pages/exception/index')">
-        <view class="icon-wrap">
-          <SfIcon name="alert" :size="38" color="#c47a0a" />
-        </view>
-        <view class="grow">
-          <text class="alert-banner-title">{{ pendingTicket.typeName }}</text>
-          <text class="tiny alert-banner-sub">
-            工单 {{ pendingTicket.receiptNo }} · 点击查看处理进度
-          </text>
-        </view>
-        <SfIcon name="chevron" :size="34" color="#7a4b05" />
-      </view>
-    </view>
-
     <view class="section">
       <view class="settle-strip" @tap="go('/pages/settlement/index')">
         <view class="grow">
@@ -534,12 +515,7 @@ function openSync() {
           <text>结算中心</text>
         </view>
         <view class="func-tile" @tap="go('/pages/exception/index')">
-          <view class="ico" style="position: relative">
-            <SfIcon name="alert" :size="42" color="#14513d" />
-            <text v-if="tickets.filter((t) => t.status !== 'resolved').length" class="func-badge">
-              {{ tickets.filter((t) => t.status !== 'resolved').length }}
-            </text>
-          </view>
+          <view class="ico"><SfIcon name="alert" :size="42" color="#14513d" /></view>
           <text>异常上报</text>
         </view>
         <view class="func-tile" @tap="go('/pages/mine/help')">

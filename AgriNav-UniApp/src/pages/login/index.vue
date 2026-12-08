@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
-import { sendCaptcha } from '@/api/auth'
+import { fetchImageCaptcha, type ImageCaptcha } from '@/api/auth'
 import { isMockEnabled } from '@/config'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
@@ -13,13 +13,14 @@ const user = useUserStore()
 const app = useAppStore()
 
 const phone = ref('')
-const captcha = ref('')
-const sending = ref(false)
+const password = ref('')
+const showPwd = ref(false)
+const imgCode = ref('')
+const imgCaptcha = ref<ImageCaptcha | null>(null)
+const captchaLoading = ref(false)
 const logging = ref(false)
-const countdown = ref(0)
 const error = ref('')
 const mock = isMockEnabled()
-let timer: ReturnType<typeof setInterval> | null = null
 
 const phoneValid = computed(() => /^1[3-9]\d{9}$/.test(phone.value))
 
@@ -27,41 +28,26 @@ onLoad(() => {
   // 以本地存储为准：登录失效时请求层会清除存储，避免用内存中的旧 token 反复跳首页造成死循环
   if (getToken()) {
     uni.reLaunch({ url: '/pages/home/index' })
+    return
   }
+  if (!mock) void loadImageCaptcha()
 })
 
 onUnmounted(() => {
-  if (timer) clearInterval(timer)
+  imgCaptcha.value = null
 })
 
-function startCountdown() {
-  countdown.value = 60
-  if (timer) clearInterval(timer)
-  timer = setInterval(() => {
-    countdown.value -= 1
-    if (countdown.value <= 0 && timer) {
-      clearInterval(timer)
-      timer = null
-    }
-  }, 1000)
-}
-
-async function handleSend() {
-  if (countdown.value > 0 || sending.value) return
-  if (!phoneValid.value) {
-    error.value = '请输入正确的手机号'
-    return
-  }
-  sending.value = true
+async function loadImageCaptcha() {
+  if (captchaLoading.value) return
+  captchaLoading.value = true
   error.value = ''
   try {
-    const res = await sendCaptcha(phone.value)
-    startCountdown()
-    toast(res.mockCode ? `验证码已发送（演示：${res.mockCode}）` : '验证码已发送')
+    imgCaptcha.value = await fetchImageCaptcha()
+    imgCode.value = ''
   } catch (e) {
-    error.value = errorMessage(e, '验证码发送失败')
+    error.value = errorMessage(e, '图形验证码加载失败')
   } finally {
-    sending.value = false
+    captchaLoading.value = false
   }
 }
 
@@ -70,19 +56,35 @@ async function handleLogin() {
     error.value = '请输入正确的手机号'
     return
   }
-  if (captcha.value && !/^\d{6}$/.test(captcha.value)) {
-    error.value = '验证码为 6 位数字'
+  if (!password.value) {
+    error.value = '请输入登录密码'
     return
+  }
+  if (!mock) {
+    if (!imgCode.value.trim()) {
+      error.value = '请输入图形验证码'
+      return
+    }
+    if (!imgCaptcha.value?.uuid) {
+      error.value = '图形验证码未加载，请点击图片刷新'
+      return
+    }
   }
   logging.value = true
   error.value = ''
   try {
-    await user.loginByPhone(phone.value, captcha.value || undefined)
+    if (mock) {
+      await user.loginByPhone(phone.value)
+    } else {
+      await user.loginByPassword(phone.value, password.value, imgCode.value.trim(), imgCaptcha.value!.uuid)
+    }
     await app.refreshUnread()
     toast('登录成功')
     uni.reLaunch({ url: '/pages/home/index' })
   } catch (e) {
     error.value = errorMessage(e, '登录失败')
+    // 密码或验证码输错后验证码已失效，刷新重来
+    if (!mock) await loadImageCaptcha()
   } finally {
     logging.value = false
   }
@@ -90,7 +92,8 @@ async function handleLogin() {
 
 function fillDemo() {
   phone.value = '13800001234'
-  captcha.value = '123456'
+  password.value = '123456'
+  imgCode.value = '1234'
 }
 </script>
 
@@ -134,16 +137,38 @@ function fillDemo() {
       <view class="login-field">
         <SfIcon name="lock" :size="36" color="rgba(255,255,255,0.6)" />
         <input
-          v-model="captcha"
+          v-model="password"
           class="login-input"
-          type="number"
-          maxlength="6"
-          placeholder="请输入验证码"
+          :type="showPwd ? 'text' : 'password'"
+          :password="!showPwd"
+          maxlength="20"
+          placeholder="请输入登录密码"
+          placeholder-class="login-ph"
+        />
+        <text class="pwd-eye" @tap="showPwd = !showPwd">{{ showPwd ? '隐藏' : '显示' }}</text>
+      </view>
+
+      <view class="login-field">
+        <SfIcon name="shield" :size="36" color="rgba(255,255,255,0.6)" />
+        <input
+          v-model="imgCode"
+          class="login-input"
+          type="text"
+          maxlength="4"
+          placeholder="请输入图形验证码"
           placeholder-class="login-ph"
           @confirm="handleLogin"
         />
-        <text class="pwd-eye" @tap="handleSend">
-          {{ countdown > 0 ? countdown + 's' : sending ? '发送中' : '获取验证码' }}
+        <text v-if="mock" class="pwd-eye">演示随意填</text>
+        <image
+          v-else-if="imgCaptcha"
+          class="login-captcha-img"
+          :src="'data:image/jpg;base64,' + imgCaptcha.img"
+          mode="aspectFill"
+          @tap="loadImageCaptcha"
+        />
+        <text v-else class="pwd-eye" @tap="loadImageCaptcha">
+          {{ captchaLoading ? '加载中' : '点击刷新' }}
         </text>
       </view>
 
@@ -154,11 +179,11 @@ function fillDemo() {
       </button>
 
       <text v-if="mock" class="login-demo" @tap="fillDemo">
-        演示模式：任意手机号 + 验证码 123456<br />
-        点击这里一键填入演示账号
+        演示模式：点击这里一键填入演示账号<br />
+        图形验证码可随意填写
       </text>
       <text v-else class="login-demo">
-        验证码由平台短信服务下发，有效期 3 分钟
+        看不清验证码？点击图片即可刷新
       </text>
     </view>
 
@@ -182,5 +207,12 @@ function fillDemo() {
 
 .login-ph {
   color: rgba(255, 255, 255, 0.38);
+}
+
+.login-captcha-img {
+  width: 176rpx;
+  height: 64rpx;
+  border-radius: 10rpx;
+  flex-shrink: 0;
 }
 </style>

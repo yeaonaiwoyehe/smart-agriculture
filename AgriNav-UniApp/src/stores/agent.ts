@@ -104,7 +104,9 @@ export const useAgentStore = defineStore('agent', {
                 action: reply.confirm.action,
                 label: reply.confirm.label,
                 summary: reply.confirm.summary,
-                token: reply.confirm.token
+                token: reply.confirm.token,
+                detail: reply.confirm.detail,
+                width: reply.confirm.detail?.width ?? 200
               }
             : undefined
         })
@@ -123,12 +125,15 @@ export const useAgentStore = defineStore('agent', {
       if (!target || !target.pendingConfirm || this.busy) return null
       const pending = { ...target.pendingConfirm }
       target.pendingConfirm = undefined
-      this.push({ role: 'user', text: '确认执行' })
+      this.push({
+        role: 'user',
+        text: pending.detail?.type === 'start_work' ? '确认开工' : '确认执行'
+      })
       this.executing = true
       this.error = ''
       try {
         const result = pending.token
-          ? await agentApi.confirmAgentAction(pending.token)
+          ? await agentApi.confirmAgentAction(pending.token, extraParams)
           : await agentApi.executeAgentAction(pending.action, extraParams)
         this.push({ role: 'agent', text: result.text, card: result.card })
         this.persist()

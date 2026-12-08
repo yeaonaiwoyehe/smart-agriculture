@@ -77,6 +77,19 @@ function matchReceipt(text: string): string | null {
   return m ? m[1] : null
 }
 
+/**
+ * 判断整行是否是任务标题行（模型常把「大豆地旋耕整地作业（工单号 F005）」单独写一行）。
+ * 限定：含任务编号，且以编号开头，或整行较短并出现「作业/任务/农活」字样，
+ * 避免正文里顺带提到编号时被误判成卡片。
+ */
+function isTaskTitleLine(text: string): boolean {
+  const code = matchTaskId(text)
+  if (!code) return false
+  const plain = text.replace(/\*\*/g, '').replace(/^[-*•]\s*/, '').trim()
+  if (plain.startsWith(code)) return true
+  return plain.length <= 42 && /(作业|任务|农活)/.test(plain)
+}
+
 /** 按分隔符切分，但忽略括号内的分隔符（地块名里的（xx区xx镇）不拆开） */
 function splitTopLevel(text: string, seps: RegExp): string[] {
   const out: string[] = []
@@ -149,8 +162,8 @@ function classifyField(raw: string): TaskField {
     return { kind: 'receipt', label: '回执号', value: onlyReceipt }
   }
   if (/[镇乡村]|地块|农田|农场|片区|园区/.test(main)) {
-    // 地点保留括号里的详细地址
-    return { kind: 'location', label: '地块', value: text }
+    // 地点保留括号里的详细地址，去掉「地块：」这类前缀
+    return { kind: 'location', label: '地块', value: text.replace(/^(地块|地点|位置)[：:\s]*/, '') }
   }
   return { kind: 'other', label: '', value: main }
 }
@@ -169,9 +182,11 @@ function assembleTask(task: RawTask): AnswerBlock {
   if (title.indexOf(code) === 0) {
     title = title.slice(code.length).replace(/^[\s:：、.·\-—]+/, '')
   }
-  // 去掉标题尾部的「（工单 F005）」备注，编号已在 chip 展示
+  // 去掉标题尾部的「（工单 F005）」「（工单号 F005）」备注，编号已在 chip 展示
   if (code) {
-    title = title.replace(new RegExp(`[（(]\\s*工单\\s*${code}\\s*[）)]`), '').trim()
+    title = title
+      .replace(new RegExp(`[（(]\\s*(?:工单号?|任务号?)\\s*${code}\\s*[）)]`), '')
+      .trim()
   }
   if (!title) title = '作业任务'
 
@@ -198,6 +213,8 @@ function assembleTask(task: RawTask): AnswerBlock {
       if (!location) location = f.value
       continue
     }
+    // 状态（已认领/可接单）由卡片右上角标签呈现，不再作为明细行重复展示
+    if (f.kind === 'other' && /^状态[：:]/.test(f.value)) continue
     if (seen.has(f.kind)) continue
     seen.add(f.kind)
     fields.push(f)
@@ -359,9 +376,16 @@ export function parseAnswerBlocks(markdown: string): AnswerBlock[] {
       continue
     }
 
+    // 普通段落：若整行是任务标题（含任务编号），同样转成卡片，避免模型换写法后退化成长文本列表
+    const trimmedLine = line.trim()
+    if (isTaskTitleLine(trimmedLine)) {
+      startTask(trimmedLine)
+      continue
+    }
+
     // 普通段落
     flushAll()
-    blocks.push({ kind: 'html', html: `<div style="${PARAGRAPH}">${inline(line.trim())}</div>` })
+    blocks.push({ kind: 'html', html: `<div style="${PARAGRAPH}">${inline(trimmedLine)}</div>` })
   }
   flushAll()
 

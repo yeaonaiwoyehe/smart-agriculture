@@ -16,7 +16,8 @@ import SfDialog from '@/components/SfDialog.vue'
 const store = useAgentStore()
 const app = useAppStore()
 const input = ref('')
-const scrollInto = ref('')
+/** 聊天区滚动位置（像素），由 scrollToBottom 精确计算 */
+const scrollTop = ref(0)
 const recording = ref(false)
 const liveText = ref('')
 let asrSession: ReturnType<typeof createAsrSession> | null = null
@@ -73,12 +74,30 @@ watch(
   () => scrollToBottom()
 )
 
+/**
+ * 精确滚动到底部：量出内容高度与可视区高度，直接把 scrollTop 设成差值。
+ * 不用动画、不用超大值，避免内容渲染后高度变化导致「弹一下又停半截」。
+ */
 function scrollToBottom() {
-  nextTick(() => {
-    const list = messages.value
-    if (!list.length) return
-    scrollInto.value = `msg-${list[list.length - 1].id}`
-  })
+  const doScroll = () => {
+    uni
+      .createSelectorQuery()
+      .select('#chat-content')
+      .boundingClientRect()
+      .select('.chat-scroll')
+      .boundingClientRect()
+      .exec((res: any[]) => {
+        const content = res?.[0]
+        const viewport = res?.[1]
+        if (!content?.height || !viewport?.height) return
+        const max = Math.max(0, Math.ceil(content.height - viewport.height + 24))
+        // 值不变时不会触发滚动，加 1 兜底
+        scrollTop.value = max === scrollTop.value ? max + 1 : max
+      })
+  }
+  nextTick(doScroll)
+  // 卡片等异步内容渲染完成后校正一次
+  setTimeout(doScroll, 260)
 }
 
 async function handleSend(preset?: string) {
@@ -90,12 +109,27 @@ async function handleSend(preset?: string) {
 
 async function handleConfirm(msg: AgentMessage) {
   if (!msg.pendingConfirm) return
-  const detail = msg.pendingConfirm
+  const pending = msg.pendingConfirm
+  // 开工卡片本身就是确认界面，直接按卡片上的幅宽执行
+  if (pending.detail?.type === 'start_work') {
+    const width = Number(pending.width || pending.detail.width || 200)
+    const result = await store.confirm(msg.id, { width })
+    if (!result) {
+      toast(store.error || '执行失败，请稍后再试')
+      return
+    }
+    if (result.link) {
+      setTimeout(() => openLink(result.link!), 500)
+    }
+    void useAppStore().refreshUnread()
+    return
+  }
+
   const ok = await confirmAction({
-    title: detail.label,
-    content: detail.summary,
+    title: pending.label,
+    content: pending.summary,
     confirmText: '确认执行',
-    danger: detail.action === 'finishWork'
+    danger: pending.action === 'finishWork'
   })
   if (!ok) return
   const result = await store.confirm(msg.id)
@@ -106,9 +140,25 @@ async function handleConfirm(msg: AgentMessage) {
   if (result.link) {
     setTimeout(() => openLink(result.link!), 500)
   }
-  if (detail.action === 'startWork' || detail.action === 'finishWork') {
+  if (pending.action === 'startWork' || pending.action === 'finishWork') {
     void useAppStore().refreshUnread()
   }
+}
+
+/** 卡片上调整作业幅宽：按 50 厘米步进，范围 50-600 */
+function adjustWidth(msg: AgentMessage, delta: number) {
+  if (!msg.pendingConfirm) return
+  const base = Number(msg.pendingConfirm.width || msg.pendingConfirm.detail?.width || 200)
+  const next = Math.min(600, Math.max(50, base + delta))
+  msg.pendingConfirm.width = next
+}
+
+/** 输入框直接修改幅宽 */
+function setWidth(msg: AgentMessage, e: any) {
+  if (!msg.pendingConfirm) return
+  const raw = Number(e?.detail?.value)
+  if (!Number.isFinite(raw) || raw <= 0) return
+  msg.pendingConfirm.width = Math.min(600, Math.max(50, Math.round(raw)))
 }
 
 function handleCancel(msg: AgentMessage) {
@@ -335,11 +385,11 @@ function toolStatusColor(status: string) {
     <scroll-view
       class="chat-scroll"
       scroll-y
-      :scroll-into-view="scrollInto"
-      scroll-with-animation
+      :scroll-top="scrollTop"
+      :bounces="false"
       :show-scrollbar="false"
     >
-      <view class="agent-body">
+      <view id="chat-content" class="agent-body">
         <view v-if="empty" class="msg msg--welcome">
           <view class="msg-avatar">
             <SfIcon name="leaf" :size="34" color="#c8f45a" />
@@ -512,7 +562,72 @@ function toolStatusColor(status: string) {
               </view>
             </view>
 
-            <view v-if="msg.pendingConfirm" class="confirm-box">
+            <view
+              v-if="msg.pendingConfirm && msg.pendingConfirm.detail?.type === 'start_work'"
+              class="start-confirm"
+            >
+              <view class="sc-head">
+                <view class="tc-left">
+                  <text class="tc-code">{{ msg.pendingConfirm.detail.workNo || '作业任务' }}</text>
+                  <text class="tc-badge tc-badge--open">待开工</text>
+                </view>
+                <text class="sc-hint">核对无误即可开工</text>
+              </view>
+
+              <text class="tc-title">
+                {{ msg.pendingConfirm.detail.workName || msg.pendingConfirm.detail.workTypeName || '作业任务' }}
+              </text>
+
+              <view v-if="msg.pendingConfirm.detail.plotName" class="tc-loc">
+                <SfIcon name="pin" :size="24" color="#7d938a" />
+                <text class="tc-loc-text">{{ msg.pendingConfirm.detail.plotName }}</text>
+              </view>
+
+              <view class="tc-stats">
+                <view v-if="msg.pendingConfirm.detail.area" class="tc-stat">
+                  <text class="tc-stat-v">{{ msg.pendingConfirm.detail.area }} 亩</text>
+                  <text class="tc-stat-k">作业面积</text>
+                </view>
+                <view v-if="msg.pendingConfirm.detail.unitPrice" class="tc-stat">
+                  <text class="tc-stat-v">{{ msg.pendingConfirm.detail.unitPrice }} 元/亩</text>
+                  <text class="tc-stat-k">单价</text>
+                </view>
+                <view v-if="msg.pendingConfirm.detail.estimatedAmount" class="tc-stat">
+                  <text class="tc-stat-v tc-stat-v--hl">{{ msg.pendingConfirm.detail.estimatedAmount }} 元</text>
+                  <text class="tc-stat-k">预计收入</text>
+                </view>
+              </view>
+
+              <view class="sc-width">
+                <view class="sc-width-label">
+                  <text class="sc-width-title">作业幅宽</text>
+                  <text class="sc-width-sub">
+                    默认 {{ msg.pendingConfirm.detail.widthDefault || 200 }} 厘米，可按农具调整
+                  </text>
+                </view>
+                <view class="sc-stepper">
+                  <view class="sc-step" @tap="adjustWidth(msg, -50)">−</view>
+                  <view class="sc-value-box">
+                    <input
+                      class="sc-value-input"
+                      type="number"
+                      :value="String(msg.pendingConfirm.width || 200)"
+                      @blur="setWidth(msg, $event)"
+                      @confirm="setWidth(msg, $event)"
+                    />
+                    <text class="sc-value-unit">cm</text>
+                  </view>
+                  <view class="sc-step" @tap="adjustWidth(msg, 50)">+</view>
+                </view>
+              </view>
+
+              <view class="confirm-actions">
+                <view class="btn btn--ghost btn--sm" @tap="handleCancel(msg)">取消</view>
+                <view class="btn btn--primary btn--sm" @tap="handleConfirm(msg)">确认开工</view>
+              </view>
+            </view>
+
+            <view v-else-if="msg.pendingConfirm" class="confirm-box">
               <text class="confirm-title">{{ msg.pendingConfirm.label }}</text>
               <text class="confirm-summary">{{ msg.pendingConfirm.summary }}</text>
               <view class="confirm-actions">
@@ -681,6 +796,8 @@ function toolStatusColor(status: string) {
   flex: 1;
   height: 0;
   width: 100%;
+  /* 关掉滚动到边界时的橡皮筋回弹，避免滑到底再上划出现 duang 的感觉 */
+  overscroll-behavior: contain;
 }
 
 .agent-body {
@@ -1061,6 +1178,99 @@ function toolStatusColor(status: string) {
   border: 2rpx solid #f7d59b;
   border-radius: 30rpx;
   padding: 24rpx 26rpx;
+}
+
+/* 开工确认小卡片：复用任务卡片排版，另加幅宽调整 */
+.start-confirm {
+  background: var(--surface);
+  border: 2rpx solid var(--line);
+  border-radius: 30rpx;
+  padding: 24rpx 26rpx;
+}
+
+.sc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sc-hint {
+  font-size: 21rpx;
+  color: var(--muted);
+}
+
+.sc-width {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-top: 18rpx;
+  padding-top: 18rpx;
+  border-top: 1rpx dashed var(--line);
+}
+
+.sc-width-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  min-width: 0;
+}
+
+.sc-width-title {
+  font-size: 26rpx;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.sc-width-sub {
+  font-size: 20rpx;
+  color: var(--muted);
+}
+
+.sc-stepper {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex: none;
+}
+
+.sc-step {
+  width: 52rpx;
+  height: 52rpx;
+  border-radius: 16rpx;
+  background: var(--green-100);
+  color: var(--green-700);
+  font-size: 32rpx;
+  font-weight: 800;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-value-box {
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
+  min-width: 124rpx;
+  height: 52rpx;
+  padding: 0 12rpx;
+  border-radius: 16rpx;
+  border: 2rpx solid var(--line);
+  background: var(--surface);
+}
+
+.sc-value-input {
+  width: 76rpx;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.sc-value-unit {
+  font-size: 20rpx;
+  color: var(--muted);
 }
 
 .confirm-title {
