@@ -94,7 +94,7 @@ npm run dev
 
 > **密码不在本公开文档中写明。** 真实密码见组长本地的 `deploy/.env`（该文件已被 .gitignore 忽略，不会入库），请直接找组长索取后填入自己的运行配置；切勿把真实密码提交到仓库。
 
-**前端高德 Key**：在 `.env.development` 中填写 `VUE_APP_AMAP_KEY` 与 `VUE_APP_AMAP_SECURITY_CODE`，申请地址 https://console.amap.com/dev/key/app ，或直接找组长要。
+**前端高德 Key**：`.env.development.example` 模板里已内置团队共用的 `VITE_APP_AMAP_KEY` 与 `VITE_APP_AMAP_SECURITY_CODE`（Vite 用 `VITE_APP_` 前缀，旧版 `VUE_APP_` 已不生效），复制模板即可使用；`run-ui.bat` 会自动复制。如需独立额度，到 https://console.amap.com/dev/key/app 申请后替换。
 
 ## 五、Git 协作约定
 

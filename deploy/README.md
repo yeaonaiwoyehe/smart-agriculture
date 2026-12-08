@@ -48,8 +48,9 @@ powershell -ExecutionPolicy Bypass -File deploy\build-all.ps1
 该脚本自动完成：打包两个后端 → 构建前端 → 把 JAR、dist 归集到 deploy。
 
 手动方式与脚本内部一致，关键注意点：
-- 前端构建前需有 `Agri-CMS-ui-v3\.env.production.local`（gitignored），写入真实高德 key：
-  `VITE_APP_AMAP_KEY` 与 `VITE_APP_AMAP_SECURITY_CODE`；
+- 前端构建所用的高德 Key 已内置在入库的 `Agri-CMS-ui-v3\.env.production`（团队共用 Key），
+  一般无需额外配置；如需换成独立 Key，再在与 `.env.production` 同目录建 `.env.production.local`（gitignored）写入
+  `VITE_APP_AMAP_KEY` 与 `VITE_APP_AMAP_SECURITY_CODE` 覆盖即可；
 - 前端用便携 Node22，执行 `npm run build`（Vite）。
 
 构建完成后，`deploy/` 内关键产物：

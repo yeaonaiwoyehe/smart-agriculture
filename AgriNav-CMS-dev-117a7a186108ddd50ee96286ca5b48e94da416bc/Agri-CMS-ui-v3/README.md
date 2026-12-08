@@ -3,8 +3,8 @@
 本目录是当前使用的 Vue 3 前端，默认地址为 http://localhost:81。
 需要先启动 CMS 后端（8088 端口），前端会将 `/dev-api` 请求代理到该后端。
 
-1. 将 `.env.development.example` 复制为 `.env.development`。
-2. 填入 `VITE_APP_AMAP_KEY` 和 `VITE_APP_AMAP_SECURITY_CODE`。旧版的 `VUE_APP_` 前缀在 Vite 中不生效。本地环境文件已被 Git 忽略，请勿提交真实密钥。
+1. 将 `.env.development.example` 复制为 `.env.development`（用根目录 `deploy/dev-tunnel/run-ui.bat` 启动会自动完成）。
+2. 模板里已内置团队共用的 `VITE_APP_AMAP_KEY` / `VITE_APP_AMAP_SECURITY_CODE` 和 `VITE_APP_USE_AMAP = true`，复制后即可看到真实高德地图，一般无需再改；想换自己的 Key 再替换。旧版的 `VUE_APP_` 前缀在 Vite 中不生效。`.env.development` 已被 Git 忽略。
 3. 在本目录执行：
 
 ```bash
@@ -20,7 +20,7 @@ Windows 也可以使用仓库根目录的 `.tools/start-ui.cmd`，该脚本会�
 npm run build
 ```
 
-构建产物默认输出到 `dist/`。地图 Key 应按部署环境另行配置。
+构建产物默认输出到 `dist/`。`.env.production` 已内置团队共用 Key；如换成独立 Key，需在高德控制台把线上域名加入白名单。
 
 ## 地块功能验收
 

@@ -37,16 +37,20 @@ if errorlevel 1 (
 echo Node version:
 node -v
 
+rem The template .env.development.example already carries the team shared AMap key,
+rem so a fresh clone only needs to copy it - no manual editing required.
 if not exist ".env.development" (
-  echo [ERROR] .env.development was not found in:
-  echo   %UI_HOME%
-  echo Please do the following:
-  echo   1^) copy .env.development.example .env.development
-  echo   2^) fill in VITE_APP_AMAP_KEY and VITE_APP_AMAP_SECURITY_CODE
-  echo      ^(ask the team leader, or apply at https://console.amap.com/dev/key/app^)
-  echo   3^) run this script again
-  pause
-  exit /b 1
+  if exist ".env.development.example" (
+    echo [INFO] .env.development not found, creating it from .env.development.example ...
+    echo        The template already contains the team shared AMap key.
+    copy /y ".env.development.example" ".env.development" >nul
+  ) else (
+    echo [ERROR] Neither .env.development nor .env.development.example was found in:
+    echo   %UI_HOME%
+    echo Ask the team leader for the environment file, then run this script again.
+    pause
+    exit /b 1
+  )
 )
 
 if not exist "node_modules" (
