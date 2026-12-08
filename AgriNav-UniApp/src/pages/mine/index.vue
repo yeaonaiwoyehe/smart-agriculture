@@ -137,10 +137,6 @@ async function handleLogout() {
         <view class="info-row"><text>所属队组</text><text>{{ user.profile?.deptName || '—' }}</text></view>
         <view class="info-row"><text>数据权限</text><text>仅本人任务 / 作业单 / 轨迹 / 结算</text></view>
       </view>
-      <view class="notice" style="margin-top: 20rpx">
-        <SfIcon name="shield" :size="28" color="#6a7b70" />
-        <text>所有请求均经后端身份认证；接单、开完工、提交复核与异常工单均需二次确认并生成回执。</text>
-      </view>
     </view>
 
     <view class="pad" style="margin-top: 36rpx; margin-bottom: 24rpx">

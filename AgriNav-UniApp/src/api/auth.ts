@@ -109,14 +109,15 @@ export async function updateProfile(patch: Partial<UserProfile>): Promise<UserPr
   if (isMockEnabled()) {
     return mockAuth.updateProfile(patch)
   }
+  // 只提交本次要改的字段，未传的字段不发给后端，避免误清空手机号/邮箱
+  const data: Record<string, any> = {}
+  if (patch.nickName !== undefined) data.nickName = patch.nickName
+  if (patch.phoneNumber) data.phonenumber = patch.phoneNumber
+  if ((patch as any).email) data.email = (patch as any).email
   await request<AjaxResult>({
     url: '/system/user/profile',
     method: 'PUT',
-    data: {
-      nickName: patch.nickName,
-      phonenumber: patch.phoneNumber,
-      email: (patch as any).email
-    }
+    data
   })
   return getInfo()
 }
@@ -127,8 +128,8 @@ export async function logout(): Promise<void> {
   }
 }
 
-/** 换绑手机号：PUT /system/user/profile/phoneNumber */
-export async function changePhone(phoneNumber: string, captcha: string): Promise<void> {
+/** 换绑手机号：PUT /system/user/profile/phoneNumber（图形验证码校验） */
+export async function changePhone(phoneNumber: string, code: string, uuid: string): Promise<void> {
   if (isMockEnabled()) {
     const res = await mockAuth.updateProfile({ phoneNumber, userName: phoneNumber })
     if (!res) throw new Error('换绑失败')
@@ -137,7 +138,7 @@ export async function changePhone(phoneNumber: string, captcha: string): Promise
   await request<AjaxResult>({
     url: '/system/user/profile/phoneNumber',
     method: 'PUT',
-    query: { phoneNumber, captcha }
+    query: { phoneNumber, code, uuid }
   })
 }
 

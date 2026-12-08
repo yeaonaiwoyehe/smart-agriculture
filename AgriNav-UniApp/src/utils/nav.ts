@@ -32,6 +32,9 @@ export function goBack(fallback = '/pages/home/index'): void {
 export function goAgent(question?: string): void {
   if (question) {
     uni.setStorageSync('agent.pendingQuestion', question)
+  } else {
+    // 不带问题时清掉上一次残留的待发送内容，保证是干净的新会话界面
+    uni.removeStorageSync('agent.pendingQuestion')
   }
   uni.navigateTo({ url: '/pages/agent/index' })
 }

@@ -74,9 +74,6 @@ const heroArea = computed(() => (isWorking.value ? work.current?.area || 0 : wor
 
 const quick = [
   { label: '今天有啥活', q: '今天有什么任务？' },
-  { label: '导航到地块', q: '帮我导航到作业地块' },
-  { label: '查询作业面积', q: '查询我的作业面积' },
-  { label: '这单为什么少算', q: '这单为什么少算了？' },
   { label: '上报异常', q: '我要上报异常' }
 ]
 
@@ -113,7 +110,7 @@ async function load() {
       const hit = await fetchPlotById(currentPlotId).catch(() => null)
       if (hit) plots.value.push(hit)
     }
-    if (!user.profile) await user.loadProfile()
+    if (!user.profile || !user.profile.phoneNumber) await user.loadProfile()
     await app.refreshUnread()
     startTick()
   } catch (e) {
@@ -249,8 +246,12 @@ function openTask(id: string) {
 }
 
 function navigateToPlot() {
-  const plot = currentPlot.value
-  if (!plot) return
+  // 首页当前地块不在已加载地块列表时，直接取任务自带的地块坐标，避免点击无反应
+  const plot = currentPlot.value || currentTask.value?.plot || null
+  if (!plot || !plot.center) {
+    toast('暂无地块位置，请稍后重试')
+    return
+  }
   uni.openLocation({
     latitude: plot.center.latitude,
     longitude: plot.center.longitude,
@@ -274,7 +275,7 @@ function openSync() {
           <text class="head-title">{{ greetingText }}，{{ user.displayName }}</text>
           <view class="head-machine">
             <SfIcon name="truck" :size="26" color="rgba(255,255,255,.55)" />
-            <text class="head-machine-text">{{ user.profile?.deptName || '未分配作业队' }}</text>
+            <text class="head-machine-text">农机手</text>
             <text class="dot-sep">·</text>
             <text>{{ user.phone }}</text>
           </view>
@@ -328,8 +329,6 @@ function openSync() {
             <template v-else-if="currentTask">
               <text>{{ currentTask.workTypeName }}</text>
               <text>{{ currentTask.area }} 亩</text>
-              <text>距 {{ currentTask.distanceKm }} km</text>
-              <text>截止 <text class="hero-meta-strong">{{ formatTime(currentTask.deadline) }}</text></text>
             </template>
             <template v-else>
               <text>有新的派单会在这里出现</text>
@@ -352,9 +351,9 @@ function openSync() {
             <view class="stat-num">
               {{ counts.done }}<text class="stat-num-unit">/{{ totalTasks }}</text>
             </view>
-            <view class="stat-label">完成 / 今日任务</view>
+            <view class="stat-label">完成 / 总任务</view>
           </view>
-          <view class="stat">
+          <view class="stat stat--link" @tap="go('/pages/task/index?tab=pending')">
             <view class="stat-num" :style="{ color: counts.pending > 0 ? '#b8730a' : '' }">
               {{ counts.pending }}<text class="stat-num-unit">个</text>
             </view>
@@ -379,7 +378,7 @@ function openSync() {
       </view>
     </view>
     <scroll-view class="quick-scroll" scroll-x>
-      <view class="quick-chip quick-chip--voice" @tap="goAgent('打开语音助手')">
+      <view class="quick-chip quick-chip--voice" @tap="goAgent()">
         <SfIcon name="mic" :size="34" color="#c8f45a" />
         <text>语音说</text>
       </view>
@@ -550,8 +549,34 @@ function openSync() {
 </template>
 
 <style scoped>
+/* 首页统计区：数字与单位同行，避免“亩”换行导致三栏标签高度不一致 */
+.stats .stat-num {
+  white-space: nowrap;
+  font-size: 56rpx;
+}
+
+.stats .stat-num-unit {
+  font-size: 24rpx;
+  margin-left: 2rpx;
+}
+
+.stats .stat-label {
+  margin-top: 8rpx;
+  line-height: 1.3;
+  min-height: 32rpx;
+}
+
+.stat--link {
+  cursor: pointer;
+}
 .head--home {
-  padding-bottom: 56rpx;
+  background: var(--green-800);
+  border-radius: 0 0 24rpx 24rpx;
+  padding-bottom: 28rpx;
+}
+
+.head--home .head-tools {
+  margin-top: 24rpx;
 }
 
 .head-top {
