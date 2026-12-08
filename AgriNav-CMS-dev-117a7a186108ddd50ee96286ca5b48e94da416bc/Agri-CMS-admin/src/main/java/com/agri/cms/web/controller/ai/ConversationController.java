@@ -7,6 +7,7 @@ import com.agri.cms.ai.conversation.mapper.AgentConversationMessageMapper;
 import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.common.core.page.TableDataInfo;
+import com.agri.cms.common.utils.SecurityUtils;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -61,6 +62,33 @@ public class ConversationController extends BaseController {
         return getDataTable(list);
     }
 
+    @Operation(summary = "分页查询我的历史会话")
+    @GetMapping("/my")
+    public TableDataInfo myList(@RequestParam(required = false) String side) {
+        QueryWrapper<AgentConversation> wrapper = new QueryWrapper<>();
+        // 强制按当前登录用户过滤，避免通过参数查看他人会话
+        wrapper.eq("user_id", String.valueOf(SecurityUtils.getUserId()));
+        wrapper.eq(side != null && !side.isBlank(), "side", side);
+        wrapper.orderByDesc("last_message_time");
+
+        startPage();
+        List<AgentConversation> list = conversationMapper.selectList(wrapper);
+        return getDataTable(list);
+    }
+
+    @Operation(summary = "查询我的会话详情（含全部消息）")
+    @GetMapping("/my/{id}")
+    public AjaxResult myInfo(@PathVariable Long id) {
+        AgentConversation conversation = conversationMapper.selectById(id);
+        if (conversation == null) {
+            return AjaxResult.error("会话不存在或已被清理");
+        }
+        if (!String.valueOf(SecurityUtils.getUserId()).equals(conversation.getUserId())) {
+            return AjaxResult.error("无权查看该会话");
+        }
+        return AjaxResult.success("操作成功", buildDetail(id, conversation));
+    }
+
     @Operation(summary = "查询会话详情（含全部消息）")
     @GetMapping("/{id}")
     public AjaxResult getInfo(@PathVariable Long id) {
@@ -68,7 +96,10 @@ public class ConversationController extends BaseController {
         if (conversation == null) {
             return AjaxResult.error("会话不存在或已被清理");
         }
+        return AjaxResult.success("操作成功", buildDetail(id, conversation));
+    }
 
+    private Map<String, Object> buildDetail(Long id, AgentConversation conversation) {
         QueryWrapper<AgentConversationMessage> wrapper = new QueryWrapper<>();
         wrapper.eq("conversation_id", id).orderByAsc("create_time").orderByAsc("id");
         List<AgentConversationMessage> messages = messageMapper.selectList(wrapper);
@@ -76,6 +107,6 @@ public class ConversationController extends BaseController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("conversation", conversation);
         data.put("messages", messages);
-        return AjaxResult.success("操作成功", data);
+        return data;
     }
 }

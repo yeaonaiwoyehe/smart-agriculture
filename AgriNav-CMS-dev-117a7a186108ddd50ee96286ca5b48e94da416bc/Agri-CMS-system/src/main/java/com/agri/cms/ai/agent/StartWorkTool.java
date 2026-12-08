@@ -152,6 +152,32 @@ public class StartWorkTool implements AgentTool {
         };
     }
 
+    /**
+     * 确认卡片结构化数据：地块、类型、幅宽（默认 200），前端据此渲染可编辑的小卡片。
+     */
+    @Override
+    public Map<String, Object> buildConfirmDetail(Map<String, Object> arguments) {
+        Long plotId = ToolArgs.toLong(ToolArgs.get(arguments, PLOT_ID));
+        String workNo = ToolArgs.toText(ToolArgs.get(arguments, WORK_NO));
+        Long workType = ToolArgs.toLong(ToolArgs.get(arguments, WORK_TYPE));
+        Integer width = ToolArgs.toInt(ToolArgs.get(arguments, WIDTH));
+        if (width == null || width <= 0) {
+            width = DEFAULT_WIDTH;
+        }
+        if (plotId == null && workNo != null && !workNo.isBlank()) {
+            plotId = workOrderService.resolvePlotIdByWorkNo(workNo);
+        }
+        Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("type", "start_work");
+        detail.put("plotId", plotId);
+        detail.put("workNo", workNo);
+        detail.put("plotName", plotId == null ? null : workOrderService.plotName(plotId));
+        detail.put("workTypeName", workTypeName(workType));
+        detail.put("width", width);
+        detail.put("widthDefault", DEFAULT_WIDTH);
+        return detail;
+    }
+
     @Override
     public ToolResult execute(Map<String, Object> arguments) {
         Long userId = SecurityUtils.getUserId();

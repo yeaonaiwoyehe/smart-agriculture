@@ -4,6 +4,7 @@ import com.agri.cms.ai.knowledge.KnowledgeAnswer;
 import com.agri.cms.ai.tool.ToolConversation;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 问答路由的统一返回结果（A-07，A-10 扩展会话与工具信息）。
@@ -17,6 +18,7 @@ import java.util.List;
  * @param answer         回答文本
  * @param source         来源标注
  * @param confirmToken   写操作确认令牌，可空
+ * @param confirmDetail  写操作确认卡片的结构化数据，可空（前端渲染可编辑小卡片）
  * @param receiptNo      回执编号，可空
  * @param toolName       实际命中的工具名，可空（A-10 会话留存用）
  * @param costMs         本轮处理耗时（毫秒），可空（A-10）
@@ -30,6 +32,7 @@ public record RoutedAnswer(
         String answer,
         String source,
         String confirmToken,
+        Map<String, Object> confirmDetail,
         String receiptNo,
         String toolName,
         Long costMs,
@@ -52,6 +55,7 @@ public record RoutedAnswer(
                 answer,
                 source,
                 conv.confirmToken(),
+                conv.confirmDetail(),
                 conv.receiptNo(),
                 conv.toolName(),
                 null,
@@ -80,6 +84,7 @@ public record RoutedAnswer(
                 null,
                 null,
                 null,
+                null,
                 null);
     }
 
@@ -93,6 +98,7 @@ public record RoutedAnswer(
                 "REPLY",
                 answer,
                 "来源：—（闲聊，未取数）",
+                null,
                 null,
                 null,
                 null,
@@ -114,6 +120,43 @@ public record RoutedAnswer(
                 null,
                 null,
                 null,
+                null,
+                null);
+    }
+
+    /**
+     * 业务数据路径的直接答复（如确定性构造的"请选择任务"提示）。
+     */
+    public static RoutedAnswer businessReply(String answer) {
+        return new RoutedAnswer(
+                QueryRouteType.BUSINESS_DATA.getCode(),
+                QueryRouteType.BUSINESS_DATA.getDisplayName(),
+                "REPLY",
+                answer,
+                "数据来源：业务系统（当前账号的任务）",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null);
+    }
+
+    /**
+     * 超出农业服务范围或触碰安全边界时的拒答。
+     */
+    public static RoutedAnswer refused(String answer) {
+        return new RoutedAnswer(
+                QueryRouteType.UNKNOWN.getCode(),
+                "超出服务范围",
+                "REPLY",
+                answer,
+                "来源：AI 安全边界（仅回答农业相关问题）",
+                null,
+                null,
+                null,
+                null,
+                null,
                 null);
     }
 
@@ -123,7 +166,7 @@ public record RoutedAnswer(
     public RoutedAnswer withConversation(Long conversationId, Long costMs) {
         return new RoutedAnswer(
                 routeType, routeName, status, answer, source,
-                confirmToken, receiptNo, toolName, costMs, conversationId);
+                confirmToken, confirmDetail, receiptNo, toolName, costMs, conversationId);
     }
 
     private static String buildDataSource(ToolConversation conv) {

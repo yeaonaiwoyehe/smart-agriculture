@@ -66,6 +66,22 @@ public interface AgentTool {
     }
 
     /**
+     * 写操作的确认卡片数据（结构化字段），供前端渲染成可编辑的小卡片。
+     * 返回 null 时前端退化为纯文本确认摘要。
+     */
+    default Map<String, Object> buildConfirmDetail(Map<String, Object> arguments) {
+        return null;
+    }
+
+    /**
+     * 读工具的执行结果是否直接作为最终回复，不再交给大模型改写。
+     * 置为 true 时由工具输出固定格式（如统一的任务卡片），保证前端渲染样式稳定一致。
+     */
+    default boolean usesRawResult() {
+        return false;
+    }
+
+    /**
      * 执行工具，参数已通过框架校验。
      *
      * @param arguments 调用参数

@@ -79,8 +79,9 @@ export async function submitFeedback(
       labels: [{ dictCode }]
     }
   })
-  const data = (res.data || {}) as any
-  const id = typeof data === 'object' ? data.id : ''
+  // 后端 data 直接返回工单 id 字符串（兼容对象形式）
+  const raw = res.data as any
+  const id = (typeof raw === 'object' && raw !== null ? raw.id : raw) ?? ''
   return {
     id: String(id || '--'),
     type: payload.type,
@@ -110,4 +111,10 @@ export async function fetchFeedbackDetail(id: string): Promise<FeedbackItem> {
   const found = list.find((f) => f.id === id)
   if (!found) throw new Error('工单不存在')
   return found
+}
+
+/** 取消上报：DELETE /system/feedback/{id}（仅本人未受理工单可取消） */
+export async function cancelFeedback(id: string): Promise<void> {
+  if (isMockEnabled()) return
+  await request<AjaxResult>({ url: `/system/feedback/${id}`, method: 'DELETE' })
 }

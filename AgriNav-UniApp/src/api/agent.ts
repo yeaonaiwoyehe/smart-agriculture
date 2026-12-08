@@ -1,6 +1,10 @@
-import type { AgentCard, AgentMessage, AgentSession, UserProfile } from '@/types'
+import type {
+  AgentCard,
+  AgentMessage,
+  AgentSession,
+  StartWorkConfirmDetail
+} from '@/types'
 import { isMockEnabled } from '@/config'
-import { getCachedUser } from '@/utils/storage'
 import * as mockAgent from '@/mock/agent'
 import request from './request'
 
@@ -23,6 +27,8 @@ export interface AgentConfirm {
   params: Record<string, any>
   /** 后端写操作二次确认令牌（真实后端模式返回） */
   token?: string
+  /** 开工确认卡片的结构化数据 */
+  detail?: StartWorkConfirmDetail
 }
 
 export interface AgentReply {
@@ -94,15 +100,19 @@ function mapRouteAnswer(data: any): AgentReply {
 
   if (status === 'NEED_CONFIRM') {
     const answerText = normalizeAnswer(String(data?.answer || ''))
+    const detail = data?.confirmDetail as StartWorkConfirmDetail | undefined
+    // 开工确认由结构化卡片承载，不再重复展示长文本摘要
+    const isStartCard = detail?.type === 'start_work'
     return {
       tool,
-      text: answerText || '为避免误操作，请你确认后再执行。',
+      text: isStartCard ? '' : answerText || '为避免误操作，请你确认后再执行。',
       confirm: {
         action: toolName || 'unknown',
         label: `确认${label || '执行'}`,
         summary: answerText || `即将执行「${label || '操作'}」，请确认无误后再执行。`,
         params: {},
-        token: data?.confirmToken || undefined
+        token: data?.confirmToken || undefined,
+        detail: detail || undefined
       },
       source,
       conversationId
@@ -160,17 +170,21 @@ export async function askAgent(text: string, opts: AskAgentOptions = {}): Promis
 
 /**
  * 写操作二次确认：凭后端返回的 confirmToken 执行，返回回执编号。
+ * overrides 用于覆盖确认卡片上修改过的参数（如作业幅宽 width）。
  */
 export async function confirmAgentAction(
-  token: string
+  token: string,
+  overrides: Record<string, any> = {}
 ): Promise<{ text: string; card?: AgentCard; link?: string }> {
   if (isMockEnabled()) {
     throw new Error('演示模式下没有确认令牌')
   }
+  const query: Record<string, any> = { token }
+  if (overrides.width) query.width = overrides.width
   const res = await request<any>({
     url: '/llm/tool/confirm',
     method: 'GET',
-    query: { token },
+    query,
     raw: true,
     timeout: 90000
   })
@@ -305,17 +319,12 @@ function rowToMessage(row: any): AgentMessage {
   }
 }
 
-/** 分页拉取当前账号的后端会话列表 */
+/** 分页拉取当前账号的后端会话列表（后端按登录用户强制过滤） */
 export async function fetchRemoteSessions(pageNum = 1, pageSize = 50): Promise<AgentSession[]> {
-  const profile = getCachedUser<UserProfile>()
-  const userName = profile?.userName || profile?.phoneNumber
-  if (!userName) {
-    throw new Error('未获取到登录账号，请重新登录后再查看历史会话')
-  }
   const res = await request<any>({
-    url: '/agent/conversation/list',
+    url: '/agent/conversation/my',
     method: 'GET',
-    query: { pageNum, pageSize, userName },
+    query: { pageNum, pageSize, side: 'ag' },
     raw: true,
     timeout: 30000
   })
@@ -323,10 +332,10 @@ export async function fetchRemoteSessions(pageNum = 1, pageSize = 50): Promise<A
   return rows.map(rowToSession)
 }
 
-/** 拉取后端会话详情（含全部消息） */
+/** 拉取后端会话详情（含全部消息，仅限本人会话） */
 export async function fetchRemoteSessionDetail(remoteId: string): Promise<AgentSession> {
   const res = await request<any>({
-    url: `/agent/conversation/${remoteId}`,
+    url: `/agent/conversation/my/${remoteId}`,
     method: 'GET',
     raw: true,
     timeout: 30000

@@ -76,6 +76,14 @@ public class TaskQueryService {
     }
 
     /**
+     * 农活类型（2001-2008）映射为作业/单价类型（4001-4006）。
+     * 2007 无人机飞防、2008 粮食转运暂无映射，返回 null。
+     */
+    public Long pricingTypeOf(Long workTypeId) {
+        return workTypeId == null ? null : WORK_TYPE_TO_PRICING_TYPE.get(workTypeId);
+    }
+
+    /**
      * 查询当前可认领任务与我的任务。
      *
      * @param currentUserId 当前登录用户 ID（字符串形式）

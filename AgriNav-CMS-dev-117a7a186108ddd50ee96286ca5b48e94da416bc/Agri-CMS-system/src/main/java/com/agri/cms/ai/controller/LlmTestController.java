@@ -131,10 +131,16 @@ public class LlmTestController extends BaseController {
 
     /**
      * 写操作二次确认：凭确认令牌执行写工具，返回回执编号。
+     * width 可选，用于覆盖确认卡片上调整过的作业幅宽（厘米）。
      */
     @GetMapping("/tool/confirm")
-    public AjaxResult toolConfirm(@RequestParam String token) {
-        ToolConversation result = toolCallingService.confirm(token);
+    public AjaxResult toolConfirm(@RequestParam String token,
+                                  @RequestParam(required = false) Integer width) {
+        java.util.Map<String, Object> overrides = new java.util.HashMap<>();
+        if (width != null) {
+            overrides.put("width", width);
+        }
+        ToolConversation result = toolCallingService.confirm(token, overrides);
         if ("FAILED".equals(result.status())) {
             return AjaxResult.error(result.reply());
         }

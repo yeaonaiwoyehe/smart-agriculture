@@ -165,6 +165,23 @@ export interface AgentCard {
   link?: string
 }
 
+export interface StartWorkConfirmDetail {
+  type: 'start_work'
+  workNo?: string
+  workName?: string
+  workTypeName?: string
+  plotName?: string
+  plotAddress?: string
+  area?: number
+  unitPrice?: number
+  estimatedAmount?: number
+  deadline?: string
+  /** 当前作业幅宽（厘米），用户可在确认卡片上修改 */
+  width?: number
+  /** 默认作业幅宽（厘米） */
+  widthDefault?: number
+}
+
 export interface AgentMessage {
   id: string
   role: AgentRole
@@ -184,6 +201,10 @@ export interface AgentMessage {
     summary: string
     /** 后端写操作确认令牌（真实后端模式） */
     token?: string
+    /** 开工确认卡片的结构化数据（后端返回） */
+    detail?: StartWorkConfirmDetail
+    /** 用户在卡片上调整后的作业幅宽（厘米） */
+    width?: number
   }
 }
 
