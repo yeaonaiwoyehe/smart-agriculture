@@ -109,7 +109,7 @@ public class EffectiveTrajectoryController extends BaseController {
      * @author 姚锦伦
      * @since 2024/9/27
      */
-    @GetMapping("/byPhoneNumber")
+    @PostMapping("/byPhoneNumber")
     @Operation(summary = "生成轨迹")
     @PreAuthorize("@ss.hasPermi('trajectory:effective:generate')")
     public AjaxResult queryEffectiveTrajectoryByPhoneNumber(LocalDateTime startTime, LocalDateTime endTime) {
