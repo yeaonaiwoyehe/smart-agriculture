@@ -22,7 +22,7 @@ import {
   landFromBackend, machineFromBackend, workorderFromBackend,
   statementFromBackend, priceRuleFromBackend, farmWorkTaskFromBackend,
   settlementItemFromBackend, knowledgeDocFromBackend, knowledgeFaqFromBackend,
-  reviewRequestFromBackend, workDispatchFromBackend, optionalNum,
+  reviewRequestFromBackend, workDispatchFromBackend, num, optionalNum,
   rowsOf, pageOf, toStringId, toStringIdList, toLongIdList, trajectoryPointsFromBackend,
   sysUserFromBackend, sysRoleFromBackend, loginLogFromBackend,
   operationLogFromBackend, permissionAuditFromBackend, agentAuditLogFromBackend,

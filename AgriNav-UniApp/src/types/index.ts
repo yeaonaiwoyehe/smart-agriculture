@@ -82,7 +82,10 @@ export interface WorkOrder {
   status: WorkStatus
   startTime: string
   endTime?: string
+  /** 平台按 GPS 轨迹核算的实际有效面积（亩） */
   area?: number
+  /** 农户/终端上报面积（亩），用于和实际面积核算差异率 */
+  reportedArea?: number
   width: number
   totalPoints: number
   pendingPoints: number

@@ -21,6 +21,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -160,12 +162,14 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
                 trajectoryChecked.setPoints(trajectoryPoints);
             }
             // 查询并设置location信息
+            LandPlot landPlot = null;
             if (info.getPlotId() != null) {
-                LandPlot landPlot = landPlotMapper.selectById(info.getPlotId());
+                landPlot = landPlotMapper.selectById(info.getPlotId());
                 if (landPlot != null) {
                     trajectoryChecked.setLocation(landPlot.getAddress());
                 }
             }
+            fillAreaMetrics(trajectoryChecked, info, landPlot);
             //查询并设置工作类型信息和作物信息
             if (info.getWorkType() != null) {
                 LambdaQueryWrapper<FieldWork> workWapper = new LambdaQueryWrapper<>();
@@ -285,12 +289,14 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
                 trajectory.setArea(info.getArea());
             }
             // 查询并设置location信息
+            LandPlot landPlot = null;
             if (info.getPlotId() != null) {
-                LandPlot landPlot = landPlotMapper.selectById(info.getPlotId());
+                landPlot = landPlotMapper.selectById(info.getPlotId());
                 if (landPlot != null) {
                     trajectory.setLocation(landPlot.getAddress());
                 }
             }
+            fillAreaMetrics(trajectory, info, landPlot);
             //查询并设置工作类型信息
             if (info.getWorkType() != null) {
                 LambdaQueryWrapper<FieldWork> workWapper = new LambdaQueryWrapper<>();
@@ -375,6 +381,30 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         if (info.getArea() != null) {
             trajectory.setArea(info.getArea());
         }
+        if (info.getReportedArea() != null) {
+            trajectory.setReportedArea(info.getReportedArea());
+        }
         return trajectory;
+    }
+
+    /**
+     * 回填面积口径：
+     * area = 平台按轨迹核算的 GPS 实际有效面积；reportedArea = 农户/终端上报面积；
+     * landArea = 地块登记面积；diffRate = (上报 - GPS 实际) / 上报 * 100，上报为空或 0 时为 null。
+     */
+    private void fillAreaMetrics(Trajectory trajectory, TrajectoryInfo info, LandPlot plot) {
+        if (plot != null && plot.getLandArea() != null) {
+            trajectory.setLandArea(BigDecimal.valueOf(plot.getLandArea()));
+        }
+        trajectory.setDiffRate(calcDiffRate(info.getReportedArea(), info.getArea()));
+    }
+
+    private static BigDecimal calcDiffRate(BigDecimal reported, BigDecimal effective) {
+        if (reported == null || reported.signum() <= 0 || effective == null) {
+            return null;
+        }
+        return reported.subtract(effective)
+                .divide(reported, 4, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(100));
     }
 }

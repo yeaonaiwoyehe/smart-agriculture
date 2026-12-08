@@ -24,7 +24,7 @@
     </div>
 
     <div class="card compact-stats mt-3">
-      <div class="cs-item"><span class="l">轨迹面积合计</span><b class="num">{{ loadError ? '—' : stats.effective }} <small>亩</small></b></div>
+      <div class="cs-item"><span class="l">实际作业面积合计</span><b class="num">{{ loadError ? '—' : stats.effective }} <small>亩</small></b></div>
       <div class="cs-item"><span class="l">作业时长合计</span><b class="num">{{ loadError ? '—' : formatTotalDuration }} <small>h</small></b></div>
       <div class="cs-item"><span class="l">复核覆盖率</span><b class="num">{{ loadError || reviewError ? '—' : reviewCoverage }}</b></div>
     </div>
@@ -55,7 +55,7 @@
         <el-table-column label="类型" width="58"><template #default="{ row }">{{ row.type }}</template></el-table-column>
         <el-table-column label="开始时间" width="118"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.startAt }}</span></template></el-table-column>
         <el-table-column label="时长" width="70" align="right"><template #default="{ row }"><span class="num">{{ durationText(row) }}</span></template></el-table-column>
-        <el-table-column label="GPS 面积" width="80" align="right"><template #default="{ row }"><span class="num">{{ fmtArea(row.gpsArea) }}</span></template></el-table-column>
+        <el-table-column label="上报面积" width="80" align="right"><template #default="{ row }"><span class="num">{{ fmtArea(row.reportedArea) }}</span></template></el-table-column>
         <el-table-column label="有效面积" width="82" align="right"><template #default="{ row }"><span class="num strong">{{ fmtArea(row.effectiveArea) }}</span></template></el-table-column>
         <el-table-column label="差异率" width="78" align="right"><template #default="{ row }"><span class="num strong">{{ fmtDiffRate(row.diffRate) }}</span></template></el-table-column>
         <el-table-column label="异常" width="60" align="center"><template #default="{ row }"><span v-if="(row.anomalies || []).length" class="abn-chip"><el-icon :size="11"><Warning /></el-icon>{{ row.anomalies.length }}</span><span v-else class="hint">—</span></template></el-table-column>
@@ -84,8 +84,8 @@
         </div>
 
         <div class="top-metrics">
-          <div class="mini-metric"><div class="v num">{{ fmtMu(detail.gpsArea) }}</div><div class="l">轨迹面积</div></div>
-          <div class="mini-metric"><div class="v num">{{ fmtMu(detail.effectiveArea) }}</div><div class="l">有效作业面积</div></div>
+          <div class="mini-metric"><div class="v num">{{ fmtMu(detail.reportedArea) }}</div><div class="l">上报面积</div></div>
+          <div class="mini-metric"><div class="v num">{{ fmtMu(detail.effectiveArea) }}</div><div class="l">GPS 实际面积</div></div>
           <div class="mini-metric"><div class="v num">{{ fmtDiffRate(detail.diffRate) }}</div><div class="l">面积差异率</div></div>
           <div class="mini-metric"><div class="v num">{{ durationText(detail) }}</div><div class="l">作业时长</div></div>
         </div>
@@ -116,7 +116,7 @@
                 </div>
                 <div class="formula">
                   <div class="formula-title">面积关系说明</div>
-                  <div class="mono">轨迹面积 {{ fmtMu(detail.gpsArea) }} · 地块面积 {{ fmtMu(detail.landArea) }} · 有效作业面积 {{ fmtMu(detail.effectiveArea) }}</div>
+                  <div class="mono">上报面积 {{ fmtMu(detail.reportedArea) }} · 地块面积 {{ fmtMu(detail.landArea) }} · GPS 实际面积 {{ fmtMu(detail.effectiveArea) }}</div>
                   <div class="hint">“—”表示接口未提供该字段，0 表示接口返回的实际记录值。</div>
                 </div>
                 <div class="formula" style="margin-top: 10px">
@@ -138,7 +138,7 @@
                       <div class="calc-row"><span>轨迹长度</span><b class="num">{{ acctResult.travelLengthMetres == null ? '—' : `${acctResult.travelLengthMetres} m` }}</b></div>
                       <div class="calc-row"><span>重叠扣减</span><b class="num">{{ acctResult.overlapDeductionSquareMetres == null ? '—' : `${acctResult.overlapDeductionSquareMetres} ㎡` }}</b></div>
                       <div class="calc-row"><span>外扩扣减</span><b class="num">{{ acctResult.outsideDeductionSquareMetres == null ? '—' : `${acctResult.outsideDeductionSquareMetres} ㎡` }}</b></div>
-                      <div class="calc-row"><span>记录面积 / 差异</span><b class="num">{{ acctResult.recordedAreaMu == null ? '—' : `${acctResult.recordedAreaMu} 亩` }} / {{ acctResult.differenceFromRecordedAreaMu == null ? '—' : acctResult.differenceFromRecordedAreaMu }}</b></div>
+                      <div class="calc-row"><span>上报面积 / 差值(亩)</span><b class="num">{{ acctResult.recordedAreaMu == null ? '—' : `${acctResult.recordedAreaMu} 亩` }} / {{ acctResult.differenceFromRecordedAreaMu == null ? '—' : acctResult.differenceFromRecordedAreaMu }}</b></div>
                       <div class="calc-row"><span>轨迹点 / 分段</span><b class="num">{{ acctResult.pointCount ?? '—' }} / {{ acctResult.segmentCount ?? '—' }}</b></div>
                     </div>
                     <div v-for="(w, i) in acctResult.warnings" :key="i" class="hint">· {{ w }}</div>
@@ -301,7 +301,7 @@ function webStatus(w) {
 
 const stats = computed(() => {
   const list = allRows.value
-  const gps = list.reduce((s, w) => s + (Number.isFinite(w.gpsArea) ? w.gpsArea : 0), 0)
+  const reported = list.reduce((s, w) => s + (Number.isFinite(w.reportedArea) ? w.reportedArea : 0), 0)
   const eff = list.reduce((s, w) => s + (Number.isFinite(w.effectiveArea) ? w.effectiveArea : 0), 0)
   const diffs = list
     .map((w) => Number.isFinite(w.diffRate) ? w.diffRate : null)
@@ -313,7 +313,7 @@ const stats = computed(() => {
     pending: list.length - reviewRequests.value.filter((r) => r.status === 3 || r.status === 4).length,
     review: reviewPending,
     abnormal: reviewRejected,
-    gps: +gps.toFixed(1),
+    reported: +reported.toFixed(1),
     effective: +eff.toFixed(1),
     avgDiff: diffs.length ? +(diffs.reduce((s, v) => s + v, 0) / diffs.length).toFixed(1) : null
   }
@@ -356,11 +356,11 @@ const fmtDiffRate = (v) => {
 }
 
 function exportCsv() {
-  const head = ['作业单号', '地块', '片区', '机手', '作业类型', '开始时间', '时长(分钟)', 'GPS面积(亩)', '有效面积(亩)', '差异率(%)', '异常数', '状态']
+  const head = ['作业单号', '地块', '片区', '机手', '作业类型', '开始时间', '时长(分钟)', '上报面积(亩)', 'GPS实际面积(亩)', '差异率(%)', '异常数', '状态']
   const rows = filtered.value.map((w) => [
     w.id, w.landName, w.district, w.operatorName, w.type, w.startAt,
     Number.isFinite(w.duration) ? Math.round(w.duration) : '',
-    fmtArea(w.gpsArea), fmtArea(w.effectiveArea), fmtDiffRate(w.diffRate),
+    fmtArea(w.reportedArea), fmtArea(w.effectiveArea), fmtDiffRate(w.diffRate),
     (w.anomalies || []).length, webStatus(w)
   ])
   const csv = '\ufeff' + [head, ...rows].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n')
@@ -537,8 +537,8 @@ const calcRows = computed(() => {
     { label: '轨迹点数', value: pointCount == null ? '—' : `${pointCount} 点`, tone: '' },
     { label: '地块面积', value: fmtMu(d.landArea), tone: '' },
     { label: '边界裁剪', value: boundaryCut == null ? '—' : `− ${fmtMu(boundaryCut)}`, tone: boundaryCut > 0 ? 'neg' : '' },
-    { label: 'GPS 面积', value: fmtArea(d.gpsArea), tone: '' },
-    { label: '有效面积', value: fmtArea(d.effectiveArea), tone: '' }
+    { label: '上报面积', value: fmtArea(d.reportedArea), tone: '' },
+    { label: 'GPS 实际面积', value: fmtArea(d.effectiveArea), tone: '' }
   ]
 })
 const landShape = computed(() => {
@@ -624,7 +624,7 @@ async function doReview(action) {
     } catch { return }
   } else {
     try {
-      await ElMessageBox.confirm(`确认队长初核通过「${d.id}」？当前轨迹面积 ${fmtArea(d.gpsArea)} 亩 / 有效面积 ${fmtArea(d.effectiveArea)} 亩。通过后进入管理员终审。`, '复核确认', { type: 'warning', confirmButtonText: '确认通过', cancelButtonText: '取消' })
+      await ElMessageBox.confirm(`确认队长初核通过「${d.id}」？当前上报面积 ${fmtArea(d.reportedArea)} 亩 / GPS 实际面积 ${fmtArea(d.effectiveArea)} 亩。通过后进入管理员终审。`, '复核确认', { type: 'warning', confirmButtonText: '确认通过', cancelButtonText: '取消' })
     } catch { return }
   }
   try {

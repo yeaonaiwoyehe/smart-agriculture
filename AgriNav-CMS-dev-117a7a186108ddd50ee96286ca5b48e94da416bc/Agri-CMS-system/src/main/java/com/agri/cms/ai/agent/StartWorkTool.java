@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -26,6 +27,7 @@ public class StartWorkTool implements AgentTool {
     private static final String PLOT_ID = "plot_id";
     private static final String WORK_TYPE = "work_type";
     private static final String WIDTH = "width";
+    private static final String REPORTED_AREA = "reported_area";
     private static final String LONGITUDE = "longitude";
     private static final String LATITUDE = "latitude";
 
@@ -44,7 +46,7 @@ public class StartWorkTool implements AgentTool {
 
     @Override
     public String description() {
-        return "开始一项作业并生成作业单号。需要地块编号 plot_id 和作业类型 work_type（4001-4006），可选幅宽 width 与当前定位经纬度。当用户说开始作业、开始干活、下地干活时调用。";
+        return "开始一项作业并生成作业单号。需要地块编号 plot_id 和作业类型 work_type（4001-4006），可选幅宽 width、农户/终端上报面积 reported_area（亩）与当前定位经纬度。当用户说开始作业、开始干活、下地干活时调用。";
     }
 
     @Override
@@ -73,6 +75,11 @@ public class StartWorkTool implements AgentTool {
         width.put("type", "integer");
         width.put("description", "作业幅宽（厘米，可选）");
         properties.set(WIDTH, width);
+
+        ObjectNode reportedArea = objectMapper.createObjectNode();
+        reportedArea.put("type", "number");
+        reportedArea.put("description", "农户/终端上报的作业面积（亩，可选，用于和 GPS 实际面积核算差异率）");
+        properties.set(REPORTED_AREA, reportedArea);
 
         ObjectNode longitude = objectMapper.createObjectNode();
         longitude.put("type", "number");
@@ -106,11 +113,13 @@ public class StartWorkTool implements AgentTool {
         Long plotId = ToolArgs.toLong(ToolArgs.get(arguments, PLOT_ID));
         Long workType = ToolArgs.toLong(ToolArgs.get(arguments, WORK_TYPE));
         Integer width = ToolArgs.toInt(ToolArgs.get(arguments, WIDTH));
+        Double reportedAreaRaw = ToolArgs.toDouble(ToolArgs.get(arguments, REPORTED_AREA));
+        BigDecimal reportedArea = reportedAreaRaw == null ? null : BigDecimal.valueOf(reportedAreaRaw);
         Double longitude = ToolArgs.toDouble(ToolArgs.get(arguments, LONGITUDE));
         Double latitude = ToolArgs.toDouble(ToolArgs.get(arguments, LATITUDE));
 
         WorkOrderResult result = workOrderService.startWork(
-                plotId, workType, width, longitude, latitude,
+                plotId, workType, width, reportedArea, longitude, latitude,
                 String.valueOf(userId), userName);
 
         if (!result.success()) {

@@ -183,7 +183,7 @@ async function runAnomaly({ context, tool, mark, steps }) {
   const lines = a.slice(0, 3).map((x) => `· <b>${x.type}</b>｜${x.at}（轨迹点 #${x.point}）：${x.desc}`).join('<br/>')
   const diff = order?.diffRate === null || order?.diffRate === undefined ? null : `${order.diffRate}%`
   const content = `当前共 <b>${list.length} 条</b>有效轨迹，其中后端返回异常判定的有 <b>${abnormal.length} 条</b>。以 <b>${focus.id}</b>（${focus.landName || '未关联地块'}）为例：` +
-    `GPS 轨迹面积 ${show(order?.gpsArea, ' 亩')}，有效面积 ${show(order?.effectiveArea, ' 亩')}，差异 ${show(diff)}。` +
+    `上报面积 ${show(order?.reportedArea, ' 亩')}，GPS 实际面积 ${show(order?.effectiveArea, ' 亩')}，差异 ${show(diff)}。` +
     (a.length ? `<br/>${lines}` : '<br/>后端当前<b>未返回异常判定结果</b>，无法认定“无异常”；以上仅为面积原始对比。') +
     '<br/>复核结论需你确认后才会写入。'
   return {
@@ -195,8 +195,8 @@ async function runAnomaly({ context, tool, mark, steps }) {
         rows: [
           ['有效轨迹条数', list.length],
           ['后端返回异常的条数', abnormal.length],
-          ['GPS 轨迹面积', show(order?.gpsArea, ' 亩')],
-          ['有效作业面积', show(order?.effectiveArea, ' 亩')],
+          ['上报面积', show(order?.reportedArea, ' 亩')],
+          ['GPS 实际面积', show(order?.effectiveArea, ' 亩')],
           ['面积差异率', show(diff)]
         ]
       },
