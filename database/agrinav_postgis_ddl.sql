@@ -29,11 +29,13 @@ CREATE TABLE public.land_plot (
     center_point       geometry(Point, 4326),
     owner_name         varchar(64),
     owner_phone        varchar(20),
+    dept_id            bigint,
     CONSTRAINT pk_land_plot PRIMARY KEY (id)
 );
 COMMENT ON TABLE  public.land_plot IS '地块表';
 COMMENT ON COLUMN public.land_plot.boundary IS '地块边界多边形，WGS84(4326)';
 COMMENT ON COLUMN public.land_plot.center_point IS '地块中心点，WGS84(4326)';
+COMMENT ON COLUMN public.land_plot.dept_id IS '所属片区部门 ID，未划分片区时为空';
 
 CREATE TABLE public.land_plot_split (
     parent_id bigint PRIMARY KEY REFERENCES public.land_plot(id),

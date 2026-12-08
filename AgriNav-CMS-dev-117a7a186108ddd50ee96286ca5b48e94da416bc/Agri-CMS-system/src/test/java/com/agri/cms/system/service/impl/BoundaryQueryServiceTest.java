@@ -24,6 +24,14 @@ public class BoundaryQueryServiceTest {
     @Test public void invalidCoordinatesDoNotQueryDatabase(){assertThrows(ServiceException.class,()->service.check(1L,114d,91d,actor));verifyNoInteractions(plots,geo,access);}
     @Test public void insertedExclusionMatchesAreaCalculationPolicy()throws Exception{plot("插花地");LandPlotExclude hole=new LandPlotExclude();hole.setBoundary(BoundaryClippingServiceTest.box(40,-10,60,10));when(exclusions.selectList(any())).thenReturn(List.of(hole));var result=service.clip(1L,List.of(BoundaryClippingServiceTest.point(0,0),BoundaryClippingServiceTest.point(100,0)),actor);assertEquals(80,result.insideLength().doubleValue(),.001);assertEquals(20,result.excludedLength().doubleValue(),.001);}
     @Test public void normalPlotsDoNotUnexpectedlyActivateSpecialPlotExclusions()throws Exception{plot("普通地");assertEquals(100,service.clip(1L,List.of(BoundaryClippingServiceTest.point(0,0),BoundaryClippingServiceTest.point(100,0)),actor).insideLength().doubleValue(),.001);verifyNoInteractions(exclusions);}
-    @Test public void legacyAdapterCoversBoundaryAndRejectsUnknown(){var adapter=mock(WorkOrderGeoMapper.class,CALLS_REAL_METHODS);when(adapter.pointState(1L,114d,38d)).thenReturn("BOUNDARY");assertEquals(Integer.valueOf(1),adapter.countPointInside(1L,114d,38d));when(adapter.pointState(1L,114d,38d)).thenReturn("EXCLUDED");assertEquals(Integer.valueOf(0),adapter.countPointInside(1L,114d,38d));when(adapter.pointState(1L,114d,38d)).thenReturn("UNAVAILABLE");assertThrows(IllegalArgumentException.class,()->adapter.countPointInside(1L,114d,38d));}
+    @Test
+    public void legacyAdapterCoversBoundaryAndRejectsUnknown() {
+        var states = List.of("BOUNDARY", "EXCLUDED", "UNAVAILABLE").iterator();
+        WorkOrderGeoMapper adapter = (plotId, longitude, latitude) -> states.next();
+
+        assertEquals(Integer.valueOf(1), adapter.countPointInside(1L, 114d, 38d));
+        assertEquals(Integer.valueOf(0), adapter.countPointInside(1L, 114d, 38d));
+        assertThrows(IllegalArgumentException.class, () -> adapter.countPointInside(1L, 114d, 38d));
+    }
     @Test public void pointSqlUsesCoversGuardsAndBoundParameters(){var config=new Configuration();config.addMapper(WorkOrderGeoMapper.class);var sql=config.getMappedStatement(WorkOrderGeoMapper.class.getName()+".pointState").getBoundSql(Map.of("plotId",1L,"longitude",114d,"latitude",38d));assertTrue(sql.getSql().contains("ST_Covers"));assertTrue(sql.getSql().contains("ST_IsValid"));assertTrue(sql.getSql().contains("e.is_deleted=0"));assertFalse(sql.getSql().contains("114.0"));}
 }
