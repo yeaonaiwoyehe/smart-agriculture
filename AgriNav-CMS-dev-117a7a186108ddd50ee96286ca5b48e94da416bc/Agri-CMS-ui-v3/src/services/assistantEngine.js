@@ -1,5 +1,7 @@
 import * as api from '@/services/api'
 import { runAgent } from '@/services/agentEngine'
+// S14.53C-6E：悬浮助手工具角色门禁
+import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -15,6 +17,36 @@ const toolName = (id) => TOOL_NAMES[id] || id
 const num = (n, d = 1) => Number(n || 0).toFixed(d)
 const show = (v, unit = '') => (v === null || v === undefined || v === '' ? '暂无数据' : `${v}${unit}`)
 const money = (v) => (v === null || v === undefined ? '暂无数据' : Number(v).toLocaleString('zh-CN'))
+
+/* ---------- S14.53C-6E：悬浮助手工具角色门禁（fail-closed） ----------
+ * 与 agentEngine 同口径（依据后端只读审计 BE-10/BE-11/BE-13/BE-14）：
+ *  - T01 地块：TL deptId 片区 ✓，finance 全量（BE-13）→ admin+TL
+ *  - T02 农机：无数据范围（BE-11）→ 仅 admin
+ *  - T06/T07 有效轨迹/异常：无数据范围 → 仅 admin
+ *  - T08 结算：TL 片区 / finance 财务职责 ✓ → admin+TL+finance
+ * 未识别角色一律拒绝（fail-closed）。权限拒绝经 runAssistant 统一转为明确回复。
+ */
+function denyTool(toolId, reason) {
+  const err = new Error(reason)
+  err.permissionDenied = true
+  err.toolId = toolId
+  return err
+}
+
+function ensureToolAllowed(toolId) {
+  if (isAdminUser()) return
+  const tl = isTeamLeader()
+  const fin = isFinance()
+  const deny = {
+    T01: tl ? null : '地块数据仅管理员与片区负责人可用（后端地块查询当前对财务角色返回全量数据，BE-13 修复前不对财务开放）',
+    T02: '农机数据接口后端未提供片区数据范围（BE-11），仅管理员可用',
+    T06: '有效轨迹接口后端未提供片区数据范围，仅管理员可用',
+    T07: '异常研判的数据源（有效轨迹）无片区数据范围，仅管理员可用',
+    T08: (tl || fin) ? null : '结算数据仅管理员、片区负责人与财务人员可用'
+  }
+  const reason = deny[toolId]
+  if (reason) throw denyTool(toolId, reason)
+}
 
 const STEPS = {
   land: ['校验用户身份与数据范围', '解析地块与作业状态条件', '查询地块主数据 T01', '汇总面积、单价与待作业情况'],
@@ -77,12 +109,32 @@ export async function runAssistant({ agentId = 'MA-05', message, role = 'admin',
   await mark(1, 'done', 240)
 
   const handler = { land: runLand, machine: runMachine, anomaly: runAnomaly, settlement: runSettlement, todo: runTodo }[kind]
-  const reply = await handler({ message, context, role, tool, mark, steps })
+  // S14.53C-6E：权限拒绝不当作普通错误上抛，转为明确、可识别的“权限拒绝”回复
+  let reply
+  try {
+    reply = await handler({ message, context, role, tool, mark, steps })
+  } catch (err) {
+    if (err?.permissionDenied) {
+      steps.forEach((s) => { if (s.status === 'pending') s.status = 'error' })
+      emit({ type: 'step', index: steps.length - 1, steps })
+      reply = {
+        plainText: true,
+        content: `<b>权限拒绝（工具 ${err.toolId}）：</b>${err.message}。本次已拒绝调用该工具，不会请求或返回任何全量业务数据。`,
+        steps,
+        artifacts: {}
+      }
+      emit({ type: 'reply', reply })
+      return reply
+    }
+    throw err
+  }
   emit({ type: 'reply', reply })
   return reply
 }
 
 async function runLand({ message, context, tool, mark, steps }) {
+  // S14.53C-6E：地块 admin+TL（TL 后端 deptId 片区范围）；finance/未识别拒绝
+  ensureToolAllowed('T01')
   const lands = await api.listLands()
   await tool(2, 'T01', { scope: '按后端权限' }, { count: lands.length })
   await mark(2)
@@ -143,6 +195,8 @@ async function runLand({ message, context, tool, mark, steps }) {
 }
 
 async function runMachine({ tool, mark, steps }) {
+  // S14.53C-6E：农机接口无片区数据范围（BE-11），仅管理员可经 Agent 查询
+  ensureToolAllowed('T02')
   const machines = await api.listMachines()
   const listed = machines.filter((m) => m.available)
   await tool(2, 'T02', { source: '/agriculturalMachinery/list' }, { total: machines.length, listed: listed.length })
@@ -168,6 +222,8 @@ async function runMachine({ tool, mark, steps }) {
 }
 
 async function runAnomaly({ context, tool, mark, steps }) {
+  // S14.53C-6E：有效轨迹接口无片区数据范围，仅管理员可经 Agent 查询
+  ensureToolAllowed('T06')
   const list = await api.listWorkorders()
   // 真实轨迹没有“异常”状态字段，只能用后端返回的异常判定结果
   const abnormal = list.filter((w) => (w.anomalies || []).length)
@@ -210,6 +266,8 @@ async function runAnomaly({ context, tool, mark, steps }) {
 }
 
 async function runSettlement({ message, context, tool, mark, steps }) {
+  // S14.53C-6E：结算属财务职责（TL 后端有片区范围、finance 为本职数据）→ 三角色均可
+  ensureToolAllowed('T08')
   // listStatements 返回 { list, total }（后端分页），不是数组
   const { list, total } = await api.listStatements({ pageNum: 1, pageSize: 1000 })
   await tool(2, 'T08', { scope: '结算单' }, { count: total ?? null })
@@ -259,6 +317,9 @@ async function runSettlement({ message, context, tool, mark, steps }) {
 }
 
 async function runTodo({ tool, mark, steps }) {
+  // S14.53C-6E：待办混合轨迹（无片区范围，仅 admin）与结算/复核数据；
+  // 以最严格的 T06 门禁为准，TL/finance 不得经待办汇总间接获取全量轨迹
+  ensureToolAllowed('T06')
   const [workorders, statementRes, tasks, reviewRes] = await Promise.all([
     api.listWorkorders(),
     api.listStatements({ pageNum: 1, pageSize: 1000 }),

@@ -10,15 +10,18 @@
       </template>
     </PageHeader>
 
-    <el-alert type="info" :closable="false" show-icon class="mt-3"
+    <el-alert v-if="!canUseWorkbench" type="warning" :closable="false" show-icon class="mt-3"
+      title="当前账号没有可用的 CMS 角色权限"
+      description="Agent 工作台仅对管理员、片区负责人、财务人员开放；请确认账号角色配置后重新登录。" />
+    <el-alert v-else type="info" :closable="false" show-icon class="mt-3"
       title="Agent / 工具配置来自前端内置注册表"
       description="当前展示 5 个管理端智能体与 10 个业务工具，可直接对话；在线新增、编辑、启停与统计待后端配置接口开放。" />
 
-    <div class="grid cols-4">
+    <div v-if="canUseWorkbench" class="grid cols-4">
       <StatCard label="Agent 配置" :value="agents.length" unit="个" icon="Cpu" foot="前端内置注册表，共 5 个智能体" />
     </div>
 
-    <div class="workbench mt-3">
+    <div v-if="canUseWorkbench" class="workbench mt-3">
       <aside class="card agent-rail">
         <div class="rail-title">智能体</div>
         <div
@@ -126,11 +129,18 @@ import { Plus, Refresh, Delete } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores/app'
 import { getAgents, getTools, listAgentConversations, getAgentConversation, classifyApiError } from '@/services/api'
+import { isAdminRole, isSuperAdmin, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import AgentChat from '@/components/AgentChat.vue'
 
 const store = useAppStore()
+
+// S14.53C-7B（FE-3）：PRD 仅 admin / team_leader / finance 三类 CMS 角色可进入工作台；
+// 未知角色与角色未加载 fail-closed。页面可达权限与 Agent 工具权限分别判断：
+// 此处只控制页面初始化请求与历史会话入口，每个业务工具的权限仍由引擎 ensureToolAllowed 逐次拦截
+// （TL 可用 T01/T08/T09/T10、finance 可用 T08/T10，不受本门禁影响）。
+const canUseWorkbench = computed(() => isSuperAdmin() || isAdminRole() || isTeamLeader() || isFinance())
 const agents = ref([])
 const tools = ref([])
 const activeId = ref('MA-01')
@@ -174,6 +184,7 @@ function loadMore() {
 }
 
 async function load() {
+  if (!canUseWorkbench.value) return
   const [a, t] = await Promise.all([getAgents(), getTools()])
   agents.value = a
   tools.value = t
@@ -194,7 +205,7 @@ function resetChat() {
   newSession()
 }
 async function openSession(s) {
-  if (!s?.id) return
+  if (!canUseWorkbench.value || !s?.id) return
   sessionLoadingId.value = s.id
   try {
     const res = await getAgentConversation(s.id)

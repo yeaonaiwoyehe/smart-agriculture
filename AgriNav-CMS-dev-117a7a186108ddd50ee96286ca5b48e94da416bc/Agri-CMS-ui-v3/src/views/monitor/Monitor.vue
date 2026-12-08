@@ -1,65 +1,85 @@
 <template>
   <div class="page">
     <PageHeader
-      title="实时作业监控"
-      desc="农机实时位置与轨迹回放"
+      title="作业轨迹监控"
+      desc="基于后端已归档作业轨迹的回放与异常复核"
     >
       <template #actions>
-        <span class="live-badge">
-          <span class="live-dot" />
-          真实轨迹 · {{ pollIntervalSec }} 秒刷新 · <span class="next-count" :title="nextRefreshTooltip">{{ nextRefreshText }}</span>
+        <!-- S14.61B：后端没有实时定位接口，刷新状态只描述「归档数据重新拉取」，不再使用在线脉冲样式 -->
+        <span v-if="!blocked" class="sync-badge">
+          <span class="sync-dot" />
+          归档轨迹 · {{ pollIntervalSec }} 秒刷新 · <span class="next-count" :title="nextRefreshTooltip">{{ nextRefreshText }}</span>
         </span>
-        <el-button :icon="Refresh" @click="refresh">刷新</el-button>
+        <el-button v-if="!blocked" :icon="Refresh" @click="refresh">刷新</el-button>
       </template>
     </PageHeader>
 
+    <el-alert v-if="!blocked" type="info" :closable="false" show-icon class="mt-3"
+      title="数据口径：本页展示的是后端已归档的作业轨迹点序列，不是农机实时 GPS 位置"
+      description="后端当前未提供实时定位、在线状态与遥测接口；地图轨迹来自 GET /trajectory/playback 的归档分段，播放头只表示回放进度，不代表农机当前位置。" />
+
     <el-alert v-if="truncatedNote" type="warning" :closable="false" show-icon class="mt-3" :title="truncatedNote" />
 
-    <!-- S14.40B：实时数据失败单独提示，不遮挡已成功区域 -->
-    <el-alert v-if="loadError" type="error" :closable="false" show-icon class="mt-3" :title="`实时数据加载失败：${loadError}`">
+    <!-- S14.40B：基础数据失败单独提示，不遮挡已成功区域 -->
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon class="mt-3" :title="`基础数据加载失败：${loadError}`">
       <template #default><el-button size="small" type="primary" @click="refresh">重试</el-button></template>
     </el-alert>
 
     <!-- 地块关联索引（低频静态数据）加载失败：明确降级口径，允许手动重试 -->
-    <el-alert v-if="landIndexError" type="warning" :closable="false" show-icon class="mt-3"
+    <el-alert v-if="!blocked && landIndexError" type="warning" :closable="false" show-icon class="mt-3"
       title="地块关联索引加载失败：作业单将回退显示原始作业地点；面积/边界以轨迹接口自带字段为准，地块名显示为空">
       <template #default><el-button size="small" @click="loadLandIndex">重试</el-button></template>
     </el-alert>
 
-    <div class="grid cols-4 compact-stats" v-loading="loading">
-      <StatCard label="轨迹农机" :value="stats.tracked" unit="台" icon="Van" :foot="`农机档案共 ${stats.total} 台`" />
-      <StatCard label="有效轨迹" :value="stats.records" unit="条" icon="VideoPlay" foot="按有效轨迹记录统计" />
+    <!-- S14.53C-6D：农机（无鉴权无数据范围）与有效轨迹（仅 hasPermi、无片区范围）均无法确认 team_leader 归属，
+         finance/未识别角色属非财务数据 → 三类角色整页 fail-closed，零请求、不启动轮询 -->
+    <el-alert v-if="blocked" type="info" :closable="false" show-icon class="mt-3"
+      title="作业轨迹监控暂不可用"
+      :description="tlUser
+        ? '监控数据接口（农机档案、有效轨迹）后端未提供片区数据范围，无法确认记录归属，不加载全量数据。'
+        : '本页属生产业务数据，不属于财务职责范围，当前角色不加载、不展示监控数据。'" />
+
+    <div v-if="!blocked" class="grid cols-4 compact-stats" v-loading="loading">
+      <StatCard label="已关联农机" :value="stats.matched" unit="台" icon="Van" :foot="`农机档案共 ${stats.total} 台 · 未关联 ${stats.unmatched} 台`" />
+      <StatCard label="有效轨迹记录" :value="stats.records" unit="条" icon="VideoPlay" foot="按有效轨迹记录统计" />
       <StatCard label="有效作业面积" :value="stats.effectiveArea" unit="亩" icon="DataLine" foot="按有效轨迹面积汇总" />
-      <StatCard label="异常轨迹数" :value="stats.abnormalCount ?? '—'" :unit="stats.abnormalCount === null ? '' : '条'" icon="Warning" tone="red" foot="当前接口未提供异常判定" />
+      <StatCard label="当前作业单异常" :value="anomalyStat.text" :unit="anomalyStat.unit" icon="Warning" tone="red" foot="仅当前选中作业单 · 后端规则推断" />
     </div>
 
-    <div class="monitor-grid mt-3">
-      <PanelCard title="农机轨迹分布" sub="独立加载最多 200 条可用边界，点击可聚焦边界">
-        <template #extra><span class="tag green">{{ mapLands.length }} 块 · {{ trackMode === 'original' ? '原始' : '有效' }}轨迹 {{ activeTrack.length }} 点</span></template>
-        <div v-loading="mapLoading">
+    <div v-if="!blocked" class="monitor-grid mt-3">
+      <PanelCard title="地块与归档轨迹" :sub="`地块边界独立加载最多 200 条 · 轨迹按作业单回放 · ${nowText}`">
+        <template #extra>
+          <span class="tag green">{{ mapLands.length }} 块 · {{ trackModeLabel }} {{ activeTrack.length }} 点 · {{ segmentCount }} 段</span>
+        </template>
+        <div v-loading="mapLoading || playbackState.loading">
+          <!-- S14.61D：地图错误、回放错误各自独立提示，互不遮蔽，地图容器本身始终保留 -->
           <el-alert v-if="mapError" type="error" :closable="false" show-icon class="mb-2" :title="mapError">
             <el-button size="small" @click="loadMapLands">重新加载</el-button>
           </el-alert>
-          <el-empty v-else-if="!mapLoading && !mapLands.length" description="暂无可展示的地块边界数据" />
+          <el-alert v-if="playbackState.error" type="error" :closable="false" show-icon class="mb-2"
+            :title="`轨迹回放加载失败：${playbackState.error}`">
+            <el-button size="small" @click="reloadPlayback">重试</el-button>
+          </el-alert>
           <FarmMap
-            v-else
+            v-if="mapLands.length"
             :lands="mapLands"
             :machines="monitoredMachines"
             :active-track="activeTrack"
+            :break-before="breakBefore"
             :play-index="playIndex"
-            :anomalies="anomalies"
+            :anomalies="mapAnomalies"
             :height="560"
             show-labels
-            :live="nowText"
             @select-machine="selectMachine"
           />
+          <el-empty v-else-if="!mapLoading && !mapError" description="暂无可展示的地块边界数据" />
         </div>
       </PanelCard>
 
       <div class="side-stack" v-loading="loading">
-        <PanelCard title="轨迹农机" :sub="`点击切换监控对象 · ${monitoredMachines.length} 台`" tight>
+        <PanelCard title="农机与轨迹账号" :sub="`点击切换监控对象 · 已关联 ${stats.matched} 台 / 共 ${stats.total} 台`" tight>
           <div class="m-list">
-            <div v-if="!monitoredMachines.length" class="hint" style="padding: 8px">暂无关联有效轨迹点位的农机</div>
+            <div v-if="!monitoredMachines.length" class="hint" style="padding: 8px">暂无农机档案数据</div>
             <div
               v-for="m in monitoredMachines"
               :key="m.id"
@@ -67,77 +87,135 @@
               :class="{ active: m.id === selectedId }"
               @click="selectMachine(m)"
             >
-              <span class="m-dot" :class="!m.workStatus ? 'gray' : m.workStatus === '作业中' ? 'green' : 'blue'" />
+              <span class="m-dot" :class="m.orderCount ? 'blue' : 'gray'" />
               <div style="min-width: 0">
                 <div class="strong" style="font-size: 12px">
                   {{ m.name || m.id }}
                 </div>
-                <div class="hint" style="font-size: 10.5px">{{ m.landName || m.location || '作业地点未填写' }} · {{ m.pointCount }} 个轨迹点</div>
+                <div class="hint" style="font-size: 10.5px">
+                  <template v-if="m.account">{{ m.account }} · {{ m.orderCount }} 条归档轨迹</template>
+                  <template v-else>档案无创建账号，无法关联轨迹账号</template>
+                </div>
+                <div v-if="m.orderCount" class="hint" style="font-size: 10px">最近归档 {{ displayTime(m.lastActive) }}</div>
               </div>
-              <StatusTag v-if="m.workStatus" :status="m.workStatus" />
-              <span v-else class="hint" style="font-size: 10.5px">状态暂无</span>
+              <span v-if="!m.orderCount" class="tag no-dot gray" style="margin-left: auto">未关联</span>
             </div>
           </div>
         </PanelCard>
 
-        <PanelCard title="作业详情" :sub="activeWorkorder ? `作业单 ${activeWorkorder.id}` : '当前农机暂无作业单'" tight>
-          <div class="sel-head">
-            <span class="strong" style="font-size: 12.5px">{{ selected?.name || selected?.id || '—' }}</span>
-            <span class="hint" style="font-size: 11px">{{ currentLand }}</span>
-            <span class="tag no-dot gray" style="margin-left: auto">{{ selected?.workStatus || '—' }}</span>
+        <PanelCard title="作业详情" :sub="activeWorkorder ? `作业单 ${activeWorkorder.id}` : '当前农机暂无归档作业单'" tight>
+          <div v-if="!activeWorkorder" class="hint" style="padding: 4px 2px; font-size: 11px">
+            <template v-if="!selected">请选择左侧农机</template>
+            <template v-else-if="!selected.account">该农机档案没有创建账号（createBy），无法按 createBy → 轨迹账号关联作业单；不推测关联关系。</template>
+            <template v-else>账号 {{ selected.account }} 暂无归档作业轨迹</template>
           </div>
-          <div class="mini-grid">
-            <div class="mini-metric"><div class="v num">{{ activeWorkorder?.effectiveArea ?? '—' }}</div><div class="l">有效面积（亩）</div></div>
-            <div class="mini-metric"><div class="v num">{{ activeTrack.length }}</div><div class="l">轨迹点数</div></div>
-            <div class="mini-metric"><div class="v num">{{ workHours }}</div><div class="l">作业时长（h）</div></div>
-            <div class="mini-metric"><div class="v num" style="font-size: 12px">{{ reportTime }}</div><div class="l">最后上报</div></div>
-          </div>
-          <div class="progress-line">
-            <span class="hint">轨迹面积 / 地块面积</span>
-            <b class="num">{{ areaCompletion === null ? '—' : `${areaCompletion}%` }}</b>
-          </div>
-          <el-progress :percentage="areaCompletion || 0" :stroke-width="7" :show-text="false" />
-          <div class="play-bar">
-            <el-button
-              size="small"
-              :type="playing ? 'default' : 'primary'"
-              :icon="playing ? VideoPause : VideoPlay"
-              :disabled="!activeTrack.length"
-              @click="togglePlay"
-            >{{ playing ? '暂停' : '回放' }}</el-button>
-            <el-button size="small" :loading="originalLoading" :disabled="!activeWorkorder" @click="loadOriginalTrajectory">原始轨迹</el-button>
-            <el-button v-if="trackMode === 'original'" size="small" @click="showEffectiveTrajectory">有效轨迹</el-button>
-            <div class="seg">
-              <button v-for="s in [1, 2, 4]" :key="s" :class="{ active: playSpeed === s }" @click="setSpeed(s)">{{ s }}x</button>
+          <template v-else>
+            <div class="sel-head">
+              <span class="strong" style="font-size: 12.5px">{{ selected?.name || selected?.id || '—' }}</span>
+              <span class="hint" style="font-size: 11px">{{ currentLand }}</span>
+              <span class="tag no-dot gray" style="margin-left: auto">{{ trackModeLabel }}</span>
             </div>
-            <span class="hint" style="margin-left: auto; font-size: 10.5px">{{ pointTime }}</span>
-          </div>
-          <el-slider v-model="playIndex" :max="sliderMax" :disabled="!activeTrack.length" size="small" />
-          <div class="hint" style="font-size: 10.5px">
-            轨迹点 {{ activeTrack.length ? playIndex + 1 : 0 }} / {{ activeTrack.length }} · 点位时间 {{ pointTime }}
-          </div>
+            <div class="mini-grid">
+              <div class="mini-metric"><div class="v num">{{ activeWorkorder.effectiveArea ?? '—' }}</div><div class="l">有效面积（亩）</div></div>
+              <div class="mini-metric"><div class="v num">{{ activeTrack.length }}</div><div class="l">回放轨迹点</div></div>
+              <div class="mini-metric"><div class="v num">{{ workHours }}</div><div class="l">作业时长（h）</div></div>
+              <div class="mini-metric"><div class="v num" style="font-size: 11.5px">{{ orderRange }}</div><div class="l">作业区间</div></div>
+            </div>
+            <div class="progress-line">
+              <span class="hint">轨迹面积 / 地块面积</span>
+              <b class="num">{{ areaCompletion === null ? '—' : `${areaCompletion}%` }}</b>
+            </div>
+            <el-progress :percentage="areaCompletion || 0" :stroke-width="7" :show-text="false" />
+
+            <div v-if="playbackState.data" class="hint metrics-line">
+              {{ playbackState.data.coordinateSystem || '坐标系未返回' }}
+              · 去重 {{ playbackState.data.removedDuplicates }} 点 · 跳过 {{ playbackState.data.skippedInvalid }} 点
+              <template v-if="playbackState.data.startTime || playbackState.data.endTime">
+                · 回放窗口 {{ displayTime(playbackState.data.startTime) }} ~ {{ displayTime(playbackState.data.endTime) }}
+              </template>
+            </div>
+
+            <div class="play-bar">
+              <el-button
+                size="small"
+                :type="playing ? 'default' : 'primary'"
+                :icon="playing ? VideoPause : VideoPlay"
+                :disabled="!activeTrack.length"
+                @click="togglePlay"
+              >{{ playing ? '暂停' : '回放' }}</el-button>
+              <div class="seg">
+                <button :class="{ active: trackMode === 'effective' }" :disabled="playbackState.loading" @click="setTrackMode('effective')">有效轨迹</button>
+                <button :class="{ active: trackMode === 'original' }" :disabled="playbackState.loading" @click="setTrackMode('original')">原始轨迹</button>
+              </div>
+              <div class="seg">
+                <button v-for="s in [1, 2, 4]" :key="s" :class="{ active: playSpeed === s }" @click="setSpeed(s)">{{ s }}x</button>
+              </div>
+              <span class="hint" style="margin-left: auto; font-size: 10.5px">{{ pointTime }}</span>
+            </div>
+            <el-slider v-model="playIndex" :max="sliderMax" :disabled="!activeTrack.length" size="small" />
+            <div class="hint" style="font-size: 10.5px">
+              轨迹点 {{ activeTrack.length ? playIndex + 1 : 0 }} / {{ activeTrack.length }} · 点位时间 {{ pointTime }}
+            </div>
+            <div class="hint" style="font-size: 10.5px; padding-top: 4px">
+              <template v-if="trackMode === 'original'">
+                原始轨迹 = 终端原始点（Elasticsearch），含地块外行驶点、未按地块边界裁剪，含无效点与重复点。
+              </template>
+              <template v-else>
+                有效轨迹 = 后端已保存的作业点序列（PostGIS 归档），不代表每个点都参与面积核算，面积以裁剪去重后的核算结果为准。
+              </template>
+            </div>
+            <div v-if="!playbackState.loading && !playbackState.error && !activeTrack.length" class="hint" style="font-size: 11px; color: var(--amber-600)">
+              该作业单在此模式下没有可回放的轨迹点{{ playbackState.data ? '（后端已返回，warnings 见下方）' : '' }}
+            </div>
+            <div v-for="(w, i) in playbackWarnings" :key="`pw-${i}`" class="hint warn-line">• {{ w }}</div>
+          </template>
         </PanelCard>
 
-        <PanelCard title="超界与异常提醒" sub="当前有效轨迹接口未返回异常判定结果" tight>
-          <div class="alert-title">超界作业提醒</div>
-          <div v-for="a in boundaryAlerts" :key="a.key" class="alert-row" @click="focusAlert(a)">
-            <span class="alert-dot red" />
-            <div style="min-width: 0">
-              <div class="strong" style="font-size: 11.5px">{{ a.landName }} · {{ machineLabel(a) }}</div>
-              <div class="hint" style="font-size: 10.5px">{{ a.at?.slice(11) }} · 越界扣除 {{ a.area }} 亩</div>
-            </div>
+        <PanelCard title="异常识别" sub="GET /trajectory/playback/anomalies · 仅当前选中作业单" tight>
+          <div v-if="!activeWorkorder" class="hint" style="font-size: 11px">
+            未选择作业单，未发起异常识别请求；不对全部作业单批量并发调用。
           </div>
-          <div v-if="!boundaryAlerts.length" class="hint" style="font-size: 11px">当前接口未提供超界判定，不能据此认定无超界</div>
-          <div class="alert-title mt-2">异常轨迹</div>
-          <div v-for="w in abnormalOrders" :key="w.id" class="alert-row" @click="focusOrder(w)">
-            <span class="alert-dot amber" />
-            <div style="min-width: 0">
-              <div class="strong" style="font-size: 11.5px">{{ w.landName || w.location || '作业地点未填写' }} · {{ machineLabel(w) }}</div>
-              <div class="hint" style="font-size: 10.5px">{{ w.id }} · 差异 {{ w.diffRate }}%</div>
-            </div>
+          <div v-else-if="anomaliesState.loading" class="hint" style="font-size: 11px">正在按后端规则识别异常…</div>
+          <div v-else-if="anomaliesState.error" class="hint" style="font-size: 11px; color: var(--red-600)">
+            异常识别请求失败：{{ anomaliesState.error }}。请求失败不等于无异常，请重试。
+            <el-button text size="small" style="padding: 0 4px" @click="reloadAnomalies">重试</el-button>
           </div>
-          <div v-if="!abnormalOrders.length" class="hint" style="font-size: 11px">当前接口未提供异常判定，不能据此认定无异常</div>
-          <el-button text size="small" style="padding: 4px 0 0" @click="goWorkorders">查看全部作业单 →</el-button>
+          <template v-else-if="anomaliesState.data">
+            <div class="hint" style="font-size: 10.5px; padding-bottom: 4px">
+              共 {{ anomaliesState.data.events.length }} 条 · 采样点 {{ anomaliesState.data.pointCount }} 个
+              · 来源 {{ anomaliesState.data.source || '—' }}
+              · 转场识别{{ anomaliesState.data.transferChecked ? '已执行' : '未执行（地块边界不可用）' }}
+            </div>
+            <div class="alert-list">
+              <div v-for="e in anomalyEvents" :key="e.key" class="alert-row" @click="focusAnomaly(e)">
+                <span class="alert-dot amber" />
+                <div style="min-width: 0">
+                  <div class="strong" style="font-size: 11.5px">{{ e.label }}</div>
+                  <div class="hint" style="font-size: 10.5px">
+                    {{ displayTime(e.startTime) }}<template v-if="e.endTime && e.endTime !== e.startTime"> → {{ displayTime(e.endTime) }}</template>
+                    · 持续 {{ fmtDuration(e.durationSeconds) }}
+                    <template v-if="e.displacementMetres !== null"> · 位移 {{ fmtNum(e.displacementMetres) }} m</template>
+                    <template v-if="e.inferredSpeedKmh !== null"> · 推断 {{ fmtNum(e.inferredSpeedKmh) }} km/h</template>
+                    <template v-if="e.maxDisplacementMetres !== null"> · 最大偏离 {{ fmtNum(e.maxDisplacementMetres) }} m</template>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div v-if="!anomalyEvents.length" class="hint" style="font-size: 11px">
+              后端按当前规则未识别到异常事件；这不等于证明不存在异常，需结合原始轨迹与地块边界人工复核。
+            </div>
+            <div v-for="(w, i) in anomalyWarnings" :key="`aw-${i}`" class="hint warn-line">• {{ w }}</div>
+            <div v-if="anomaliesState.data.rules" class="hint" style="font-size: 10px; padding-top: 4px">
+              规则：间隔 &gt;{{ ruleText.gap }} 秒记轨迹缺口、停留 ≥{{ ruleText.stop }} 秒且半径 ≤{{ ruleText.stopRadius }} m、
+              速度 &gt;{{ ruleText.overspeed }} km/h 记推断超速、单腿 ≥{{ ruleText.spikeLeg }} m 且折返 ≤{{ ruleText.spikeReturn }} m 记跳点、
+              越界位移 ≥{{ ruleText.transfer }} m 记疑似转场。均为推断结果，不修改轨迹与核算。
+            </div>
+            <div v-else class="hint" style="font-size: 10px; padding-top: 4px">
+              后端未返回判定规则阈值，页面不自行假定口径。
+            </div>
+          </template>
+          <div v-else class="hint" style="font-size: 11px">异常识别尚未执行</div>
+          <el-button text size="small" style="padding: 6px 0 0" @click="goWorkorders">查看全部作业单 →</el-button>
         </PanelCard>
       </div>
     </div>
@@ -145,23 +223,45 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { listMachines, listLands, listLandsForMap, listWorkorders, getOriginalTrajectory } from '@/services/api'
+import {
+  listMachines,
+  listLands,
+  listLandsForMap,
+  listWorkorders,
+  getTrajectoryPlayback,
+  getTrajectoryAnomalies
+} from '@/services/api'
+// S14.53C-6D：三角色数据范围收敛（本轮保留原门禁，不放宽）
+import { isAdminUser, isTeamLeader } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
-import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
 
 const router = useRouter()
 
-/* --------------- 轮询常量（S13.13 治理） ---------------
- * 每 30 秒并行拉取农机、地块、有效轨迹三份全量数据；
- * 间隔 5 秒的原始实现会产生明显的后端压力与前端渲染开销。
- * 注意：当前接口不支持增量查询，这里只做频率治理，不伪造增量能力。
+/* ---------- S14.53C-6D：三角色数据范围收敛 ----------
+ * 后端源码核实（只读审计）：
+ *  - 农机 POST /agriculturalMachinery/list：注解被注释、Service 无数据范围（BE-11）→ 任何角色全量；
+ *  - 有效轨迹 POST /effectiveTrajectory/conditions（作业单数据源）：仅 hasPermi 门禁、无片区范围；
+ *  - 轨迹回放 GET /trajectory/playback 与 /trajectory/playback/anomalies：无 @PreAuthorize，
+ *    仅按 owner（createdBy 或 phoneNumber 本人）校验，管理员可查任意作业单 → 无片区范围；
+ *  - 地块列表（listLands/listLandsForMap）：team_leader 有 deptId 片区过滤，但监控主体依赖
+ *    农机+轨迹两路全量数据，单独展示地块无法构成可用且合规的监控视图。
+ * → team_leader、finance、未识别角色整页 fail-closed：零请求、不启动 30 秒轮询。
+ * 本轮新增的回放/异常调用同样先过 blocked，权限未加载（roles/permissions 为空）即拒绝。
+ */
+const adminUser = computed(() => isAdminUser())
+const tlUser = computed(() => isTeamLeader())
+const blocked = computed(() => !adminUser.value)
+
+/* --------------- 轮询常量（S13.13 治理，本轮不改变频率） ---------------
+ * 每 30 秒并行拉取农机、作业轨迹两份全量数据；回放/异常结果按 (作业单, 模式) 缓存，
+ * 轮询不会重复请求归档轨迹接口。
  */
 const POLL_INTERVAL_MS = 30_000
 const pollIntervalSec = POLL_INTERVAL_MS / 1000
@@ -190,12 +290,24 @@ const playSpeed = ref(1)
 const nowText = ref('等待数据')
 const truncatedNote = ref('')
 const trackMode = ref('effective')
-const originalTrajectory = ref({ track: [], trackTimes: [] })
-const originalLoading = ref(false)
+
+/* ---------- 轨迹回放（GET /trajectory/playback）与异常识别（/trajectory/playback/anomalies） ----------
+ * 两者都只对「当前选中的作业单」发一次请求，用 (orderId, mode) 作缓存键：
+ *  - mode = effective → 归档有效轨迹（PostGIS），mode = original → 终端原始点（ES）；
+ *  - 用 trajectoryId 调用时后端自行取作业单的手机号与起止时间并夹紧，前端不传时间，
+ *    避免把 "yyyy-MM-dd HH:mm:ss" 当作 ISO DATE_TIME 提交造成 400；
+ *  - 请求失败只记录错误，绝不把失败当成「无轨迹 / 无异常」。
+ */
+const playbackState = ref({ loading: false, error: '', data: null, orderId: '', mode: '' })
+const anomaliesState = ref({ loading: false, error: '', data: null, orderId: '', mode: '' })
+const playbackCache = new Map()
+const anomalyCache = new Map()
+let playbackRequest = 0
+let anomalyRequest = 0
+
 let tickTimer = null
 let playTimer = null
 let requestPending = false
-let loadedOnce = false
 // KeepAlive 下 onMounted 与 onActivated 会在首次进入时连续触发，用它防止重复 load
 let mountedLoaded = false
 
@@ -209,8 +321,8 @@ const nextRefreshText = computed(() => {
   return s ? `${s}s 后刷新` : '刷新中…'
 })
 const nextRefreshTooltip = computed(() => isPaused.value
-  ? '页面隐藏或组件未激活时自动暂停轮询，恢复可见后继续'
-  : `${pollIntervalSec} 秒刷新一次（当前还有 ${Math.max(0, Math.ceil(nextRefreshSec.value))} 秒）`)
+  ? '页面隐藏或组件未激活时自动暂停刷新，恢复可见后继续'
+  : `每 ${pollIntervalSec} 秒重新拉取一次归档数据（当前还有 ${Math.max(0, Math.ceil(nextRefreshSec.value))} 秒）`)
 
 // 请求锁 + 并发保护 + 页面隐藏暂停
 const isPaused = ref(false)
@@ -246,55 +358,112 @@ function displayTime(value) {
   const text = String(value).replace('T', ' ')
   return text.length >= 19 ? text.slice(11, 19) : text
 }
-function ordersForMachine(machine) {
-  if (!machine) return []
-  return workorders.value.filter((w) =>
-    (w.machineId && w.machineId === machine.id) ||
-    (w.phoneNumber && w.phoneNumber === machine.phone)
-  )
+/** 只显示「月-日 时:分」，用于作业区间等紧凑位置；缺值返回 — */
+function shortTime(value) {
+  if (!value) return '—'
+  const text = String(value).replace('T', ' ')
+  return text.length >= 16 ? text.slice(5, 16) : text
 }
-function latestOrderFor(machine) {
-  return [...ordersForMachine(machine)].sort((a, b) => {
-    const aTimes = a.trackTimes?.filter(Boolean) || []
-    const bTimes = b.trackTimes?.filter(Boolean) || []
-    return timeValue(bTimes[bTimes.length - 1] || b.endAt || b.startAt) -
-      timeValue(aTimes[aTimes.length - 1] || a.endAt || a.startAt)
-  })[0] || null
+function fmtNum(value) {
+  const n = Number(value)
+  return Number.isFinite(n) ? n.toFixed(1) : '—'
+}
+function fmtDuration(seconds) {
+  const s = Number(seconds)
+  if (!Number.isFinite(s) || s < 0) return '—'
+  if (s < 60) return `${Math.round(s)} 秒`
+  const m = Math.floor(s / 60)
+  const rest = Math.round(s - m * 60)
+  return rest ? `${m} 分 ${rest} 秒` : `${m} 分`
 }
 
-const monitoredMachines = computed(() => machines.value.map((m) => {
-  const latest = latestOrderFor(m)
-  const lastPoint = latest?.track?.[latest.track.length - 1]
-  if (!latest || !lastPoint) return null
-  const times = latest.trackTimes?.filter(Boolean) || []
-  return {
-    ...m,
-    // 在线状态无真实来源；置为未知，地图不展示在线脉冲。
-    online: null,
-    workStatus: '轨迹已回传',
-    speed: null,
-    todayArea: null,
-    landId: latest.landId,
-    landName: '',
-    location: latest.location,
-    pointCount: latest.pointCount,
-    lastActive: times[times.length - 1] || latest.endAt || latest.startAt || '',
-    pos: lastPoint,
-    lnglat: lastPoint
+/* ---------- 农机 ↔ 轨迹账号关联（S14.44C / S14.61B） ----------
+ * 后端事实：
+ *  - 轨迹表 trajectory_info.phone_number 就是 App 登录账号 user_name；
+ *  - 农机侧唯一可靠关联键是 AgriculturalMachineryVO.createBy（后端由 userId 转成的 user_name）；
+ *  - AgriculturalMachineryVO.phoneNumber 是「联系方式」自填字段，与轨迹账号无关，禁止用于匹配；
+ *  - Trajectory 没有 machineId 字段（workorderFromBackend 的 machineId 恒为空），不能据此关联。
+ * → 只按 createBy === phoneNumber 精确匹配；匹配不到即「未关联」，不猜位置、不猜机手。
+ */
+function machineAccount(machine) {
+  return String(machine?.raw?.createBy ?? '').trim()
+}
+function orderAccount(order) {
+  return String(order?.phoneNumber ?? '').trim()
+}
+function latestTimeOf(order) {
+  const times = (order?.trackTimes || []).filter(Boolean)
+  return timeValue(times[times.length - 1] || order?.endAt || order?.startAt)
+}
+
+const monitoredMachines = computed(() => {
+  const byAccount = new Map()
+  for (const order of workorders.value) {
+    const account = orderAccount(order)
+    if (!account) continue
+    if (!byAccount.has(account)) byAccount.set(account, [])
+    byAccount.get(account).push(order)
   }
-}).filter(Boolean))
-const selected = computed(() => monitoredMachines.value.find((m) => m.id === selectedId.value) || monitoredMachines.value[0] || null)
-const activeWorkorder = computed(() => {
-  const picked = selectedOrderId.value ? workorders.value.find((w) => w.id === selectedOrderId.value) : null
-  return picked || latestOrderFor(selected.value)
+  const rows = machines.value.map((machine) => {
+    const account = machineAccount(machine)
+    const orders = account ? [...(byAccount.get(account) || [])].sort((a, b) => latestTimeOf(b) - latestTimeOf(a)) : []
+    const latest = orders[0] || null
+    return {
+      ...machine,
+      account,
+      orderCount: orders.length,
+      latestOrder: latest,
+      lastActive: latest ? ((latest.trackTimes || []).filter(Boolean).pop() || latest.endAt || latest.startAt || '') : '',
+      // 后端不提供农机定位：位置恒为空，绝不把归档点或档案地址当作当前位置
+      pos: null,
+      lnglat: null
+    }
+  })
+  // 已关联优先、最近归档优先；仅影响列表顺序，不改变任何业务值
+  return rows.sort((a, b) => (b.orderCount - a.orderCount) || (timeValue(b.lastActive) - timeValue(a.lastActive)))
 })
-const activeTrack = computed(() => trackMode.value === 'original'
-  ? originalTrajectory.value.track
-  : activeWorkorder.value?.track || [])
-const activeTrackTimes = computed(() => trackMode.value === 'original'
-  ? originalTrajectory.value.trackTimes
-  : activeWorkorder.value?.trackTimes || [])
-const anomalies = computed(() => activeWorkorder.value?.anomalies || [])
+const selected = computed(() => monitoredMachines.value.find((m) => m.id === selectedId.value) || null)
+const activeWorkorder = computed(() => {
+  if (selectedOrderId.value) {
+    const picked = workorders.value.find((w) => w.id === selectedOrderId.value)
+    if (picked) return picked
+  }
+  return selected.value?.latestOrder || null
+})
+
+/* ---------- 分段展开：后端 segments → 一维点序列 + 断点下标 ----------
+ * FarmMap/AmapMap 用 breakBefore 表示「第 i 个点起开新段，不与 i-1 相连」，
+ * 这样既保留原始点下标（异常点、播放头都按它取），又不会跨断点画假连线。
+ */
+const playbackView = computed(() => {
+  const tracks = playbackState.value.data?.tracks || []
+  const track = []
+  const trackTimes = []
+  const breakBefore = []
+  let segmentCount = 0
+  for (const t of tracks) {
+    for (const seg of t?.segments || []) {
+      const points = Array.isArray(seg) ? seg : []
+      if (!points.length) continue
+      segmentCount += 1
+      if (track.length) breakBefore.push(track.length)
+      for (const p of points) {
+        // 原样保留每段长度，不在这里过滤点，保证下标与后端 segmentIndex/pointIndex 一致
+        track.push([Number(p?.lng), Number(p?.lat)])
+        trackTimes.push(p?.time || '')
+      }
+    }
+  }
+  return { track, trackTimes, breakBefore, segmentCount }
+})
+const activeTrack = computed(() => playbackView.value.track)
+const activeTrackTimes = computed(() => playbackView.value.trackTimes)
+const breakBefore = computed(() => playbackView.value.breakBefore)
+const segmentCount = computed(() => playbackView.value.segmentCount)
+const trackModeLabel = computed(() => (trackMode.value === 'original' ? '原始轨迹' : '有效轨迹'))
+const playbackWarnings = computed(() => playbackState.value.data?.warnings || [])
+const anomalyWarnings = computed(() => (anomaliesState.value.data?.warnings || []).slice())
+
 const sliderMax = computed(() => Math.max(0, activeTrack.value.length - 1))
 const areaCompletion = computed(() => {
   const wo = activeWorkorder.value
@@ -306,37 +475,104 @@ const areaCompletion = computed(() => {
 })
 const currentLand = computed(() => activeWorkorder.value?.landName || activeWorkorder.value?.location
   || selected.value?.landName || selected.value?.location || '暂无作业地点')
-const reportTime = computed(() => displayTime(selected.value?.lastActive))
 const workHours = computed(() => {
   const duration = activeWorkorder.value?.duration
   return duration === null || duration === undefined || !Number.isFinite(Number(duration))
     ? '—'
     : (Number(duration) / 60).toFixed(1)
 })
+const orderRange = computed(() => {
+  const wo = activeWorkorder.value
+  if (!wo) return '—'
+  if (!wo.startAt && !wo.endAt) return '—'
+  return `${shortTime(wo.startAt)} → ${shortTime(wo.endAt)}`
+})
 const pointTime = computed(() => displayTime(activeTrackTimes.value[playIndex.value]))
+
 const stats = computed(() => {
-  const anomaliesCount = workorders.value.reduce((s, w) => s + (w.anomalies?.length || 0), 0)
+  const list = monitoredMachines.value
+  const matched = list.filter((m) => m.orderCount > 0).length
   return {
     total: machines.value.length,
-    tracked: monitoredMachines.value.length,
+    matched,
+    unmatched: Math.max(0, machines.value.length - matched),
     records: workorders.value.length,
-    effectiveArea: +workorders.value.reduce((s, w) => s + (Number(w.effectiveArea) || 0), 0).toFixed(1),
-    abnormalCount: anomaliesCount || null
+    effectiveArea: +workorders.value.reduce((s, w) => s + (Number(w.effectiveArea) || 0), 0).toFixed(1)
   }
 })
-const boundaryAlerts = computed(() => workorders.value.flatMap((w) => (w.anomalies || [])
-  .filter((a) => a.type.includes('超出地块边界'))
-  .map((a) => ({ key: `${w.id}-${a.point}`, landName: w.landName || w.location, machineId: w.machineId, phoneNumber: w.phoneNumber, workorderId: w.id, at: a.at, area: a.area, point: a.point }))))
+// 异常统计口径：只统计当前选中作业单的一次识别结果，三态区分加载中 / 失败 / 已返回
+const anomalyStat = computed(() => {
+  if (!activeWorkorder.value) return { text: '—', unit: '' }
+  if (anomaliesState.value.loading) return { text: '…', unit: '' }
+  if (anomaliesState.value.error || !anomaliesState.value.data) return { text: '—', unit: '' }
+  return { text: anomaliesState.value.data.events.length, unit: '条' }
+})
+const anomalyEvents = computed(() => anomaliesState.value.data?.events || [])
+// 规则阈值由后端返回（Analysis.rules），缺失时显示占位符，不在前端写死口径
+const ruleText = computed(() => {
+  const r = anomaliesState.value.data?.rules || {}
+  const show = (v, suffix = '') => (Number.isFinite(Number(v)) ? `${Number(v)}${suffix}` : '—')
+  return {
+    gap: show(r.gapSeconds),
+    stop: show(r.stopSeconds),
+    stopRadius: show(r.stopRadiusMetres),
+    overspeed: show(r.overspeedKmh),
+    spikeLeg: show(r.spikeLegMinMetres),
+    spikeReturn: show(r.spikeReturnRadiusMetres),
+    transfer: show(r.transferMetres)
+  }
+})
 
-function machineFor(workorder) {
-  return machines.value.find((m) => workorder?.machineId && m.id === workorder.machineId)
-    || machines.value.find((m) => workorder?.phoneNumber && m.phone === workorder.phoneNumber)
-    || null
+/* ---------- 异常点 → 回放轨迹下标 ----------
+ * 后端 Event 给的是 (segmentIndex, pointIndex)，指向本次同参数回放的 segments；
+ * 这里按展开后的段偏移换算成一维下标，缺字段/越界一律返回 -1，不做猜测定位。
+ */
+const segmentOffsets = computed(() => {
+  const offsets = []
+  let acc = 0
+  for (const t of playbackState.value.data?.tracks || []) {
+    for (const seg of t?.segments || []) {
+      offsets.push(acc)
+      acc += Array.isArray(seg) ? seg.length : 0
+    }
+  }
+  return offsets
+})
+function anomalyFlatIndex(event) {
+  const useSpike = Number.isInteger(event.spikePointIndex)
+  const segIndex = useSpike ? event.spikeSegmentIndex : event.startSegmentIndex
+  const pointIndex = useSpike ? event.spikePointIndex : event.startPointIndex
+  if (!Number.isInteger(segIndex) || !Number.isInteger(pointIndex)) return -1
+  const base = segmentOffsets.value[segIndex]
+  if (!Number.isFinite(base)) return -1
+  const index = base + pointIndex
+  return index >= 0 && index < activeTrack.value.length ? index : -1
 }
-function machineLabel(workorder) {
-  return machineFor(workorder)?.name || '未关联农机'
+const SHORT_KIND = {
+  GAP: '缺口',
+  ARCHIVE_GAP: '归档断点',
+  STOP: '停留',
+  OVERSPEED: '超速',
+  GPS_SPIKE: '跳点',
+  TRANSFER_CANDIDATE: '转场'
 }
-const abnormalOrders = computed(() => workorders.value.filter((w) => w.status === '异常' || (w.anomalies?.length || 0) > 1))
+const MAP_ANOMALY_LIMIT = 200
+const mapAnomalies = computed(() => {
+  const state = anomaliesState.value
+  if (!state.data) return []
+  // 只有异常结果与当前回放（作业单 + 模式）一致时，下标才有意义
+  if (state.orderId !== activeWorkorder.value?.id || state.mode !== trackMode.value) return []
+  const seen = new Set()
+  const out = []
+  for (const event of state.data.events) {
+    if (out.length >= MAP_ANOMALY_LIMIT) break
+    const index = anomalyFlatIndex(event)
+    if (index < 0 || seen.has(index)) continue
+    seen.add(index)
+    out.push({ point: index, type: SHORT_KIND[event.kind] || event.kind || '异常' })
+  }
+  return out
+})
 
 function reqErrorText(e) {
   return e?.payload?.msg || e?.msg || e?.message || '未知错误'
@@ -358,6 +594,7 @@ function hasRenderableBoundary(land) {
 
 /* ---------- 地图数据：复用 Dashboard 共享入口 listLandsForMap（单请求 ≤200 条，S14.40B） ---------- */
 async function loadMapLands() {
+  if (blocked.value) return // S14.53C-6D：非管理员零请求
   const request = ++mapRequest
   mapLoading.value = true
   mapError.value = ''
@@ -376,6 +613,7 @@ async function loadMapLands() {
 
 /* ---------- 地块关联索引：低频静态数据，仅首次加载与失败重试，不随 30 秒轮询重复抓取 ---------- */
 async function loadLandIndex() {
+  if (blocked.value) return // S14.53C-6D：非管理员零请求
   if (landIndexLoading.value) return
   landIndexLoading.value = true
   landIndexError.value = ''
@@ -395,7 +633,92 @@ async function loadLandIndex() {
   }
 }
 
+/* ---------- 回放：只查当前作业单，结果按 (作业单, 模式) 缓存 ---------- */
+function applyPlayIndex() {
+  const max = Math.max(0, playbackView.value.track.length - 1)
+  playIndex.value = trackMode.value === 'original' ? 0 : max
+}
+
+async function loadPlayback(force = false) {
+  if (blocked.value) return // 权限未就绪/非管理员：零请求
+  const order = activeWorkorder.value
+  const mode = trackMode.value
+  const token = ++playbackRequest
+  stopPlay()
+  if (!order?.id) {
+    playbackState.value = { loading: false, error: '', data: null, orderId: '', mode }
+    playIndex.value = 0
+    return
+  }
+  const key = `${order.id}:${mode}`
+  if (!force) {
+    const cached = playbackCache.get(key)
+    if (cached) {
+      playbackState.value = { loading: false, error: '', data: cached, orderId: order.id, mode }
+      applyPlayIndex()
+      return
+    }
+  }
+  playbackState.value = { loading: true, error: '', data: null, orderId: order.id, mode }
+  try {
+    // 只传 trajectoryId + type：时间窗由后端按作业单夹紧，避免时间格式不匹配与越界查询
+    const data = await getTrajectoryPlayback({
+      type: mode === 'original' ? 'ORIGINAL' : 'EFFECTIVE',
+      trajectoryId: order.id
+    })
+    if (token !== playbackRequest) return
+    playbackCache.set(key, data)
+    playbackState.value = { loading: false, error: '', data, orderId: order.id, mode }
+    applyPlayIndex()
+  } catch (e) {
+    if (token !== playbackRequest) return
+    playbackState.value = { loading: false, error: reqErrorText(e), data: null, orderId: order.id, mode }
+    playIndex.value = 0
+  }
+}
+
+/* ---------- 异常识别：同样只查当前作业单一次 ---------- */
+async function loadAnomalies(force = false) {
+  if (blocked.value) return
+  const order = activeWorkorder.value
+  const mode = trackMode.value
+  const token = ++anomalyRequest
+  if (!order?.id) {
+    anomaliesState.value = { loading: false, error: '', data: null, orderId: '', mode }
+    return
+  }
+  const key = `${order.id}:${mode}`
+  if (!force) {
+    const cached = anomalyCache.get(key)
+    if (cached) {
+      anomaliesState.value = { loading: false, error: '', data: cached, orderId: order.id, mode }
+      return
+    }
+  }
+  anomaliesState.value = { loading: true, error: '', data: null, orderId: order.id, mode }
+  try {
+    const data = await getTrajectoryAnomalies({
+      type: mode === 'original' ? 'ORIGINAL' : 'EFFECTIVE',
+      trajectoryId: order.id
+    })
+    if (token !== anomalyRequest) return
+    anomalyCache.set(key, data)
+    anomaliesState.value = { loading: false, error: '', data, orderId: order.id, mode }
+  } catch (e) {
+    if (token !== anomalyRequest) return
+    anomaliesState.value = { loading: false, error: reqErrorText(e), data: null, orderId: order.id, mode }
+  }
+}
+
+function reloadPlayback() {
+  loadPlayback(true)
+}
+function reloadAnomalies() {
+  loadAnomalies(true)
+}
+
 async function load(showTip = false, silent = false) {
+  if (blocked.value) return // S14.53C-6D：非管理员零请求（含 30 秒轮询与手动刷新）
   if (requestPending) return
   requestPending = true
   if (!silent) loading.value = true
@@ -432,20 +755,15 @@ async function load(showTip = false, silent = false) {
       truncatedNote.value = parts.length ? `数据未完整加载，当前仅展示部分：${parts.join('、')}` : ''
       if (selectedOrderId.value && !rows.some((w) => w.id === selectedOrderId.value)) selectedOrderId.value = ''
       if (!monitoredMachines.value.some((m) => m.id === selectedId.value)) {
-        selectedId.value = monitoredMachines.value[0]?.id || ''
+        // 默认落在第一台「已关联归档轨迹」的农机上，避免首屏空态
+        selectedId.value = (monitoredMachines.value.find((m) => m.orderCount > 0) || monitoredMachines.value[0] || {}).id || ''
         selectedOrderId.value = ''
-      }
-      if (!loadedOnce) {
-        playIndex.value = sliderMax.value
-        loadedOnce = true
-      } else {
-        playIndex.value = Math.min(playIndex.value, sliderMax.value)
       }
     }
     nowText.value = errors.length ? (ms || ws ? '部分刷新失败' : '刷新失败') : `${fmtTime(new Date())} 更新`
     if (showTip) {
-      if (errors.length) ElMessage.error('实时监控数据刷新失败：' + errors.join('；'))
-      else ElMessage.success('实时监控数据已刷新')
+      if (errors.length) ElMessage.error('监控基础数据刷新失败：' + errors.join('；'))
+      else ElMessage.success('监控基础数据已刷新')
     }
   } finally {
     requestPending = false
@@ -455,51 +773,28 @@ async function load(showTip = false, silent = false) {
   }
 }
 
-function refresh() {
+async function refresh() {
+  if (blocked.value) return // S14.53C-6D：非管理员零请求
   // 手动刷新后也重置下一次自动刷新的起点
   if (tickTimer) nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
-  load(true)
+  // 手动刷新视为「要求最新归档数据」：清空回放/异常缓存后重新拉取当前作业单
+  playbackCache.clear()
+  anomalyCache.clear()
+  await load(true)
+  await Promise.allSettled([loadPlayback(true), loadAnomalies(true)])
   // 静态低频数据仅在失败/未加载时随手动刷新重试，成功则不重复请求
   if (mapError.value) loadMapLands()
   if (landIndexError.value || !landIndexLoaded) loadLandIndex()
 }
 
-async function loadOriginalTrajectory() {
-  const order = activeWorkorder.value
-  if (!order?.phoneNumber || !order.startAt || !order.endAt) {
-    ElMessage.warning('当前轨迹缺少手机号、开始时间或结束时间，无法查询原始轨迹')
-    return
-  }
-  if (originalLoading.value) return
-  originalLoading.value = true
-  stopPlay()
-  try {
-    const result = await getOriginalTrajectory({
-      phone: order.phoneNumber,
-      startTime: order.startAt,
-      endTime: order.endAt
-    })
-    if (activeWorkorder.value?.id !== order.id) return
-    originalTrajectory.value = result
-    trackMode.value = 'original'
-    playIndex.value = 0
-    if (result.track.length) ElMessage.success(`已加载 ${result.track.length} 个原始轨迹点`)
-    else ElMessage.info('该时段没有查询到原始轨迹点')
-  } catch (error) {
-    ElMessage.error('原始轨迹加载失败：' + (error?.payload?.msg || error?.msg || error?.message || '未知错误'))
-  } finally {
-    originalLoading.value = false
-  }
-}
-
-function showEffectiveTrajectory() {
-  stopPlay()
-  trackMode.value = 'effective'
-  playIndex.value = sliderMax.value
+function setTrackMode(mode) {
+  if (mode === trackMode.value) return
+  trackMode.value = mode
 }
 
 function selectMachine(m) {
   if (!m) return
+  stopPlay()
   selectedId.value = m.id
   selectedOrderId.value = ''
 }
@@ -514,7 +809,7 @@ function stopPlay() {
 
 function startPlay() {
   if (!activeTrack.value.length) {
-    ElMessage.warning('当前农机暂无轨迹数据')
+    ElMessage.warning('当前作业单暂无归档轨迹点')
     return
   }
   if (playIndex.value >= sliderMax.value) playIndex.value = 0
@@ -541,23 +836,14 @@ function setSpeed(s) {
   }
 }
 
-function focusAlert(a) {
-  selectedOrderId.value = ''
-  const machine = machineFor(a)
-  if (machine) selectedId.value = machine.id
-  selectedOrderId.value = a.workorderId
-  nextTick(() => {
-    playIndex.value = Math.min(a.point ?? 0, sliderMax.value)
-  })
-  ElMessage.success(`已定位 ${machineLabel(a)} · ${a.landName} 的超界点位`)
-}
-
-function focusOrder(w) {
-  selectedOrderId.value = ''
-  const machine = machineFor(w)
-  if (machine) selectedId.value = machine.id
-  selectedOrderId.value = w.id
-  ElMessage.info(`已打开 ${w.id} 的轨迹回放（${machineLabel(w)}）`)
+function focusAnomaly(event) {
+  const index = anomalyFlatIndex(event)
+  if (index < 0) {
+    ElMessage.info('该异常点无法在当前回放轨迹中定位（后端未返回点下标或已超出范围）')
+    return
+  }
+  stopPlay()
+  playIndex.value = index
 }
 
 function goWorkorders() {
@@ -565,7 +851,20 @@ function goWorkorders() {
   router.push('/workorders')
 }
 
+// 作业单或轨迹模式变化 → 重新拉取回放与异常（未变化则命中缓存，不重复请求）
+watch([() => activeWorkorder.value?.id, trackMode], () => {
+  stopPlay()
+  loadPlayback()
+  loadAnomalies()
+})
+// 轨迹长度变化（含首次加载）时把播放头夹到合法范围，避免 slider 越界
+watch(sliderMax, (max) => {
+  if (!activeTrack.value.length) playIndex.value = 0
+  else if (playIndex.value > max) playIndex.value = max
+})
+
 function startRealtime() {
+  if (blocked.value) return // S14.53C-6D：非管理员不启动轮询
   if (tickTimer) return // 已在运行，不重复注册
   if (document.visibilityState !== 'visible') return // 页面隐藏时不启动
   nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
@@ -578,16 +877,10 @@ function startRealtime() {
   }, POLL_INTERVAL_MS)
 }
 
-watch(() => activeWorkorder.value?.id, () => {
-  stopPlay()
-  trackMode.value = 'effective'
-  originalTrajectory.value = { track: [], trackTimes: [] }
-  playIndex.value = sliderMax.value
-})
-
 onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
-  // S14.40B：三路数据独立加载——实时（农机+轨迹）、地图 200 条、地块关联索引互不阻塞
+  if (blocked.value) return // S14.53C-6D：非管理员不加载、不轮询
+  // S14.40B：三路数据独立加载——基础（农机+轨迹）、地图 200 条、地块关联索引互不阻塞
   load()
   loadMapLands()
   loadLandIndex()
@@ -605,6 +898,7 @@ onActivated(() => {
   // 首次进入时 mounted 已经触发 load + startRealtime，activated 会紧接着被调用，
   // 这里用 mountedLoaded 挡掉重复，只在真正的"失活后激活"场景补拉一次。
   if (!mountedLoaded) return
+  if (blocked.value) return // S14.53C-6D：非管理员零请求
   if (document.visibilityState === 'visible') {
     load(false, true)
     startRealtime()
@@ -615,38 +909,32 @@ onUnmounted(() => {
   clearRealtime()
   stopPlay()
   mapRequest++
+  playbackRequest++
+  anomalyRequest++
   mountedLoaded = false
 })
 </script>
 
 <style scoped>
-.live-badge {
+.sync-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 26px;
   padding: 0 10px;
   border-radius: 7px;
-  background: var(--brand-100);
-  color: var(--brand-700);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
   font-size: 11.5px;
   font-weight: 600;
 }
-.live-dot {
+/* 静态圆点：表示「已同步的归档数据」，不使用在线脉冲动画 */
+.sync-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #1fae6b;
-  animation: live-pulse 1.8s infinite;
-}
-@keyframes live-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 3px rgba(31, 174, 107, 0.18);
-  }
-  50% {
-    box-shadow: 0 0 0 6px rgba(31, 174, 107, 0.05);
-  }
+  background: #a8b4ae;
 }
 .compact-stats :deep(.stat-card) {
   padding: 12px 14px;
@@ -733,6 +1021,10 @@ onUnmounted(() => {
   margin: 10px 0 4px;
   font-size: 11.5px;
 }
+.metrics-line {
+  font-size: 10.5px;
+  padding-top: 6px;
+}
 .play-bar {
   display: flex;
   flex-wrap: wrap;
@@ -740,11 +1032,20 @@ onUnmounted(() => {
   gap: 8px;
   margin-top: 10px;
 }
+.warn-line {
+  font-size: 10.5px;
+  padding-top: 3px;
+  color: var(--text-2);
+}
 .alert-title {
   font-size: 11px;
   font-weight: 650;
   color: var(--text-2);
   padding: 2px 0 4px;
+}
+.alert-list {
+  max-height: 210px;
+  overflow-y: auto;
 }
 .alert-row {
   display: flex;

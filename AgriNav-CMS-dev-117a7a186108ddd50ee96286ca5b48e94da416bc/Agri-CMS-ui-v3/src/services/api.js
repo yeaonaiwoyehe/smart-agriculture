@@ -9,7 +9,7 @@
  * 开关：VITE_APP_USE_REAL_API=false 时个别列表返回空数组，用于纯前端演示。
  */
 import { useUserStore } from '@/stores/user'
-import { isAdminUser } from '@/stores/permission'
+import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import dispatchApi from '@/api/07-dispatch'
 import { listUser as listUserApi } from '@/api/system/user'
 import { listRole as listRoleApi } from '@/api/system/role'
@@ -137,17 +137,24 @@ function dashboardNumber(value) {
  *   - 用户活跃率：GET /screen/getActiveUserPercentage
  * 各模块独立返回 { value/list, error }，页面据此展示 loading/空/403/错误。
  */
+function dashboardGated() {
+  return { gated: true, value: null }
+}
+
 export async function getDashboard() {
+  const admin = isAdminUser()
+  const tlOnly = !admin && isTeamLeader()
+  const landsAllowed = admin || tlOnly
   const [landRes, countRes, machineRes, heatRes, areaRes, completionRes, activeRes, agentAuditRes] = await Promise.all([
-    dashboardCall(() => listLandsForDashboard()),
-    dashboardCall(() => getDashboardLandCount()),
-    dashboardCall(() => listMachines()),
-    dashboardCall(() => remote.remoteLandHeatmap()),
-    dashboardCall(() => remote.remoteScreen.totalArea()),
-    dashboardCall(() => remote.remoteScreen.farmWork()),
-    dashboardCall(() => remote.remoteScreen.activeUser()),
+    landsAllowed ? dashboardCall(() => listLandsForDashboard()) : Promise.resolve(dashboardGated()),
+    landsAllowed ? dashboardCall(() => getDashboardLandCount()) : Promise.resolve(dashboardGated()),
+    admin ? dashboardCall(() => listMachines()) : Promise.resolve(dashboardGated()),
+    admin ? dashboardCall(() => remote.remoteLandHeatmap()) : Promise.resolve(dashboardGated()),
+    admin ? dashboardCall(() => remote.remoteScreen.totalArea()) : Promise.resolve(dashboardGated()),
+    admin ? dashboardCall(() => remote.remoteScreen.farmWork()) : Promise.resolve(dashboardGated()),
+    admin ? dashboardCall(() => remote.remoteScreen.activeUser()) : Promise.resolve(dashboardGated()),
     // 仅取真实分页总数，pageSize=1 避免拉取无用明细；total 为后端 TableDataInfo 原值
-    dashboardCall(() => listAgentAuditLogs({ pageNum: 1, pageSize: 1 }))
+    admin ? dashboardCall(() => listAgentAuditLogs({ pageNum: 1, pageSize: 1 })) : Promise.resolve(dashboardGated())
   ])
 
   const lands = Array.isArray(landRes.value) ? landRes.value : []
@@ -175,26 +182,30 @@ export async function getDashboard() {
       total: dashboardNumber(countValue.total),
       totalSource: countValue.source || null,
       error: landRes.error,
-      countError: countRes.error || (countValue.source ? null : classifyApiError(new Error('地块总数统计接口均不可用')))
+      countError: countRes.error || (countValue.source ? null : classifyApiError(new Error('地块总数统计接口均不可用'))),
+      gated: !landsAllowed
     },
     machines: {
       list: machines,
       total: machineTotal ?? machines.length,
       listedCount,
       truncated: !!machineRes.value?.__truncated,
-      error: machineRes.error
+      error: machineRes.error,
+      gated: !admin
     },
-    heat: { points: heatPoints, error: heatRes.error },
-    totalArea: { value: dashboardNumber(areaRes.value?.landArea), error: areaRes.error },
-    completionRate: { value: dashboardNumber(completionRes.value?.percent), error: completionRes.error },
-    activeRate: { value: dashboardNumber(activeRes.value?.percent), error: activeRes.error },
+    heat: { points: heatPoints, error: heatRes.error, gated: !admin },
+    totalArea: { value: dashboardNumber(areaRes.value?.landArea), error: areaRes.error, gated: !admin },
+    completionRate: { value: dashboardNumber(completionRes.value?.percent), error: completionRes.error, gated: !admin },
+    activeRate: { value: dashboardNumber(activeRes.value?.percent), error: activeRes.error, gated: !admin },
     // Agent 交互审计记录数（分页 total，不是工具调用次数/tokens）
-    agentAudit: { total: dashboardNumber(agentAuditRes.value?.total), error: agentAuditRes.error }
+    agentAudit: { total: dashboardNumber(agentAuditRes.value?.total), error: agentAuditRes.error, gated: !admin }
   }
 }
 
 /* ================= 地块 ================= */
 export async function listLands(params = {}, opts = {}) {
+  // S14.53C-7A（FE-1）：finance/未识别角色 fail-closed，不发起地块请求（后端 BE-13 全量分支）
+  assertLandListAllowed('查询地块列表')
   const query = {}
   // opts.timeout：调用方可为全量抓取的每一页传入请求超时（S14.40B），不传则保持原行为
   const cfg = opts.timeout != null ? { timeout: opts.timeout } : undefined
@@ -220,6 +231,8 @@ export async function listLands(params = {}, opts = {}) {
 }
 
 export async function getLand(id) {
+  // S14.53C-7A（FE-2）：地块详情与列表同口径（后端 queryById 无所有权校验，BE-17 待后端修复）
+  assertLandListAllowed('查询地块详情')
   const land = unwrapData(await remote.remoteLandGet(id))
   if (land?.id == null) throw new Error('未找到该地块')
   return landFromBackend(land, 0)
@@ -556,6 +569,8 @@ function buildFarmWorkQuery(params = {}) {
  * 返回 { list, total }；total 只在后端真的给了 total 时才是数字，否则为 null。
  */
 export async function listTasks(params = {}) {
+  // S14.53C-7A（FE-1）：finance/未识别角色 fail-closed，不发起农事列表请求（后端 BE-10 无范围）
+  assertFarmWorkListAllowed('查询作业需求列表')
   const pageNum = Number(params.pageNum) > 0 ? Number(params.pageNum) : 1
   // 页面未显式分页时取一个足够大的页，保持“一次拿全量”的既有行为
   const pageSize = Number(params.pageSize) > 0 ? Number(params.pageSize) : 1000
@@ -619,21 +634,108 @@ function unwrapData(payload) {
 }
 
 /**
+ * S14.53C-5E：派单链路 finance 零权限统一门禁（fail-closed）。
+ * PRD 正式角色口径：finance 无派单页面、列表、详情、统计及操作权限。
+ * 所有 /dispatch 封装在发起真实请求前统一拒绝 finance，不依赖页面按钮显隐或后端菜单下发；
+ * admin / team_leader 的既有行为（全量 / 本片区 / 本人过滤）完全不变。
+ * 说明：roles 未加载时 isFinance() 返回 false，不改变原有“未加载不额外放行”的行为。
+ */
+function assertDispatchNotFinance(action) {
+  if (isFinance()) {
+    throw new Error(`财务人员无权访问派单功能${action ? `：${action}` : ''}`)
+  }
+}
+
+/* ---------- S14.53C-7A：业务数据读取统一门禁（fail-closed，双层防御的 API 层） ----------
+ * 页面级门禁（DispatchBoard / WorkorderList）之外，在数据访问层再拦一次，
+ * 防止其他调用方（含未来新增入口）绕过页面直接取全量业务数据。
+ * 判断口径与 stores/permission 能力层一致：isAdminUser / isTeamLeader 在角色未加载时
+ * 均返回 false，天然 fail-closed；admin / team_leader 的既有行为完全不变。
+ * 注意：这是前端入口收敛，不代表后端数据范围已经安全（BE-10/BE-13/轨迹无范围仍待后端修复）。 */
+
+/** 农事作业列表读取门禁：后端 POST /farmWork/list 注解被注释、无数据范围（BE-10），
+ *  finance 与未识别角色不加载；team_leader 的片区收敛属后端待办，前端不本地伪造过滤。 */
+function assertFarmWorkListAllowed(action) {
+  if (isAdminUser() || isTeamLeader()) return
+  throw new Error(`当前角色无权访问农事作业数据${action ? `：${action}` : ''}`)
+}
+
+/** 地块数据读取门禁：后端地块查询当前对 finance 并入全量分支（BE-13），
+ *  finance 与未识别角色不加载；admin / team_leader 保留既有行为（TL 由后端 deptId 过滤）。 */
+function assertLandListAllowed(action) {
+  if (isAdminUser() || isTeamLeader()) return
+  throw new Error(`当前角色无权访问地块数据${action ? `：${action}` : ''}`)
+}
+
+/** 有效轨迹列表读取门禁：后端 POST /effectiveTrajectory/conditions 仅 hasPermi、无数据范围，
+ *  finance 与未识别角色不加载全量轨迹；admin / team_leader 保留既有行为。 */
+function assertTrajectoryListAllowed(action) {
+  if (isAdminUser() || isTeamLeader()) return
+  throw new Error(`当前角色无权访问有效轨迹数据${action ? `：${action}` : ''}`)
+}
+
+/** 复核申请列表读取门禁：与轨迹查询分属不同权限——轨迹查询 trajectory:effective:search，
+ *  复核写操作 agri:reviewRequest:review（初核，admin/team_leader）与 agri:reviewRequest:final
+ *  （终审，admin），两者不混用；后端 /reviewRequest/list 当前无注解（BE），
+ *  finance 与未识别角色不加载复核数据。写操作门禁仍由调用方与后端注解保证。 */
+function assertReviewListAllowed(action) {
+  if (isAdminUser() || isTeamLeader()) return
+  throw new Error(`当前角色无权访问复核申请数据${action ? `：${action}` : ''}`)
+}
+
+/* ---------- S14.53C-8B：结算域统一门禁（fail-closed，补齐 C-8A 审计的 FE-1） ----------
+ * 口径（PRD 已确认）：
+ *   读取   listStatements / getStatement / getStatementItems / listPriceRules …… admin + team_leader + finance
+ *   写入   generateStatements / confirmStatement / exportSettlementFile ………………… admin + finance
+ *   改价   createPriceRule / updatePriceRule / removePriceRules …………………… 仅 admin
+ * 说明：
+ *  - team_leader 可查看后端按片区返回的结算数据（SettlementServiceImpl.applyDataScope），
+ *    但不得生成、确认、标记付款、导出；后端 assertSettlementWritable 为第二道边界。
+ *  - company_admin / operator 不加入任何允许名单（与 permission.js ADMIN_ROLE_KEYS 一致）；
+ *    角色未加载时三个判断均返回 false，天然 fail-closed。
+ *  - 本门禁只拦前端入口，不代表后端数据范围已安全（BE-13/14/16 仍待后端修复）。 */
+function assertSettlementReadAllowed(action) {
+  if (isAdminUser() || isTeamLeader() || isFinance()) return
+  throw new Error(`当前角色无权访问结算数据${action ? `：${action}` : ''}`)
+}
+
+function assertSettlementWriteAllowed(action) {
+  if (isAdminUser() || isFinance()) return
+  throw new Error(`团队负责人无权执行结算写操作${action ? `：${action}` : ''}`)
+}
+
+function assertPriceRuleWriteAllowed(action) {
+  if (isAdminUser()) return
+  throw new Error(`当前角色无权维护单价规则${action ? `：${action}` : ''}`)
+}
+
+/**
  * 派单列表：GET /dispatch/list
- * - 非管理员强制附加当前登录用户 assigneeId，忽略页面传入值；
- * - 缺少 userId 直接抛错，绝不发起无条件查询；
- * - 管理员可传 assigneeId 过滤，也可不传查全部。
+ * 数据范围依据（S14.53C-5C，后端 DispatchService.applyDataScope 已只读核实）：
+ * - 全量角色（admin / 技术超管，isAdminUser）：不注入本人 assigneeId，可传 assigneeId 精确过滤或不传查全部。
+ * - 生产队长（team_leader，isTeamLeader）：不注入本人 assigneeId，数据范围交给后端 Service 的
+ *   in(assignee_id, 本片区机手 id) 条件；页面显式传入的 assigneeId 仍作为过滤，与片区条件求交集后不会越片区。
+ *   （历史缺陷：前端曾对非 admin 一律注入本人 id，与后端片区条件求交集后只剩本人，导致队长看不到片区派单。）
+ * - finance：S14.53C-5E 起由 assertDispatchNotFinance() 在函数入口直接拒绝，不再走到本人过滤分支；
+ *   后端 applyDataScope 对 finance 直接 return（不加范围），前端必须 fail-closed，绝不放行任何派单查询。
+ * - operator / 其他非管理角色：保留注入本人 assigneeId（fail-closed），不因缺少管理角色扩大数据范围。
+ * - 需注入本人时缺少 userId 直接抛错，绝不发起无条件查询。
  */
 export async function listDispatches(params = {}) {
+  assertDispatchNotFinance('查询派单列表')
   const query = {
     pageNum: Number(params.pageNum) > 0 ? Number(params.pageNum) : 1,
     pageSize: Number(params.pageSize) > 0 ? Number(params.pageSize) : 10
   }
   if (params.status) query.status = params.status
   if (params.farmWorkId) query.farmWorkId = toStringId(params.farmWorkId)
-  if (isAdminUser()) {
+  if (isAdminUser() || isTeamLeader()) {
+    // admin 全量 / team_leader 本片区：均不注入本人 id。
+    // team_leader 的片区边界由后端 applyDataScope 保证，前端不重复、不覆盖其数据范围。
     if (params.assigneeId) query.assigneeId = toStringId(params.assigneeId)
   } else {
+    // operator / 其他非管理角色：本人过滤，fail-closed。
+    // finance 已在函数入口 assertDispatchNotFinance() 直接拒绝，不会进入此分支。
     const userId = currentDispatchUserId()
     if (!userId) throw new Error('未获取到当前登录用户，无法查询个人派单')
     query.assigneeId = userId
@@ -645,6 +747,7 @@ export async function listDispatches(params = {}) {
 
 /** 派单详情：GET /dispatch/{id} */
 export async function getDispatch(id) {
+  assertDispatchNotFinance('查询派单详情')
   const dispatchId = toStringId(id)
   if (!dispatchId) throw new Error('查询派单详情失败：缺少合法的派单 id')
   const data = unwrapData(await dispatchApi.getDispatchById(dispatchId))
@@ -655,6 +758,7 @@ export async function getDispatch(id) {
 
 /** 单选派单：POST /dispatch（仅 admin） */
 export async function dispatchOne(payload = {}) {
+  assertDispatchNotFinance('新建派单')
   const farmWorkId = toStringId(payload.farmWorkId)
   if (!farmWorkId) throw new Error('派单失败：请选择作业需求')
   const body = {
@@ -673,6 +777,7 @@ export async function dispatchOne(payload = {}) {
  * 调用方必须提示“可能已部分成功，请刷新列表核对”并重新加载列表与统计。
  */
 export async function dispatchBatch(payload = {}) {
+  assertDispatchNotFinance('批量派单')
   const farmWorkIds = toStringIdList(payload.farmWorkIds)
   if (!farmWorkIds.length) throw new Error('批量派单失败：请至少选择一条作业需求')
   const body = {
@@ -688,6 +793,7 @@ export async function dispatchBatch(payload = {}) {
 
 /** 接单：PUT /dispatch/{id}/accept（仅 assigneeId 本人） */
 export async function acceptDispatch(id) {
+  assertDispatchNotFinance('接单')
   const dispatchId = toStringId(id)
   if (!dispatchId) throw new Error('接单失败：缺少合法的派单 id')
   await dispatchApi.putDispatchAcceptById(dispatchId)
@@ -696,6 +802,7 @@ export async function acceptDispatch(id) {
 
 /** 完成：PUT /dispatch/{id}/complete（仅 assigneeId 本人，须先接单） */
 export async function completeDispatch(id) {
+  assertDispatchNotFinance('完成派单')
   const dispatchId = toStringId(id)
   if (!dispatchId) throw new Error('完成派单失败：缺少合法的派单 id')
   await dispatchApi.putDispatchCompleteById(dispatchId)
@@ -704,6 +811,7 @@ export async function completeDispatch(id) {
 
 /** 取消：PUT /dispatch/{id}/cancel（仅 admin） */
 export async function cancelDispatch(id) {
+  assertDispatchNotFinance('取消派单')
   const dispatchId = toStringId(id)
   if (!dispatchId) throw new Error('取消派单失败：缺少合法的派单 id')
   await dispatchApi.putDispatchCancelById(dispatchId)
@@ -712,6 +820,7 @@ export async function cancelDispatch(id) {
 
 /** 刷新超时：POST /dispatch/timeout（后端允许登录用户调用，前端仅向 admin 展示入口） */
 export async function refreshDispatchTimeout() {
+  assertDispatchNotFinance('刷新超时状态')
   const res = await dispatchApi.postDispatchTimeout()
   const count = Number(unwrapData(res))
   return { count: Number.isFinite(count) ? count : 0, message: res?.msg || '' }
@@ -723,6 +832,7 @@ export async function refreshDispatchTimeout() {
  * 避免把全局数字伪装成个人数据（按人统计接口后端待补充）。
  */
 export async function getDispatchStats() {
+  assertDispatchNotFinance('查询派单统计')
   if (!isAdminUser()) {
     throw new Error('派单统计为全局口径，机手账号不提供（后端无按人统计接口）')
   }
@@ -745,6 +855,7 @@ export async function getDispatchStats() {
  * 原样返回，调用方必须标注说明，不得前端过滤或伪造机手数据。
  */
 export async function getDispatchSuggestions() {
+  assertDispatchNotFinance('查询调度建议')
   const data = unwrapData(await dispatchApi.getDispatchSuggestion()) || {}
   const strList = (v) => (Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined && x !== '') : [])
   const pendingTasks = (Array.isArray(data.pendingTasks) ? data.pendingTasks : []).map((t) => ({
@@ -835,6 +946,8 @@ export async function listWorkTypes() {
  * 不得用于作业单数量、完成率等业务统计，也不代表已结算作业单。
  */
 export async function listWorkorders(params = {}, opts = {}) {
+  // S14.53C-7A（FE-2）：finance/未识别角色 fail-closed，不发起有效轨迹请求（后端仅 hasPermi 无范围）
+  assertTrajectoryListAllowed('查询有效轨迹列表')
   const query = {}
   // opts.timeout：调用方可为全量抓取的每一页传入请求超时（S14.40B），不传则保持原行为
   const cfg = opts.timeout != null ? { timeout: opts.timeout } : undefined
@@ -904,6 +1017,8 @@ export async function listRecentTrajectoriesByPhone(phone, opts = {}) {
 
 /* ================= 复核申请 ================= */
 export async function listReviewRequests(params = {}) {
+  // S14.53C-7A（FE-2）：复核列表读取与轨迹查询分属不同权限，单独门禁（见 assertReviewListAllowed 注释）
+  assertReviewListAllowed('查询复核申请列表')
   const realFn = async () => {
     const payload = await remote.remoteReviewList(params)
     return rowsOf(payload).map(reviewRequestFromBackend)
@@ -965,6 +1080,8 @@ export async function getOriginalTrajectory({ phone, startTime, endTime } = {}) 
  * 返回 TableDataInfo (List + total)；periodType=1 月 / 2 季；status 0 已生成 / 1 已确认 / 2 已付款。
  */
 export async function listStatements(params = {}) {
+  // S14.53C-8B（FE-1）：结算读取门禁（admin/TL/finance），未知角色 fail-closed
+  assertSettlementReadAllowed('查询结算单列表')
   const query = { ...pageQuery(params) }
   if (params.settlementNo) query.settlementNo = params.settlementNo
   if (params.phoneNumber) query.phoneNumber = params.phoneNumber
@@ -977,6 +1094,8 @@ export async function listStatements(params = {}) {
 
 /** 结算单详情：后端 GET /settlement/{id}，参数为结算单 Long 主键（已序列化为字符串） */
 export async function getStatement(id, preloadedList = null) {
+  // S14.53C-8B（FE-1）：结算详情读取与列表同口径
+  assertSettlementReadAllowed('查询结算单详情')
   if (preloadedList && Array.isArray(preloadedList)) {
     // 优先用已经加载的列表数据；避免每次重扫一遍全量
     const hit = preloadedList.find((s) => s.id === id || String(s.raw?.id) === String(id))
@@ -990,6 +1109,8 @@ export async function getStatement(id, preloadedList = null) {
 
 /** 结算明细：后端 GET /settlement/items/{id}，参数结算单 Long 主键 */
 export async function getStatementItems(id) {
+  // S14.53C-8B（FE-1）：结算明细读取同口径（assistantEngine T08 已先过工具门禁）
+  assertSettlementReadAllowed('查询结算单明细')
   const payload = await remote.remoteSettlementItems(id)
   return rowsOf(payload).map(settlementItemFromBackend)
 }
@@ -1009,6 +1130,8 @@ export async function getStatementItems(id) {
  * 返回生成后的 Settlement 实体。
  */
 export async function generateStatements({ periodType, periodStart, periodEnd, phoneNumber } = {}) {
+  // S14.53C-8B（FE-1）：结算生成仅 admin/finance，team_leader 与未知角色拒绝
+  assertSettlementWriteAllowed('生成结算单')
   if (!phoneNumber) throw new Error('机手手机号必填')
   if (!periodType) throw new Error('结算周期类型必填')
   if (!periodStart || !periodEnd) throw new Error('结算周期起止日期必填')
@@ -1025,6 +1148,8 @@ export async function generateStatements({ periodType, periodStart, periodEnd, p
  *   RequestParam id(结算单 Long 主键) + status(Short: 0=已生成 / 1=已确认 / 2=已付款)
  */
 export async function confirmStatement(id, status) {
+  // S14.53C-8B（FE-1）：确认/标记付款仅 admin/finance（后端 assertSettlementWritable 为第二道）
+  assertSettlementWriteAllowed(Number(status) === 2 ? '标记结算单已付款' : '确认结算单')
   await remote.remoteSettlementConfirm(id, Number(status))
   return { id, status }
 }
@@ -1034,6 +1159,8 @@ export async function confirmStatement(id, status) {
  * 扣减规则后端无对应表与接口，S14.41B 已删除前端占位页签，不再返回 deductions 字段。
  */
 export async function listPriceRules(params = {}) {
+  // S14.53C-8B（FE-1）：单价规则读取属结算只读范围
+  assertSettlementReadAllowed('查询单价规则')
   const payload = await remote.remotePriceRuleList(pageQuery(params))
   const { list, total } = pageOf(payload)
   return { rules: list.map(priceRuleFromBackend), total }
@@ -1047,6 +1174,8 @@ export async function listPriceRules(params = {}) {
  * 本轮只做契约修复，不主动调用该接口验证（不执行真实写操作）。
  */
 export async function updatePriceRule(rule = {}) {
+  // S14.53C-8B（FE-1）：单价规则维护属管理职责，仅 admin（页面 canManagePriceRule 同口径）
+  assertPriceRuleWriteAllowed('修改单价规则')
   const body = {
     id: rule.id,
     ruleName: rule.ruleName ?? rule.name ?? '',
@@ -1066,6 +1195,8 @@ export async function updatePriceRule(rule = {}) {
  * 权限：agri:pricingRule:add（后端强制，前端按钮不构成绕过）
  */
 export async function createPriceRule(rule = {}) {
+  // S14.53C-8B（FE-1）：新增单价规则仅 admin
+  assertPriceRuleWriteAllowed('新增单价规则')
   const body = {
     ruleName: String(rule.ruleName ?? rule.name ?? '').trim(),
     workType: rule.workType === '' || rule.workType === null || rule.workType === undefined ? null : Number(rule.workType),
@@ -1080,6 +1211,14 @@ export async function createPriceRule(rule = {}) {
 
 /* ================= 报表（B-13/B-14 主报表） ================= */
 export async function getReport(dimension = 'week', range, filters = {}) {
+  // S14.53C-6B：报表数据范围门禁。后端 /report/statistics 对 finance 直接返回全平台数据
+  // （ReportServiceImpl fullScope 含 finance，BE-14 待后端收敛），且主报表混合作业面积、
+  // 异常率、复核率、派单完成率等非财务指标；无法确认财务数据范围前，finance 不加载。
+  // 仅 admin 与 team_leader（后端 ReportServiceImpl 对 team_leader 按片区手机号过滤）放行，
+  // 其余未识别角色 fail-closed。此门禁同时覆盖 agentEngine.js 的报表旁路调用。
+  if (!isAdminUser() && !isTeamLeader()) {
+    throw new Error('当前角色没有统计报表数据权限（仅管理员与片区负责人可用）')
+  }
   // S14.23B：已删除原演示兜底分支。该分支在 VITE_APP_USE_REAL_API=false 时执行，
   // 引用了未定义的 wait/scope/db（clone 虽存在但整体不可达）；
   // 该开关在 .env.development 显式为 true，.env.production 未定义时经 ?? 'true' 亦恒为 true，
@@ -1106,6 +1245,8 @@ export async function getReport(dimension = 'week', range, filters = {}) {
  * 权限：agri:pricingRule:remove
  */
 export async function removePriceRules(ids) {
+  // S14.53C-8B（FE-1）：删除单价规则仅 admin
+  assertPriceRuleWriteAllowed('删除单价规则')
   const list = (Array.isArray(ids) ? ids : [ids]).filter((v) => v !== null && v !== undefined && v !== '')
   if (!list.length) throw new Error('缺少要删除的单价规则 ID')
   const payload = await remote.remotePriceRuleDelete(list.join(','))
@@ -1129,6 +1270,8 @@ function filenameFromDisposition(cd) {
  * 失败时后端可能返回 JSON 错误体（blob 内），这里解析后抛出真实 msg。
  */
 export async function exportSettlementFile(id) {
+  // S14.53C-8B（FE-1）：导出仅 admin/finance（C-7B-1 页面门禁之外的 API 层兜底）
+  assertSettlementWriteAllowed('导出结算单')
   if (id === null || id === undefined || id === '') throw new Error('缺少结算单号')
   const { blob, headers } = await remote.remoteSettlementExport(id)
   if (!blob || !blob.size) throw new Error('后端未返回结算单文件')
@@ -1538,7 +1681,22 @@ export async function archivedAccounting(trajectoryId) {
   return accountingResultFromBackend(payload?.data || {}, false)
 }
 
-/** 轨迹回放：type = ORIGINAL | EFFECTIVE */
+/**
+ * 轨迹回放：type = ORIGINAL | EFFECTIVE（GET /trajectory/playback）
+ *
+ * 后端契约（TrajectoryPlaybackController + TrajectoryPlaybackService，S14.61B 源码核实）：
+ *   query  : type（必填，仅 ORIGINAL/EFFECTIVE）、trajectoryId、phone、startTime、endTime（ISO DATE_TIME）
+ *   传 trajectoryId 时：后端用作业单的 phoneNumber/startTime/endTime，并夹紧到作业单时间窗；
+ *     非管理员还需 owned(order)（createdBy 或 phoneNumber 本人），管理员可查任意作业单。
+ *   只传 phone 时：非管理员只能查本人手机号（403），时间窗必须 ≤24 小时。
+ *   响应 Result{ type, coordinateSystem, timeZone, phone, startTime, endTime,
+ *              tracks[ Track{trajectoryId, plotId, source, segments[Point[]], pointCount} ],
+ *              pointCount, removedDuplicates, skippedInvalid, warnings[] }
+ *   Point{longitude, latitude, time}，time 为带 +08:00 偏移的 ISO 串；
+ *   分段语义：相邻点时间间隔 >5 分钟、或同一时刻存在不同位置点处强制断开（不连假线）。
+ *   限制：单次 ≤50000 点；EFFECTIVE 按 phone 查询时作业单 >200 条直接报错。
+ * 注意：这里只做字段映射，不推断缺失字段；segments 是后端真实归档分段，调用方不得自行补点或连线。
+ */
 export async function getTrajectoryPlayback({ type = 'EFFECTIVE', trajectoryId, phone, startTime, endTime }) {
   const params = { type }
   if (trajectoryId) params.trajectoryId = trajectoryId
@@ -1557,6 +1715,11 @@ export async function getTrajectoryPlayback({ type = 'EFFECTIVE', trajectoryId, 
   return {
     type: data.type || type,
     coordinateSystem: data.coordinateSystem || '',
+    // 后端 Result 自带的时间窗与时区：仅原样展示，用于说明本次回放的实际查询范围
+    timeZone: data.timeZone || '',
+    phone: data.phone || '',
+    startTime: data.startTime || '',
+    endTime: data.endTime || '',
     pointCount: num(data.pointCount),
     removedDuplicates: num(data.removedDuplicates),
     skippedInvalid: num(data.skippedInvalid),
@@ -1574,7 +1737,20 @@ const ANOMALY_LABELS = {
   TRANSFER_CANDIDATE: '疑似转场'
 }
 
-/** 轨迹异常识别：只读，基于有效轨迹 */
+/** 轨迹异常识别：只读，基于有效轨迹（GET /trajectory/playback/anomalies）
+ *
+ * 后端契约（TrajectoryAnomalyController + TrajectoryAnomalyService，S14.61B 源码核实）：
+ *   query  : trajectoryId（必填）、type（必填）、startTime、endTime；内部复用 playback.query，
+ *            因此归属校验、时间窗夹紧、24 小时限制、50000 点限制与 /trajectory/playback 完全一致。
+ *   响应 Analysis{ trajectoryId, plotId, type, source, coordinateSystem, startTime, endTime, pointCount,
+ *                  transferChecked, rules{...}, events[ Event ], warnings[] }
+ *   Event{ kind(GAP|ARCHIVE_GAP|STOP|OVERSPEED|GPS_SPIKE|TRANSFER_CANDIDATE),
+ *          start/end(PointRef{segmentIndex, pointIndex, point}),
+ *          durationSeconds, displacementMetres, inferredSpeedKmh, maxDisplacementMetres, spikePoint }
+ *   - events 是后端按固定规则从采样点推断的结果，不写库、不修改核算；
+ *     空数组表示「按当前规则未识别到异常」，不代表证明无异常。
+ *   - segmentIndex/pointIndex 指向本次同参数回放返回的 segments 下标（S14.61B 用它在图上定位）。
+ */
 export async function getTrajectoryAnomalies({ trajectoryId, type = 'EFFECTIVE', startTime, endTime }) {
   if (!trajectoryId) throw new Error('缺少作业单 ID')
   const params = { trajectoryId, type }
@@ -1582,20 +1758,55 @@ export async function getTrajectoryAnomalies({ trajectoryId, type = 'EFFECTIVE',
   if (endTime) params.endTime = endTime
   const payload = await remote.remoteTrajectoryAnomalies(params)
   const data = payload?.data || {}
+  // PointRef -> {segmentIndex, pointIndex}；字段缺失返回 null，调用方据此放弃定位，不猜下标
+  const ref = (value) => {
+    if (!value || typeof value !== 'object') return null
+    const segmentIndex = Number(value.segmentIndex)
+    const pointIndex = Number(value.pointIndex)
+    if (!Number.isInteger(segmentIndex) || !Number.isInteger(pointIndex)) return null
+    return {
+      segmentIndex,
+      pointIndex,
+      time: value.point?.time || '',
+      longitude: optionalNum(value.point?.longitude),
+      latitude: optionalNum(value.point?.latitude)
+    }
+  }
   return {
+    trajectoryId: data.trajectoryId || trajectoryId,
+    plotId: data.plotId == null ? null : String(data.plotId),
+    type: data.type || type,
+    source: data.source || '',
+    coordinateSystem: data.coordinateSystem || '',
+    startTime: data.startTime || '',
+    endTime: data.endTime || '',
     pointCount: num(data.pointCount),
     transferChecked: !!data.transferChecked,
+    rules: data.rules && typeof data.rules === 'object' ? data.rules : null,
     warnings: Array.isArray(data.warnings) ? data.warnings : [],
-    events: (data.events || []).map((e, i) => ({
-      key: `${e.kind || 'EVENT'}-${i}`,
-      kind: e.kind || '',
-      label: ANOMALY_LABELS[e.kind] || e.kind || '未知异常',
-      startTime: e.start?.point?.time || '',
-      endTime: e.end?.point?.time || '',
-      durationSeconds: optionalNum(e.durationSeconds),
-      displacementMetres: optionalNum(e.displacementMetres),
-      inferredSpeedKmh: optionalNum(e.inferredSpeedKmh)
-    }))
+    events: (data.events || []).map((e, i) => {
+      const start = ref(e.start)
+      const end = ref(e.end)
+      const spike = ref(e.spikePoint)
+      return {
+        key: `${e.kind || 'EVENT'}-${i}`,
+        kind: e.kind || '',
+        label: ANOMALY_LABELS[e.kind] || e.kind || '未知异常',
+        startTime: start?.time || '',
+        endTime: end?.time || '',
+        startSegmentIndex: start?.segmentIndex ?? null,
+        startPointIndex: start?.pointIndex ?? null,
+        endSegmentIndex: end?.segmentIndex ?? null,
+        endPointIndex: end?.pointIndex ?? null,
+        // GPS_SPIKE 的落点是被怀疑的跳点本身，其余事件用 start 作为定位点
+        spikeSegmentIndex: spike?.segmentIndex ?? null,
+        spikePointIndex: spike?.pointIndex ?? null,
+        durationSeconds: optionalNum(e.durationSeconds),
+        displacementMetres: optionalNum(e.displacementMetres),
+        inferredSpeedKmh: optionalNum(e.inferredSpeedKmh),
+        maxDisplacementMetres: optionalNum(e.maxDisplacementMetres)
+      }
+    })
   }
 }
 
@@ -1766,11 +1977,14 @@ export async function applyTrajectoryCorrection({ trajectoryId, requestId, actio
 const TOOL_REGISTRY = [
   { id: 'T01', name: '查询地块', module: '地块管理', method: 'GET', endpoint: '/landPlot/list', params: 'pageNum / pageSize / plotName', scope: '本片区' },
   { id: 'T02', name: '查询农机信息', module: '农机管理', method: 'GET', endpoint: '/agriculturalMachinery/list', params: 'pageNum / pageSize / machineryName', scope: '本片区' },
-  { id: 'T03', name: '查询待作业任务', module: '农活管理', method: 'GET', endpoint: '/farmWork/list', params: 'pageNum / pageSize / status', scope: '本片区' },
+  // S14.59B：T03 数据源 /farmWork/list 的 @PreAuthorize 被注释、Service 无 LoginScope 数据范围，
+  // 实际是「登录即可全量」，不是「本片区」，故按后端真实行为标注（仅管理员经 Agent 调用）。
+  { id: 'T03', name: '查询待作业任务', module: '农活管理', method: 'GET', endpoint: '/farmWork/list', params: 'pageNum / pageSize / status', scope: '全量（仅管理员）' },
   { id: 'T04', name: '查询历史作业效率', module: '统计分析', method: 'GET', endpoint: '/analysis/trajectory', params: 'phoneNumber / startTime / endTime', scope: '本片区' },
   { id: 'T05', name: '创建调度建议', module: '调度管理', method: 'POST', endpoint: '/dispatch', params: 'workId / machineryId / operatorPhone', scope: '本片区' },
   { id: 'T06', name: '查询作业单', module: '轨迹核算', method: 'GET', endpoint: '/effectiveTrajectory/list', params: 'pageNum / pageSize / phoneNumber', scope: '本片区' },
-  { id: 'T07', name: '查询异常记录', module: '轨迹核算', method: 'GET', endpoint: '/trajectory/playback/anomalies', params: 'trajectoryId / phoneNumber / startTime', scope: '本片区' },
+  // S14.61B：anomalies 必填 trajectoryId + type（后端无 phoneNumber 参数），时间窗可选
+  { id: 'T07', name: '查询异常记录', module: '轨迹核算', method: 'GET', endpoint: '/trajectory/playback/anomalies', params: 'trajectoryId / type / startTime / endTime', scope: '本片区' },
   { id: 'T08', name: '查询结算单', module: '结算管理', method: 'GET', endpoint: '/settlement/list', params: 'pageNum / pageSize / status', scope: '结算范围' },
   { id: 'T09', name: '查询统计报表', module: '统计报表', method: 'GET', endpoint: '/report', params: 'dimension / range / filters', scope: '报表范围' },
   { id: 'T10', name: '检索制度知识库', module: '知识库', method: 'GET', endpoint: '/knowledge/search', params: 'question / topK', scope: '知识域' }

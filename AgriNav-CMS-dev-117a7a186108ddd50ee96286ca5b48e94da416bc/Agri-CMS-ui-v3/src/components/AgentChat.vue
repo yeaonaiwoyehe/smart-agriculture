@@ -112,7 +112,7 @@
                 <el-button size="small" @click="cancelApproval(m)">忽略建议</el-button>
               </div>
               <div v-else class="approval-desc" style="margin-top: 6px">
-                <b>{{ m.approval.decided === 'redirected' ? '已跳转业务页面，请在该页面核对后执行' : '已忽略，未写入任何业务数据' }}</b>
+                <b>{{ m.approval.decided === 'redirected' ? '已跳转业务页面，请在该页面核对后执行' : (m.approval.decided === 'denied' ? '当前角色无派单或作业审核权限，未跳转、未写入任何业务数据' : '已忽略，未写入任何业务数据') }}</b>
               </div>
             </div>
 
@@ -164,6 +164,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
+import { isFinance } from '@/stores/permission'
 import { runAgent, QUICK_ASKS, agentGreeting } from '@/services/agentEngine'
 import { runAssistant } from '@/services/assistantEngine'
 import { classifyApiError, routeQuestion } from '@/services/api'
@@ -372,8 +373,23 @@ function newSession() {
  * 这里仅跳转对应页面，不携带、不提交任何写请求。
  */
 function goApprovalPage(m) {
-  if (m?.approval) m.approval.decided = 'redirected'
   const toDispatch = !!m?.approval?.payload?.landIds
+  // S14.53C-5G：finance 无派单/作业审核权限，点击审批入口只提示、不跳转任何业务页面。
+  // admin / team_leader 保持原跳转行为，不因本门禁改变。
+  if (isFinance()) {
+    if (m?.approval) m.approval.decided = 'denied'
+    messages.value.push({
+      role: 'assistant',
+      agent: agentShort.value,
+      text: '当前角色为财务人员，没有派单或作业审核权限，无法跳转到相关业务页面。本轮不会提交任何写请求。',
+      time: now(),
+      steps: [],
+      tools: []
+    })
+    scrollToEnd()
+    return
+  }
+  if (m?.approval) m.approval.decided = 'redirected'
   messages.value.push({
     role: 'assistant',
     agent: agentShort.value,

@@ -8,18 +8,28 @@
         <div class="seg">
           <button v-for="t in timeOptions" :key="t.value" :class="{ active: !filters.range && timeDim === t.value }" @click="selectPreset(t.value)">{{ t.label }}</button>
         </div>
-        <el-button type="primary" :icon="Download" :disabled="loading || !report.hasData" @click="exportCsv">导出报表</el-button>
+        <el-button v-if="canLoadReport" type="primary" :icon="Download" :disabled="loading || !report.hasData" @click="exportCsv">导出报表</el-button>
       </template>
     </PageHeader>
 
-    <el-alert v-if="reportError" :title="reportError" type="error" :closable="false" show-icon class="mt-3">
+    <!-- S14.53C-6B：角色数据范围提示 -->
+    <el-alert v-if="financeUser" title="当前角色为财务人员，统计报表暂不可用" type="info" :closable="false" show-icon class="mt-3"
+      description="统计报表包含作业面积、异常率、复核率、派单完成率等非财务指标，且后端数据范围尚未按财务职责收敛，按角色规则不加载、不展示。结算相关统计待后端确认数据范围后开放。" />
+    <el-alert v-else-if="!canLoadReport" title="当前角色数据范围受限，统计报表暂不可用" type="info" :closable="false" show-icon class="mt-3"
+      description="统计报表仅面向管理员与片区负责人开放。" />
+    <el-alert v-else-if="!adminAll" title="已按片区数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
+      description="主报表仅统计所属片区数据；全国省份地块分布、轨迹分析、用户活跃/位置统计为全局指标，需管理员权限，暂不可用。" />
+
+    <el-alert v-if="canLoadReport && reportError" :title="reportError" type="error" :closable="false" show-icon class="mt-3">
       <el-button v-if="canRetry" link type="primary" @click="load">重试</el-button>
     </el-alert>
-    <el-alert v-else-if="report.source === 'demo'" title="当前显示演示数据" type="info" :closable="false" show-icon class="mt-3" />
-    <el-alert v-else-if="report.scope && !report.hasData" title="所选区间暂无可见作业、派单或结算记录" type="info" :closable="false" show-icon class="mt-3" />
-    <el-alert v-for="warning in report.warnings" :key="warning" :title="warning" type="warning" :closable="false" show-icon class="mt-3" />
+    <el-alert v-else-if="canLoadReport && report.source === 'demo'" title="当前显示演示数据" type="info" :closable="false" show-icon class="mt-3" />
+    <el-alert v-else-if="canLoadReport && report.scope && !report.hasData" title="所选区间暂无可见作业、派单或结算记录" type="info" :closable="false" show-icon class="mt-3" />
+    <template v-if="canLoadReport">
+      <el-alert v-for="warning in report.warnings" :key="warning" :title="warning" type="warning" :closable="false" show-icon class="mt-3" />
+    </template>
 
-    <div class="grid cols-6">
+    <div class="grid cols-6" v-if="canLoadReport">
       <StatCard label="累计作业面积" :value="kpi.totalArea == null ? '—' : num(kpi.totalArea)" unit="亩" icon="MapLocation" foot="核算后有效面积" />
       <StatCard label="平均效率" :value="metric(kpi.avgEfficiency)" unit="亩/小时" icon="TrendCharts" foot="有效面积 ÷ 可用作业时长" />
       <StatCard label="异常率" :value="metric(kpi.abnormalRate)" unit="%" icon="Warning" tone="red" :foot="anomalyCoverage" />
@@ -28,7 +38,7 @@
       <StatCard label="任务完成率" :value="metric(kpi.taskCompletion)" unit="%" icon="CircleCheck" tone="blue" foot="截至区间末，已完成 ÷ 未取消派单" />
     </div>
 
-    <div class="filter-bar mt-3">
+    <div class="filter-bar mt-3" v-if="canLoadReport">
       <el-select v-model="filters.district" filterable clearable placeholder="全部片区" aria-label="片区" style="width: 150px">
         <el-option v-for="option in availableOptions('districts', filters.district)" :key="option.value" :label="option.label" :value="option.value" />
       </el-select>
@@ -48,7 +58,7 @@
       <el-button @click="resetFilters">重置</el-button>
     </div>
 
-    <div class="grid cols-2">
+    <div class="grid cols-2" v-if="canLoadReport">
       <PanelCard title="月度作业面积与结算金额" :sub="trendCutoff">
         <ChartPanel :option="comboOption" :height="240" />
       </PanelCard>
@@ -57,7 +67,7 @@
       </PanelCard>
     </div>
 
-    <div class="grid cols-2 mt-3">
+    <div class="grid cols-2 mt-3" v-if="canLoadReport">
       <PanelCard title="农机效率排行" sub="所选区间 · 仅统计可唯一关联的农机与时长有效的作业">
         <ChartPanel :option="machineOption" :height="252" />
       </PanelCard>
@@ -66,7 +76,7 @@
       </PanelCard>
     </div>
 
-    <PanelCard title="机手工作量排行" sub="所选范围内的机手作业 · 支持点击表头排序" class="mt-3" flush>
+    <PanelCard title="机手工作量排行" sub="所选范围内的机手作业 · 支持点击表头排序" class="mt-3" flush v-if="canLoadReport">
       <el-table :data="pagedOperators" size="small" style="width: 100%" :default-sort="{ prop: 'area', order: 'descending' }" @sort-change="onOpSort">
         <el-table-column prop="name" label="机手" min-width="100">
           <template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template>
@@ -89,8 +99,8 @@
       </div>
     </PanelCard>
 
-    <!-- S13.30 区域统计：独立于主报表，使用 /screen 区域接口 -->
-    <div class="grid cols-2 mt-3">
+    <!-- S13.30 区域统计：全国全局指标，仅管理员可见（S14.53C-6B） -->
+    <div class="grid cols-2 mt-3" v-if="adminAll">
       <PanelCard title="全国省份地块分布" sub="后端 /screen/getLandPlotsWithinProvince · 裸 JSON（与 getLandPlotCountByProvice 等价，前端只调一次）">
         <ChartPanel
           v-if="region.series.provincePlots.length && !region.errors.provincePlots"
@@ -159,8 +169,8 @@
       </PanelCard>
     </div>
 
-    <!-- S14.18A 数据分析：轨迹分析 + 用户统计（7 条真实只读接口，S14.17.1 复核通过） -->
-    <div class="grid cols-2 mt-3">
+    <!-- S14.18A 数据分析：全局轨迹/用户统计，仅管理员可见（S14.53C-6B） -->
+    <div class="grid cols-2 mt-3" v-if="adminAll">
       <PanelCard title="轨迹分析（时间范围）" sub="GET /analysis/trajectory/overview（近30天）与 /time-range · 聚合统计">
         <div class="traj-toolbar">
           <el-date-picker
@@ -253,7 +263,7 @@
       </PanelCard>
     </div>
 
-    <div class="grid cols-2 mt-3">
+    <div class="grid cols-2 mt-3" v-if="adminAll">
       <PanelCard title="用户活跃统计" sub="GET /static/user/dau · lc · rc · 仅聚合数值，无个体信息">
         <template #extra>
           <el-button size="small" circle :icon="Refresh" :disabled="userStats.loading" aria-label="刷新用户统计" @click="loadUserStats" />
@@ -297,7 +307,7 @@
     </div>
 
     <div class="grid mt-3 report-bottom">
-      <PanelCard title="近期作业趋势" :sub="trendCutoff">
+      <PanelCard v-if="canLoadReport" title="近期作业趋势" :sub="trendCutoff">
         <ChartPanel :option="trend7Option" :height="300" />
       </PanelCard>
       <div ref="assistantRef" class="agent-col">
@@ -321,6 +331,7 @@ import {
   getStaticUserDauCount, getStaticUserLoginCount, getStaticUserRegisterCount,
   getStaticUserLocationStats, listLandOptions
 } from '@/services/api'
+import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -328,6 +339,14 @@ import ChartPanel from '@/components/ChartPanel.vue'
 import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const loading = ref(false)
+
+/* S14.53C-6B：三角色数据范围标志（与 api.js getReport 门禁口径一致，双层防御）。
+ * admin：全部报表与全局统计。team_leader：仅主报表（后端按片区手机号过滤）。
+ * finance 及未识别角色：不加载主报表与全局统计（后端数据范围未收敛，fail-closed）。 */
+const adminAll = computed(() => isAdminUser())
+const financeUser = computed(() => isFinance())
+const tlUser = computed(() => !adminAll.value && isTeamLeader())
+const canLoadReport = computed(() => adminAll.value || tlUser.value)
 const emptyReport = () => ({ kpi: {}, trend7: {}, trend6m: {}, district: [], machineEff: [], operator: [], anomalyRate: [], warnings: [] })
 const report = ref(emptyReport())
 const reportError = ref('')
@@ -377,6 +396,8 @@ const sortedOperators = computed(() => {
 const pagedOperators = computed(() => sortedOperators.value.slice((opPage.value - 1) * 5, opPage.value * 5))
 
 async function load() {
+  // S14.53C-6B：finance 及未识别角色不发起报表请求（api.js getReport 已同步门禁）
+  if (!canLoadReport.value) return
   const id = ++loadId
   loading.value = true
   reportError.value = ''
@@ -414,6 +435,8 @@ const drilldownData = ref([])
 const drilldownProvinceName = ref('')
 
 async function loadRegion() {
+  // S14.53C-6B：全国省份统计为全局指标，仅管理员加载（面板已对其他角色隐藏）
+  if (!adminAll.value) return
   try {
     region.value = await getRegionStats()
   } catch {
@@ -424,6 +447,8 @@ async function loadRegion() {
 const canDrilldown = computed(() => Object.keys(region.value.regionMeta?.provinceMap || {}).length > 0)
 
 async function handleProvinceClick(provinceName) {
+  // S14.53C-6B：下钻为全局指标，仅管理员可触发（面板已对其他角色隐藏）
+  if (!adminAll.value) return
   const provinceMap = region.value.regionMeta?.provinceMap || {}
   const code = provinceMap[provinceName]
   if (!code) {
@@ -497,7 +522,8 @@ let plotSeq = 0
 const landOptions = ref([])
 let landOptionsRequested = false
 async function ensureLandOptions() {
-  if (landOptionsRequested) return
+  // S14.53C-6B：地块选项供轨迹质量分析使用（全局分析面板），仅管理员加载
+  if (!adminAll.value || landOptionsRequested) return
   landOptionsRequested = true
   try {
     landOptions.value = await listLandOptions(50)
@@ -507,6 +533,8 @@ async function ensureLandOptions() {
   }
 }
 async function loadPlotQuality() {
+  // S14.53C-6B：地块轨迹质量为全局分析，仅管理员可查询（面板已对其他角色隐藏）
+  if (!adminAll.value) return
   const plotId = plotQual.plotId
   if (!plotId) { plotQual.data = null; plotQual.error = null; return }
   const seq = ++plotSeq
@@ -622,12 +650,14 @@ const locationOption = computed(() => {
 })
 
 function loadAnalysisAll() {
+  // S14.53C-6B：轨迹分析/用户统计/位置分布均为全局指标，仅管理员加载
+  if (!adminAll.value) return
   loadTrajOverview()
   loadUserStats()
   loadLocationStats()
 }
 
-onMounted(() => { load(); loadRegion(); loadAnalysisAll() })
+onMounted(() => { if (canLoadReport.value) load(); loadRegion(); loadAnalysisAll() })
 watch([timeDim, () => filters.range, () => filters.district, () => filters.workType, () => filters.operator], load)
 
 function selectPreset(dimension) {
@@ -788,6 +818,8 @@ function downloadCsv(rows, filename) {
   URL.revokeObjectURL(url)
 }
 function exportCsv() {
+  // S14.53C-6B：仅管理员与片区负责人可导出（按钮已隐藏，此处为函数级兜底）
+  if (!canLoadReport.value) return
   const dim = filters.dimension
   let rows
   if (dim === '农机') {

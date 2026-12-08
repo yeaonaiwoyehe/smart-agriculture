@@ -7,21 +7,30 @@
       </template>
     </PageHeader>
 
-    <div class="grid stat-grid">
-      <StatCard label="地块总数" :value="landCount" unit="块" icon="MapLocation"
+    <div class="grid stat-grid" v-if="adminAll || tlUser">
+      <StatCard v-if="adminAll || tlUser" label="地块总数" :value="landCount" unit="块" icon="MapLocation"
         :foot="landsFoot" />
-      <StatCard label="地块总面积" :value="areaText" unit="亩" icon="DataLine" :foot="areaFoot" />
-      <StatCard label="农机总数" :value="machineTotalText" unit="台" icon="Van" tone="blue"
+      <StatCard v-if="adminAll" label="地块总面积" :value="areaText" unit="亩" icon="DataLine" :foot="areaFoot" />
+      <StatCard v-if="adminAll" label="农机总数" :value="machineTotalText" unit="台" icon="Van" tone="blue"
         :foot="machineFoot" />
-      <StatCard label="已上架农机" :value="listedText" unit="台" icon="Van" tone="blue"
+      <StatCard v-if="adminAll" label="已上架农机" :value="listedText" unit="台" icon="Van" tone="blue"
         foot="上架状态，非实时在线" />
-      <StatCard label="作业完成率" :value="completionText" unit="%" icon="CircleCheck" tone="amber"
+      <StatCard v-if="adminAll" label="作业完成率" :value="completionText" unit="%" icon="CircleCheck" tone="amber"
         :foot="completionFoot" />
-      <StatCard label="用户活跃率" :value="activeText" unit="%" icon="DataLine" tone="amber"
+      <StatCard v-if="adminAll" label="用户活跃率" :value="activeText" unit="%" icon="DataLine" tone="amber"
         :foot="activeFoot" />
-      <StatCard label="Agent 交互审计记录数" :value="agentAuditText" unit="条" icon="Tickets"
+      <StatCard v-if="adminAll" label="Agent 交互审计记录数" :value="agentAuditText" unit="条" icon="Tickets"
         :foot="agentAuditFoot" />
     </div>
+
+    <!-- S14.53C-6B：finance 与未识别角色——Dashboard 全部为非财务/未确认数据范围指标，暂不可用 -->
+    <el-alert v-if="financeUser" class="mt-3" type="info" :closable="false" show-icon
+      title="当前角色为财务人员，运营总览暂不可用"
+      description="运营总览包含地块、农机、作业等非财务业务数据，按角色数据范围规则不向财务人员展示，也不发起相关数据请求。结算相关统计请使用「统计报表」（待后端数据范围确认后开放）。" />
+    <!-- team_leader：仅展示后端确认片区范围的地块数据，其余全局指标暂不可用 -->
+    <el-alert v-else-if="tlUser" class="mt-3" type="info" :closable="false" show-icon
+      title="已按片区数据范围展示"
+      description="当前展示所属片区地块数据；地块总面积、农机、热力分布、作业完成率、用户活跃率与 Agent 审计为全局指标，需管理员权限，暂不可用。" />
 
     <div v-if="fatalError" class="mt-3">
       <el-alert type="error" :closable="false" show-icon :title="fatalError">
@@ -38,7 +47,8 @@
       </el-alert>
     </div>
 
-    <div class="quick-actions mt-3">
+    <!-- 快捷入口指向地块/农机管理页，均非财务职责页面，finance 不展示 -->
+    <div class="quick-actions mt-3" v-if="!financeUser">
       <div class="card quick-card" @click="$router.push('/land')">
         <div class="quick-icon"><el-icon><MapLocation /></el-icon></div>
         <div><div class="quick-title">地块管理</div><div class="quick-desc">查看地块档案与测绘边界</div></div>
@@ -49,7 +59,8 @@
       </div>
     </div>
 
-    <div class="mt-3">
+    <!-- 地图：team_leader 仅加载片区地块（农机/热力已按角色门禁）；finance 整体隐藏 -->
+    <div class="mt-3" v-if="!financeUser">
       <PanelCard title="地图化作业分布" :sub="mapSub" flush>
         <template #extra>
           <el-button text size="small" @click="$router.push('/monitor')">实时监控 →</el-button>
@@ -77,6 +88,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { MagicStick, Refresh } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
+import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import { getDashboard } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -85,6 +97,11 @@ import FarmMap from '@/components/FarmMap.vue'
 
 const store = useAppStore()
 const router = useRouter()
+
+/* S14.53C-6B：三角色数据范围标志（与 api.js getDashboard 内部门禁口径一致，双层防御） */
+const adminAll = computed(() => isAdminUser())
+const tlUser = computed(() => !adminAll.value && isTeamLeader())
+const financeUser = computed(() => isFinance())
 
 const loading = ref(false)
 const data = ref(null)
@@ -186,10 +203,15 @@ const mapSub = computed(() => {
   // 展示条数与总数分别声明；总数未知时明确写“未知”，不伪造数字
   const total = data.value?.lands?.total
   const totalText = (total === null || total === undefined) ? '未知' : String(total)
+  // S14.53C-6B：team_leader 农机/热力按角色门禁不加载，副标题只声明地块范围，避免“0 台/0 个”误导
+  if (tlUser.value) return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块（片区数据范围，农机与热力暂不展示）`
   return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机 · ${heatPoints.value.length} 个热力点`
 })
 
 async function load() {
+  // S14.53C-6B：finance 及未识别角色不发起任何 Dashboard 数据请求（api.js 层已同步门禁）。
+  // team_leader 仍调用 getDashboard，api.js 内部只发起片区范围确认的两项地块请求。
+  if (financeUser.value) return
   loading.value = true
   fatalError.value = null
   try {

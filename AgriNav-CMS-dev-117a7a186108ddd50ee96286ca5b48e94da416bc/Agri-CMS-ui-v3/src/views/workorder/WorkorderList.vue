@@ -2,11 +2,15 @@
   <div class="page" v-loading="loading">
     <PageHeader title="轨迹与面积核算" desc="轨迹核算与作业单管理">
       <template #actions>
-        <el-button :icon="Download" @click="exportCsv">导出核算清单</el-button>
-        <el-button type="primary" :icon="MagicStick" @click="openAiReview">异常研判</el-button>
+        <el-button v-if="canLoadWorkorders" :icon="Download" @click="exportCsv">导出核算清单</el-button>
+        <el-button v-if="canLoadWorkorders" type="primary" :icon="MagicStick" @click="openAiReview">异常研判</el-button>
       </template>
     </PageHeader>
 
+    <!-- S14.53C-7A（FE-2）：finance/未识别角色 fail-closed，不发起任何轨迹/复核请求 -->
+    <el-alert v-if="roleBlocked" type="info" :closable="false" show-icon class="mt-3"
+      title="当前角色数据范围受限，轨迹核算暂不可用"
+      description="有效轨迹接口后端暂无片区数据范围，仅管理员与片区负责人可查看；财务及其他角色不加载、不请求任何轨迹与复核数据。" />
     <el-alert v-if="loadError" :type="alertType" :closable="false" show-icon class="mt-3" :title="loadError.message">
       <template #default><el-button size="small" type="primary" @click="reload">重试</el-button></template>
     </el-alert>
@@ -259,10 +263,10 @@
         <div class="wo-actions">
           <span class="hint" style="margin-right: auto">复核结果将写入作业单并进入结算候选，操作全程留痕。</span>
           <el-button v-if="canFinalReview" type="danger" plain :disabled="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
-          <el-button v-else type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">驳回</el-button>
+          <el-button v-else-if="canInitialReview" type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">驳回</el-button>
           <el-button :disabled="reviewLocked" @click="openCorrect">人工修正</el-button>
           <el-button v-if="canFinalReview" type="primary" :loading="finalLoading" @click="doFinalReview('pass')">终审通过</el-button>
-          <el-button v-else type="primary" :disabled="reviewLocked" @click="doReview('pass')">复核通过</el-button>
+          <el-button v-else-if="canInitialReview" type="primary" :disabled="reviewLocked" @click="doReview('pass')">复核通过</el-button>
         </div>
       </div>
     </el-drawer>
@@ -371,7 +375,7 @@ import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, MagicStick, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
-import { isAdminUser } from '@/stores/permission'
+import { isAdminRole, isAdminUser, isSuperAdmin, isTeamLeader } from '@/stores/permission'
 import { optionalNum } from '@/utils/adapter'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -393,7 +397,30 @@ const keyword = ref('')
 const page = ref(1)
 const pageSize = 8
 
+/* S14.53C-7A（FE-2）：页面级角色门禁（fail-closed）。
+ * 有效轨迹（POST /effectiveTrajectory/conditions）后端仅 hasPermi、无数据范围；
+ * 复核申请（GET /reviewRequest/list）后端当前无注解。仅 admin 与 team_leader 允许进入
+ * 加载流程；finance、未识别角色及角色未加载完成（isAdminUser/isTeamLeader 均 false）
+ * 一律零请求。api.js 的 listWorkorders/listReviewRequests/getLand 已加同口径门禁，双层防御。
+ * 权限区分：轨迹查询属 trajectory:effective:search，复核写操作属 agri:reviewRequest:review
+ * （初核）/ agri:reviewRequest:final（终审），两者不混用——复核按钮仍按 canInitialRole /
+ * canFinalRole 显隐，本门禁只收紧“数据加载”，不改变任何写操作权限口径。 */
+const adminAll = computed(() => isAdminUser())
+const tlUser = computed(() => !adminAll.value && isTeamLeader())
+const canLoadWorkorders = computed(() => adminAll.value || tlUser.value)
+const roleBlocked = computed(() => !canLoadWorkorders.value)
+
 async function load() {
+  // S14.53C-7A（FE-2）：finance/未识别角色/角色未加载 fail-closed，零请求并清空展示态
+  if (!canLoadWorkorders.value) {
+    allRows.value = []
+    reviewRequests.value = []
+    trajectoryTotal.value = 0
+    trajectoryTruncated.value = false
+    loadError.value = null
+    reviewError.value = null
+    return
+  }
   loading.value = true
   loadError.value = null
   reviewError.value = null
@@ -423,7 +450,10 @@ async function load() {
 }
 const reload = () => load()
 const alertType = computed(() => (loadError.value?.kind === 'forbidden' ? 'warning' : 'error'))
-load()
+// S14.53C-7A（FE-2）：不再在 setup 阶段无条件加载；挂载后按角色门禁决定是否发起请求
+onMounted(() => {
+  if (canLoadWorkorders.value) load()
+})
 
 function reviewFor(trajectoryInfoId) {
   return reviewRequests.value.find((r) => r.trajectoryInfoId === trajectoryInfoId) || null
@@ -586,12 +616,24 @@ const reviewLocked = computed(() => {
   // 后端只允许 status=0 的复核单初核；终态与已初核的单据再次提交会被后端拒绝
   return r.status !== 0
 })
-// 终审：后端权限 agri:reviewRequest:review，仅管理员角色显示入口（后端仍强制校验）
-const reviewerIsAdmin = isAdminUser()
+// 终审入口（S14.53C-5C 收敛）：仅正式 admin（公司管理员兼技术超管）。
+// 后端 ReviewRequestController.final 注解仍为 hasAnyRoles('admin,company_admin')（后端待收敛，本轮不改后端），
+// 前端不再放行非正式 company_admin；userId=1 / 持 *:*:* 由 isSuperAdmin() 兼容，不改变 admin 既有权限。
+// Service 再校验 status=1；终审不依赖 agri:reviewRequest:review（该标识属于点级修正接口）。
+// 前端仅做入口显隐，安全边界仍由后端 @PreAuthorize + Service 校验决定。
+const canFinalRole = computed(() => isSuperAdmin() || isAdminRole())
 const finalLoading = ref(false)
 const canFinalReview = computed(() => {
   const r = detail.value ? reviewFor(detail.value.id) : null
-  return reviewerIsAdmin && !!r && r.status === 1
+  return canFinalRole.value && !!r && r.status === 1
+})
+// 初审入口（S14.53C-5C 新增）：仅 admin + team_leader；finance 不显示初审操作。
+// 后端 ReviewRequestController.initial 注解为 hasAnyRoles('admin,company_admin,team_leader')，
+// Service 仅接受 status=0；前端收敛为正式角色并显式绑定 status=0，安全边界仍在后端。
+const canInitialRole = computed(() => isSuperAdmin() || isAdminRole() || isTeamLeader())
+const canInitialReview = computed(() => {
+  const r = detail.value ? reviewFor(detail.value.id) : null
+  return canInitialRole.value && !!r && r.status === 0
 })
 
 /* ---------- 轨迹核算与回放（S13.6，全部只读） ---------- */
@@ -1197,6 +1239,8 @@ async function runArchived() {
   }
 }
 async function loadAnomalies() {
+  // S14.53C-7A（FE-2）：受限角色零请求（异常判定数据源为有效轨迹）
+  if (roleBlocked.value) return
   const d = detail.value
   if (!d || anomalyLoading.value) return
   anomalyLoading.value = true
@@ -1212,6 +1256,8 @@ async function loadAnomalies() {
 }
 /** 轨迹修正状态：显式返回 { ok, error }；失败时保留上次成功 corrData，避免刷新失败丢失原始点位。 */
 async function loadCorrections() {
+  // S14.53C-7A（FE-2）：受限角色零请求（修正状态数据源为有效轨迹归档点）
+  if (roleBlocked.value) return { ok: false, error: { kind: 'forbidden', message: '当前角色没有轨迹核算数据权限' } }
   const d = detail.value
   if (!d) return { ok: false, error: { kind: 'error', message: '缺少作业单，无法刷新修正状态' } }
   if (corrLoading.value) return { ok: false, error: { kind: 'error', message: '修正状态刷新正在进行中' } }
@@ -1246,6 +1292,8 @@ function mergeCorrectionEvents(existing, incoming) {
 /** 修正日志：显式返回 { ok, error }；reset=true 重查第一页（与已加载记录合并去重），false 追加更早记录。
  *  成功时记录 corrHistoryScopeTrajectoryId（本次查询的作业单）与 corrHistoryComplete（nextBefore 为空=完整历史）。 */
 async function loadCorrectionsHistory(reset = true) {
+  // S14.53C-7A（FE-2）：受限角色零请求（修正日志数据源为有效轨迹）
+  if (roleBlocked.value) return { ok: false, error: { kind: 'forbidden', message: '当前角色没有轨迹核算数据权限' } }
   const d = detail.value
   if (!d) return { ok: false, error: { kind: 'error', message: '缺少作业单，无法刷新修正日志' } }
   if (corrHistoryLoading.value) return { ok: false, error: { kind: 'error', message: '修正日志刷新正在进行中' } }
@@ -1269,6 +1317,8 @@ async function loadCorrectionsHistory(reset = true) {
   }
 }
 async function loadEffectiveReplay() {
+  // S14.53C-7A（FE-2）：受限角色零请求（回放数据源为原始/有效轨迹）
+  if (roleBlocked.value) return
   const d = detail.value
   if (!d || replayLoading.value) return
   replayLoading.value = true
@@ -1344,6 +1394,11 @@ const pointTime = computed(() => {
 })
 
 async function openDetail(row, defaultTab = 'calc') {
+  // S14.53C-7A（FE-2）：受限角色不进入详情加载链路（getWorkorder 兜底会触发全量轨迹请求）
+  if (roleBlocked.value) {
+    ElMessage.warning('当前角色没有轨迹核算数据权限，未加载任何数据')
+    return
+  }
   if (!(await guardUnconfirmedAction('切换作业单'))) return
   const data = await getWorkorder(row.id, allRows.value)
   if (!data) return ElMessage.warning('作业单不存在')
@@ -1513,7 +1568,7 @@ async function doFinalReview(action) {
     if (/复核单不存在|状态.*不匹配/.test(msg)) {
       ElMessage.error('复核单状态不匹配，可能已被其他处理人操作；请刷新列表后重试')
     } else if (/403|无权限|Forbidden|权限/i.test(msg)) {
-      ElMessage.error('当前账号无终审权限（agri:reviewRequest:review）：' + msg)
+      ElMessage.error('当前账号无终审权限（需技术超管或公司管理员角色）：' + msg)
     } else {
       ElMessage.error('终审操作失败：' + msg)
     }
