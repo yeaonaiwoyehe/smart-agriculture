@@ -5,6 +5,7 @@ import com.agri.cms.common.constant.LandPlotConstants;
 import com.agri.cms.common.utils.StringUtils;
 import com.agri.cms.system.domain.*;
 import com.agri.cms.system.domain.vo.Point;
+import com.agri.cms.system.domain.vo.PlotWorkOrderRow;
 import com.agri.cms.system.domain.vo.SortMessage;
 import com.agri.cms.system.domain.vo.Trajectory;
 import com.agri.cms.system.mapper.*;
@@ -346,6 +347,28 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
 
         resultPage.setRecords(records);
         return resultPage;
+    }
+
+    @Override
+    public Page<PlotWorkOrderRow> listPlotWorkOrders(
+            long plotId, String phoneNumber, String operatorName, int pageNum, int pageSize) {
+        var query = new LambdaQueryWrapper<TrajectoryInfo>()
+                .select(TrajectoryInfo::getTrajectoryInfoId, TrajectoryInfo::getArea, TrajectoryInfo::getStatus)
+                .eq(TrajectoryInfo::getPlotId, plotId)
+                .eq(TrajectoryInfo::getPhoneNumber, phoneNumber)
+                .and(state -> state.isNull(TrajectoryInfo::getStatus).or().ne(TrajectoryInfo::getStatus, 2))
+                .orderByDesc(TrajectoryInfo::getCreatedTime, TrajectoryInfo::getTrajectoryInfoId);
+        var source = trajectoryInfoMapper.selectPage(new Page<>(pageNum, pageSize), query);
+        var result = new Page<PlotWorkOrderRow>(pageNum, pageSize, source.getTotal());
+        result.setRecords(source.getRecords().stream().map(order -> {
+            String status = switch (order.getStatus() == null ? -1 : order.getStatus()) {
+                case 0 -> "进行中";
+                case 1 -> "已完成";
+                default -> "";
+            };
+            return new PlotWorkOrderRow(order.getTrajectoryInfoId(), order.getArea(), status, operatorName);
+        }).toList());
+        return result;
     }
 
     Trajectory checkNull(TrajectoryInfo info) {

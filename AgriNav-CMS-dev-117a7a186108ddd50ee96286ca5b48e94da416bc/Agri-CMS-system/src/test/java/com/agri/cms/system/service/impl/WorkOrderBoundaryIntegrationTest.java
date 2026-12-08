@@ -21,9 +21,10 @@ public class WorkOrderBoundaryIntegrationTest {
     private final WorkOrderGeoMapper geo=mock(WorkOrderGeoMapper.class);
     private final LandPlotMapper plots=mock(LandPlotMapper.class);
     private final FieldWorkMapper types=mock(FieldWorkMapper.class);
+    private final FarmWorkLandPlotMapper farmWorkPlots=mock(FarmWorkLandPlotMapper.class);
     private final ReceiptGenerator receipts=mock(ReceiptGenerator.class);
-    private final WorkOrderService service=new WorkOrderService(orders,geo,plots,types,receipts);
-    @Before public void setup(){LandPlot plot=new LandPlot();plot.setId(1L);plot.setLandName("测试田");when(plots.selectById(1L)).thenReturn(plot);when(types.selectById(4001L)).thenReturn(new FieldWork());when(receipts.next()).thenReturn("TEST-RECEIPT");}
+    private final WorkOrderService service=new WorkOrderService(orders,geo,plots,types,farmWorkPlots,receipts);
+    @Before public void setup(){LandPlot plot=new LandPlot();plot.setId(1L);plot.setLandName("测试田");when(plots.lockForWork(1L)).thenReturn(plot);when(types.selectById(4001L)).thenReturn(new FieldWork());when(receipts.next()).thenReturn("TEST-RECEIPT");}
     @Test public void boundaryLocationStartsWorkWithoutFalseWarning(){when(geo.countPointInside(1L,114d,38d)).thenReturn(1);var result=service.startWork(1L,4001L,300,null,114d,38d,"42","15888888888");assertTrue(result.success());assertNull(result.boundaryWarning());verify(orders).insert(any(TrajectoryInfo.class));}
     @Test public void outsideWarningDoesNotChangeExistingStartPolicy(){when(geo.countPointInside(1L,114d,38d)).thenReturn(0);var result=service.startWork(1L,4001L,300,null,114d,38d,"42","15888888888");assertTrue(result.success());assertTrue(result.boundaryWarning().contains("超界"));}
     @Test public void missingBoundaryIsExplicitlyUnverifiedRatherThanOutside(){when(geo.countPointInside(1L,114d,38d)).thenThrow(new IllegalArgumentException("bad boundary"));var result=service.startWork(1L,4001L,300,null,114d,38d,"42","15888888888");assertTrue(result.success());assertTrue(result.boundaryWarning().contains("未确认"));}

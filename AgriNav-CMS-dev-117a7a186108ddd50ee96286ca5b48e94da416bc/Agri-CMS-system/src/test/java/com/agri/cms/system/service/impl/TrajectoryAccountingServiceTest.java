@@ -30,7 +30,7 @@ public class TrajectoryAccountingServiceTest {
     private PreviewRequest preview(Integer width) {return new PreviewRequest(1L,width,List.of(List.of(c(0),c(100))));}
     private TrajectoryInfo order() {
         var order=new TrajectoryInfo();order.setTrajectoryInfoId("ORDER-A");order.setCreatedBy("42");order.setPhoneNumber(user.username());
-        order.setWidth(300);order.setPlotId(1L);order.setArea(new BigDecimal("1.0000"));order.setStatus((short)1);
+        order.setWidth(300);order.setPlotId(1L);order.setArea(new BigDecimal("1.0000"));order.setReportedArea(new BigDecimal("1.0000"));order.setStatus((short)1);
         order.setStartTime(start);order.setEndTime(start.plusHours(1));when(mapper.order("ORDER-A")).thenReturn(order);return order;
     }
     private PlaybackModels.Result saved(String plot,int skipped,List<List<PlaybackModels.Point>> segments) {

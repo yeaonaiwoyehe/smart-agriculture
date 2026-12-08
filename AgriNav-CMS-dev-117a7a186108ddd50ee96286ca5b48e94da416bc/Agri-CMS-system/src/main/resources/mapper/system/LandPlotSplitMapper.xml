@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agri.cms.system.mapper.LandPlotSplitMapper">
+    <sql id="excludedArea">
+        SELECT ST_UnaryUnion(ST_Collect(e.boundary ORDER BY e.id))
+        FROM public.land_plot_exclude e
+        WHERE e.land_plot_id = plot.id AND e.is_deleted = 0 AND plot.land_type = '插花地'
+    </sql>
+
+    <select id="source" resultType="com.agri.cms.system.service.split.LandPlotSplitModels$Source">
+        SELECT plot.land_name AS name, ST_AsGeoJSON(plot.boundary, 15, 0) AS geometry,
+               md5(ST_AsEWKB(plot.boundary)::text || COALESCE(ST_AsEWKB(excluded.geom)::text,'')) AS revision,
+               CASE WHEN ST_IsValid(plot.boundary) THEN
+                   ST_Area(ST_CollectionExtract(COALESCE(ST_Difference(plot.boundary, excluded.geom),
+                                                        plot.boundary), 3)::geography)::numeric
+               END AS area_m2
+        FROM public.land_plot plot
+        LEFT JOIN LATERAL (<include refid="excludedArea"/>) AS excluded(geom) ON true
+        WHERE plot.id = #{id} AND plot.is_deleted = 0
+        <if test="creator != null">AND plot.create_by = #{creator}</if>
+        <if test="lock">FOR UPDATE OF plot</if>
+    </select>
+
+    <select id="cut" resultType="com.agri.cms.system.service.split.LandPlotSplitModels$Piece">
+        WITH parts AS (
+            SELECT result.geom, excluded.geom AS exclusions
+            FROM public.land_plot plot
+            LEFT JOIN LATERAL (<include refid="excludedArea"/>) AS excluded(geom) ON true
+            CROSS JOIN LATERAL ST_Dump(ST_CollectionExtract(
+                ST_Split(plot.boundary, ST_GeomFromText(#{line}, 4326)), 3)) result
+            WHERE plot.id = #{id}
+        )
+        SELECT ST_AsGeoJSON(geom, 15, 0) AS geometry, ST_AsText(geom, 17) AS wkt,
+               CASE WHEN ST_IsValid(geom) THEN
+                   ST_Area(ST_CollectionExtract(COALESCE(ST_Difference(geom, exclusions), geom), 3)::geography)::numeric
+               END AS area_m2,
+               ST_X(ST_PointOnSurface(geom)) AS longitude, ST_Y(ST_PointOnSurface(geom)) AS latitude
+        FROM parts
+        ORDER BY longitude, latitude, wkt
+    </select>
+
+    <select id="hasOpenWork" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM public.trajectory_info WHERE plot_id=#{id} AND status=0)
+            OR EXISTS(
+                SELECT 1 FROM public.farm_work_land_plot link JOIN public.farm_work work ON work.id=link.farm_work_id
+                WHERE link.land_plot_id=#{id} AND work.status=0
+                  AND (work.end_time IS NULL OR work.end_time &gt; CURRENT_TIMESTAMP))
+    </select>
+
+    <insert id="insertChild">
+        INSERT INTO public.land_plot
+            (id, land_name, land_type, land_area, is_deleted, address, create_by, create_time,
+             update_by, update_time, measurement_method, boundary, center_point, owner_name, owner_phone)
+        SELECT #{id}, left(COALESCE(NULLIF(land_name,''), '地块'), 95) || #{suffix}, land_type, #{piece.areaM2} * 0.0015,
+               0, address, create_by, CURRENT_TIMESTAMP, #{actor}, CURRENT_TIMESTAMP, measurement_method,
+               ST_GeomFromText(#{piece.wkt},4326), ST_SetSRID(ST_MakePoint(#{piece.longitude},#{piece.latitude}),4326),
+               owner_name, owner_phone
+        FROM public.land_plot WHERE id=#{parent} AND is_deleted=0
+    </insert>
+
+    <select id="getExclusionPieces" resultType="string">
+        SELECT ST_AsText(part.geom,17)
+        FROM public.land_plot_exclude e
+        JOIN public.land_plot child ON child.id=#{child}
+        CROSS JOIN LATERAL ST_Dump(ST_CollectionExtract(ST_Intersection(e.boundary,child.boundary),3)) part
+        WHERE e.land_plot_id=#{parent} AND e.is_deleted=0 AND ST_Intersects(e.boundary,child.boundary)
+          AND NOT ST_IsEmpty(part.geom)
+    </select>
+
+    <insert id="insertExclusion">
+        INSERT INTO public.land_plot_exclude(id, land_plot_id, boundary, area, is_deleted)
+        SELECT #{id}, #{child}, geom, ST_Area(geom::geography)*0.0015, 0
+        FROM (SELECT ST_GeomFromText(#{wkt},4326) geom) g
+    </insert>
+
+    <insert id="copyGroups">
+        INSERT INTO public.land_plot_group_assignment(land_plot_id, group_type, group_code, update_by)
+        SELECT #{child}, group_type, group_code, #{actor} FROM public.land_plot_group_assignment WHERE land_plot_id=#{parent}
+    </insert>
+
+    <update id="retireParent">
+        UPDATE public.land_plot SET is_deleted=1, update_by=#{actor}, update_time=CURRENT_TIMESTAMP
+        WHERE id=#{id} AND is_deleted=0
+    </update>
+
+    <update id="retireBoundary">
+        UPDATE public.boundary SET status=1 WHERE land_plot_id=#{id} AND status=0
+    </update>
+
+    <insert id="recordSplit">
+        INSERT INTO public.land_plot_split(parent_id, first_id, second_id, created_by)
+        VALUES(#{parent},#{first},#{second},#{actor})
+    </insert>
+</mapper>

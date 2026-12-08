@@ -88,14 +88,9 @@ export function imageUrl(value, fallback = '') {
   return value
 }
 
-/** 用 id 稳定地分配一张本地地块实拍图（后端图片缺失时的兜底） */
-export function landImage(row = {}, index = 0) {
-  const fromBackend = imageUrl(row.image)
-  if (fromBackend) return fromBackend
-  const key = String(row.id ?? index)
-  const digits = key.match(/\d+/)
-  const n = digits ? Number(digits[0]) : index + 1
-  return `/images/${((n - 1) % 10) + 1001}.jpg`
+/** 地块照片由后端关联到地块。 */
+export function landImage(row = {}) {
+  return imageUrl(row.image)
 }
 
 /** 用农机 id 分配本地农机实拍图 */
@@ -166,7 +161,7 @@ export function landFromBackend(row = {}, index = 0) {
     quality: row.quality || '',
     history: row.history || [],
     boundaryWkt: row.boundary || '',
-    image: landImage(row, index),
+    image: landImage(row),
     raw: row
   }
 }

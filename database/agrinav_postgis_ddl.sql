@@ -9,6 +9,7 @@
 -- ----------------------------------------------------------------------------
 -- 1. 地块表 land_plot（含空间边界与中心点）
 -- ----------------------------------------------------------------------------
+DROP TABLE IF EXISTS public.land_plot_split;
 DROP TABLE IF EXISTS public.land_plot CASCADE;
 CREATE TABLE public.land_plot (
     id                 bigint        NOT NULL,
@@ -32,6 +33,15 @@ CREATE TABLE public.land_plot (
 COMMENT ON TABLE  public.land_plot IS '地块表';
 COMMENT ON COLUMN public.land_plot.boundary IS '地块边界多边形，WGS84(4326)';
 COMMENT ON COLUMN public.land_plot.center_point IS '地块中心点，WGS84(4326)';
+
+CREATE TABLE public.land_plot_split (
+    parent_id bigint PRIMARY KEY REFERENCES public.land_plot(id),
+    first_id bigint NOT NULL UNIQUE REFERENCES public.land_plot(id),
+    second_id bigint NOT NULL UNIQUE REFERENCES public.land_plot(id),
+    created_by varchar(64) NOT NULL,
+    created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (parent_id <> first_id AND parent_id <> second_id AND first_id <> second_id)
+);
 
 -- ----------------------------------------------------------------------------
 -- 2. 地块无用区域表 land_plot_exclude
