@@ -42,7 +42,7 @@ export function trajectoryPointsFromBackend(points) {
   return { track, trackTimes }
 }
 
-const num = (v, d = 0) => {
+export const num = (v, d = 0) => {
   const n = Number(v)
   return Number.isFinite(n) ? n : d
 }
@@ -363,7 +363,9 @@ export function workorderFromBackend(row = {}) {
     endAt,
     duration: optionalNum(row.duration) ?? derivedDuration,
     pointCount: optionalNum(row.pointCount) ?? track.length,
+    // 农户/终端上报面积（后端 reportedArea）；effectiveArea 为平台按 GPS 轨迹核算的实际面积（后端 area）
     gpsArea: optionalNum(row.gpsArea),
+    reportedArea: optionalNum(row.reportedArea),
     effectiveArea: optionalNum(row.area ?? row.effectiveArea),
     landArea: optionalNum(row.landArea),
     diffRate: optionalNum(row.diffRate),

@@ -72,8 +72,9 @@ public class TrajectoryAccountingService {
         List<String> warnings = new ArrayList<>(saved.warnings());
         warnings.add("归档回放按超过5分钟的间隔及同刻异位点分段；本次不连接片段，也不替代B-11异常识别");
         warnings.add("使用当前地块边界及当前启用的排除区重算，历史边界可能不同，差值仅供复核");
+        // recorded 为农户/终端上报面积；平台核算的 GPS 实际面积在 calculation.effectiveAreaMu 中。
         return calculate(trajectoryId, order.getPlotId(), width, points(coordinates), "POSTGIS_ARCHIVE",
-                order.getArea(), warnings, actor);
+                order.getReportedArea(), warnings, actor);
     }
 
     private Result calculate(String id, Long plotId, int width, List<List<Point>> segments,

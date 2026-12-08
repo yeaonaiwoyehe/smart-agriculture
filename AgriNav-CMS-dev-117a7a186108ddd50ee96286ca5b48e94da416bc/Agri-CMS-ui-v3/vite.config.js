@@ -10,15 +10,18 @@ export default defineConfig(({ mode }) => {
   const apiTarget = (env.VITE_APP_API_TARGET || 'http://82.156.224.217').trim()
 
   // 相对前缀（如 /prod-api）走本地代理；完整 URL 则前端直连，无需代理。
-  // 云端 Nginx 本身以 /prod-api 作为路径前缀，因此不能 strip 该前缀，
-  // 否则会转发到 http://82.156.224.217/login 导致 404。
+  // 指向云端 Nginx 时，Nginx 以 /prod-api 作为路径前缀并自行剥离，因此不能 strip；
+  // 直连本地后端（localhost/127.0.0.1）时后端 context-path 为 /，必须剥离该前缀，
+  // 否则后端收到 /prod-api/captchaImage 匹配不到安全白名单，会返回 401。
+  const isLocalTarget = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(apiTarget)
+  const stripPrefix = new RegExp('^' + apiBase.replace(/\//g, '\\/'))
   const proxy = apiBase.startsWith('http')
     ? {}
     : {
         [apiBase]: {
           target: apiTarget,
           changeOrigin: true,
-          rewrite: (path) => path
+          rewrite: (p) => (isLocalTarget ? p.replace(stripPrefix, '') : p)
         }
       }
 

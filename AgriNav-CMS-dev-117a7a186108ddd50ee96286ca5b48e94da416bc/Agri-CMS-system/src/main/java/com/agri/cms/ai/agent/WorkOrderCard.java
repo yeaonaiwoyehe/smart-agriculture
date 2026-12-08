@@ -24,7 +24,9 @@ public record WorkOrderCard(
         Integer width,               // 作业幅宽（厘米）
         String startTime,            // 开始时间
         String endTime,              // 结束时间（进行中为 null）
-        BigDecimal area,             // 核算面积（待核算时为 null）
+        BigDecimal area,             // 平台核算的 GPS 实际面积（待核算时为 null）
+        BigDecimal reportedArea,     // 农户/终端上报面积（亩，可为 null）
+        BigDecimal diffRate,         // 面积差异率（百分数，上报面积为空或 0 时为 null）
         boolean areaPending          // 是否待核算
 ) {
 }

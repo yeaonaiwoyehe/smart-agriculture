@@ -26,7 +26,10 @@ public class TrajectoryInfo {
     private LocalDateTime endTime;
     private String trajectoryImg;
     private Long plotId;
+    /** 平台按轨迹核算的 GPS 实际有效覆盖面积（亩），归档时回填 */
     private BigDecimal area;
+    /** 农户/终端开工时登记（或自算后上报）的作业面积（亩），用于和 GPS 实际面积算差异率 */
+    private BigDecimal reportedArea;
 
     public String getTrajectoryInfoId() {
         return trajectoryInfoId;
@@ -131,5 +134,13 @@ public class TrajectoryInfo {
 
     public void setArea(BigDecimal area) {
         this.area = area;
+    }
+
+    public BigDecimal getReportedArea() {
+        return reportedArea;
+    }
+
+    public void setReportedArea(BigDecimal reportedArea) {
+        this.reportedArea = reportedArea;
     }
 }

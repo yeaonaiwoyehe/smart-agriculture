@@ -45,9 +45,21 @@ public class Trajectory {
      */
     private String trajectoryImg;
     /**
-     * 轨迹面积
+     * 平台按轨迹核算的 GPS 实际有效覆盖面积（亩）
      */
     private BigDecimal area;
+    /**
+     * 农户/终端上报的作业面积（亩）
+     */
+    private BigDecimal reportedArea;
+    /**
+     * 地块登记面积（亩，关联 land_plot）
+     */
+    private BigDecimal landArea;
+    /**
+     * 面积差异率（百分数）：(上报面积 - GPS 实际面积) / 上报面积 * 100；上报面积为空或 0 时为 null
+     */
+    private BigDecimal diffRate;
     /**
      * 排除区域
      */
@@ -162,6 +174,30 @@ public class Trajectory {
 
     public void setArea(BigDecimal area) {
         this.area = area;
+    }
+
+    public BigDecimal getReportedArea() {
+        return reportedArea;
+    }
+
+    public void setReportedArea(BigDecimal reportedArea) {
+        this.reportedArea = reportedArea;
+    }
+
+    public BigDecimal getLandArea() {
+        return landArea;
+    }
+
+    public void setLandArea(BigDecimal landArea) {
+        this.landArea = landArea;
+    }
+
+    public BigDecimal getDiffRate() {
+        return diffRate;
+    }
+
+    public void setDiffRate(BigDecimal diffRate) {
+        this.diffRate = diffRate;
     }
 
     public List<TrajectoryExclude> getTrajectoryExclude() {
