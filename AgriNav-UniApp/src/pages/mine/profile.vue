@@ -15,8 +15,16 @@ const saving = ref(false)
 
 const avatarText = computed(() => (nickName.value || user.displayName || '机').slice(0, 1))
 
-onLoad(() => {
+onLoad(async () => {
   bind()
+  // 本地缓存可能是此前版本写入的空手机号，进入资料页时以服务端为准重新拉取
+  if (!user.profile || !user.profile.phoneNumber) {
+    try {
+      await user.loadProfile()
+    } catch (e) {
+      // 拉取失败时继续使用本地缓存
+    }
+  }
 })
 
 watch(
