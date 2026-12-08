@@ -9,6 +9,7 @@
 -- ----------------------------------------------------------------------------
 -- 1. 地块表 land_plot（含空间边界与中心点）
 -- ----------------------------------------------------------------------------
+DROP TABLE IF EXISTS public.land_plot_merge_source;
 DROP TABLE IF EXISTS public.land_plot_split;
 DROP TABLE IF EXISTS public.land_plot CASCADE;
 CREATE TABLE public.land_plot (
@@ -42,6 +43,16 @@ CREATE TABLE public.land_plot_split (
     created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK (parent_id <> first_id AND parent_id <> second_id AND first_id <> second_id)
 );
+
+CREATE TABLE public.land_plot_merge_source (
+    source_id bigint PRIMARY KEY REFERENCES public.land_plot(id),
+    merged_id bigint NOT NULL REFERENCES public.land_plot(id),
+    source_snapshot jsonb NOT NULL,
+    created_by varchar(64) NOT NULL,
+    created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (source_id <> merged_id)
+);
+CREATE INDEX ix_land_plot_merge_result ON public.land_plot_merge_source(merged_id);
 
 -- ----------------------------------------------------------------------------
 -- 2. 地块无用区域表 land_plot_exclude

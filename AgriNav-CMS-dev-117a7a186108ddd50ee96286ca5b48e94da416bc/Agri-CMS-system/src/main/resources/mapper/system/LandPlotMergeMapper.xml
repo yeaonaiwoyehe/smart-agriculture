@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agri.cms.system.mapper.LandPlotMergeMapper">
+    <sql id="source">
+        SELECT p.*, COALESCE(e.geom,ST_GeomFromText('POLYGON EMPTY',4326)) AS exclusions,
+               <choose>
+                   <when test="groups">
+                       (SELECT COALESCE(jsonb_agg(jsonb_build_array(group_type,group_code) ORDER BY group_type),'[]'::jsonb)
+                        FROM public.land_plot_group_assignment WHERE land_plot_id=p.id)
+                   </when>
+                   <otherwise>'[]'::jsonb</otherwise>
+               </choose> AS group_assignments
+        FROM public.land_plot p
+        LEFT JOIN LATERAL (
+            SELECT ST_UnaryUnion(ST_Collect(boundary ORDER BY id)) geom
+            FROM public.land_plot_exclude WHERE land_plot_id=p.id AND is_deleted=0 AND p.land_type='插花地'
+        ) e ON true
+        WHERE p.id IN (#{first},#{second}) AND p.is_deleted=0
+    </sql>
+    <select id="calculate" resultType="com.agri.cms.system.service.merge.LandPlotMergeModels$Calculation">
+        WITH sources AS (<include refid="source"/>), pair AS (
+            SELECT a.*, b.boundary AS other_boundary,
+                ST_Union(a.boundary,b.boundary) AS combined,
+                ST_Union(a.exclusions,b.exclusions) AS all_exclusions,
+                md5(to_jsonb(a)::text || to_jsonb(b)::text) AS revision,
+                jsonb_build_array(ST_AsGeoJSON(a.boundary,15,0)::jsonb,ST_AsGeoJSON(b.boundary,15,0)::jsonb)::text AS originals,
+                ST_Area(ST_Difference(a.boundary,a.exclusions)::geography)
+                    + ST_Area(ST_Difference(b.boundary,b.exclusions)::geography) AS original_area_m2,
+                a.create_by IS NOT DISTINCT FROM b.create_by
+                AND a.owner_name IS NOT DISTINCT FROM b.owner_name
+                AND a.owner_phone IS NOT DISTINCT FROM b.owner_phone
+                AND a.land_type IS NOT DISTINCT FROM b.land_type
+                AND (to_jsonb(a)-&gt;'dept_id') IS NOT DISTINCT FROM (to_jsonb(b)-&gt;'dept_id')
+                AND a.group_assignments=b.group_assignments AS compatible
+            FROM sources a JOIN sources b ON a.id=#{first} AND b.id=#{second}
+        )
+        SELECT revision, originals, ST_AsGeoJSON(combined,15,0) geometry, ST_AsText(combined,17) wkt,
+               original_area_m2::numeric, ST_Area(ST_Difference(combined,all_exclusions)::geography)::numeric AS area_m2,
+               ST_X(ST_PointOnSurface(combined)) longitude, ST_Y(ST_PointOnSurface(combined)) latitude,
+               ST_Touches(boundary,other_boundary)
+                   AND ST_Dimension(ST_Intersection(ST_Boundary(boundary),ST_Boundary(other_boundary)))=1
+                   AND GeometryType(combined)='POLYGON' AND ST_IsValid(combined) AS adjacent,
+               compatible
+        FROM pair
+    </select>
+    <insert id="insertMerged">
+        INSERT INTO public.land_plot
+            (id,land_name,land_type,land_area,is_deleted,address,create_by,create_time,update_by,update_time,
+             measurement_method,boundary,center_point,owner_name,owner_phone<if test="dept">,dept_id</if>)
+        SELECT #{id},#{name},land_type,#{calculation.areaM2}*0.0015,0,address,create_by,CURRENT_TIMESTAMP,
+               #{actor},CURRENT_TIMESTAMP,'地块合并',ST_GeomFromText(#{calculation.wkt},4326),
+               ST_SetSRID(ST_MakePoint(#{calculation.longitude},#{calculation.latitude}),4326),owner_name,owner_phone
+               <if test="dept">,dept_id</if>
+        FROM public.land_plot WHERE id=#{source} AND is_deleted=0
+    </insert>
+    <select id="exclusions" resultType="string">
+        SELECT ST_AsText(part.geom,17) FROM (
+            SELECT ST_UnaryUnion(ST_Collect(e.boundary)) geom
+            FROM public.land_plot_exclude e JOIN public.land_plot p ON p.id=e.land_plot_id
+            WHERE p.id IN (#{first},#{second}) AND e.is_deleted=0 AND p.land_type='插花地'
+        ) combined CROSS JOIN LATERAL ST_Dump(ST_CollectionExtract(combined.geom,3)) part
+        WHERE NOT ST_IsEmpty(part.geom)
+    </select>
+    <insert id="recordSource">
+        INSERT INTO public.land_plot_merge_source(source_id,merged_id,source_snapshot,created_by)
+        SELECT id,#{merged},to_jsonb(p) - 'boundary' - 'center_point'
+               || jsonb_build_object('boundary',ST_AsGeoJSON(boundary,15,0)::jsonb,
+                                     'center_point',ST_AsGeoJSON(center_point,15,0)::jsonb,
+                                     'plot_code',(SELECT plot_code FROM public.land_plot_import_code WHERE land_plot_id=p.id)),#{actor}
+        FROM public.land_plot p WHERE id=#{source} AND is_deleted=0
+    </insert>
+    <select id="history" resultType="com.agri.cms.system.service.merge.LandPlotMergeModels$History">
+        SELECT h.source_id::text, h.source_snapshot::text AS snapshot, h.created_by, h.created_at::text
+        FROM public.land_plot_merge_source h JOIN public.land_plot p ON p.id=h.merged_id
+        WHERE h.merged_id=#{id}
+        <if test="creator != null">AND p.create_by=#{creator}</if>
+        ORDER BY h.source_id
+    </select>
+</mapper>
