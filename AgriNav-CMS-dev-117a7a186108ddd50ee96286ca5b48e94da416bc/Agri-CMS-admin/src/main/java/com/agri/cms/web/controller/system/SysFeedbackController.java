@@ -1,7 +1,6 @@
 package com.agri.cms.web.controller.system;
 
 import cn.hutool.core.util.ObjectUtil;
-import com.agri.cms.common.annotation.Anonymous;
 import com.agri.cms.common.annotation.AsyncNotification;
 import com.agri.cms.common.constant.Constants;
 import com.agri.cms.common.core.controller.BaseController;
@@ -35,7 +34,6 @@ import java.util.Objects;
  * @since 2024/10/4
  */
 @RestController
-@Anonymous
 @RequestMapping("/system/feedback")
 @Tag(name = "用户反馈管理")
 public class SysFeedbackController extends BaseController {
