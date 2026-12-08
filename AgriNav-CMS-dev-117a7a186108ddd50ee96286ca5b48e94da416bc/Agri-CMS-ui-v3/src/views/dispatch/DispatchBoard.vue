@@ -25,9 +25,9 @@
     <PanelCard title="作业需求调度" sub="支持列表 / 看板 / 地图三种查看方式" class="mt-3">
       <template #extra>
         <div class="seg">
-          <button :class="{ active: view === 'list' }" @click="view = 'list'">列表</button>
-          <button :class="{ active: view === 'kanban' }" @click="view = 'kanban'">看板</button>
-          <button :class="{ active: view === 'map' }" @click="view = 'map'">地图</button>
+          <button :class="{ active: view === 'list' }" @click="switchView('list')">列表</button>
+          <button :class="{ active: view === 'kanban' }" @click="switchView('kanban')">看板</button>
+          <button :class="{ active: view === 'map' }" @click="switchView('map')">地图</button>
         </div>
       </template>
 
@@ -121,10 +121,21 @@
         </div>
       </div>
 
-      <!-- 地图：按地块关联展示 -->
+      <!-- 地图：按地块关联展示。与其他地图页面一致，只加载第一页最多 200 块，
+           不再复用表单的全量地块数据，避免地图视图触发 20 页串行抓取。 -->
       <div v-else>
-        <FarmMap :lands="lands" :machines="[]" :selected-land="selectedLandId" :height="428" @select-land="onMapLand" />
-        <div class="hint-line mt-2"><el-icon :size="13"><InfoFilled /></el-icon><span>点击地块可查看当前页中与其关联的作业需求。已选：{{ selectedLand?.name || '未选择' }}。</span></div>
+        <div v-if="mapLandsError" class="hint-line" style="color: #a33a2c; margin-bottom: 8px">
+          <el-icon :size="13"><InfoFilled /></el-icon>
+          <span>{{ mapLandsError }}</span>
+          <el-button link size="small" @click="loadMapLands(true)">重试</el-button>
+        </div>
+        <FarmMap :lands="mapLands" :machines="[]" :selected-land="selectedLandId" :height="428" @select-land="onMapLand" />
+        <div class="hint-line mt-2">
+          <el-icon :size="13"><InfoFilled /></el-icon>
+          <span>点击地块可查看当前页中与其关联的作业需求。已选：{{ selectedLand?.name || '未选择' }}。</span>
+          <span class="grow" />
+          <span>地图展示 {{ mapLands.length }} 块（单次上限 200 块）</span>
+        </div>
       </div>
 
       <div class="pager-wrap" v-if="total !== null">
@@ -462,7 +473,7 @@ import {
   acceptDispatch, cancelDispatch, completeDispatch,
   createTask, dispatchBatch, dispatchOne,
   getDispatch, getDispatchStats, getDispatchSuggestions, listDispatches,
-  listLands, listTasks, listWorkTypes, refreshDispatchTimeout,
+  listLands, listLandsForMap, listTasks, listWorkTypes, refreshDispatchTimeout,
   revokeTask, updateTask
 } from '@/services/api'
 import { useUserStore } from '@/stores/user'
@@ -492,6 +503,11 @@ const loadError = ref('')
 const tasks = ref([])
 const total = ref(null)
 const lands = ref([])
+// 地图专用地块：与其他地图页面（Dashboard / 地块管理）一致，只取第一页最多 200 块，
+// 与表单地块下拉（lands，全量）解耦，避免进入地图视图触发 20 页串行抓取。
+const mapLands = ref([])
+const mapLandsError = ref('')
+let mapLandsLoaded = false
 const workTypeOptions = ref([])
 const workTypeLoading = ref(false)
 const workTypeHint = ref('作业类型')
@@ -507,7 +523,7 @@ const pageSize = ref(20)
 const selectedLandId = ref('')
 let listSeq = 0
 
-const selectedLand = computed(() => lands.value.find((l) => l.id === selectedLandId.value))
+const selectedLand = computed(() => mapLands.value.find((l) => l.id === selectedLandId.value))
 
 const stat = computed(() => {
   const available = tasks.value.filter((t) => Number(t.status) === 0).length
@@ -573,6 +589,8 @@ async function load() {
   // S14.53C-7A（FE-1）：finance/未识别角色/角色未加载时不发起 tasks 页签任何初始化请求
   if (!canLoadTasks.value) return
   await Promise.all([loadTasks(), loadLands(), loadWorkTypes(), loadCrops()])
+  // 地图数据已加载过时同步刷新；未进入过地图视图则不额外请求
+  if (mapLandsLoaded) await loadMapLands(true)
   // 页头“刷新”需要同时刷新当前可见的派单页签；未加载过或不在该页签时不额外触发
   // /dispatch/list（该 GET 会触发后端 markTimeout 写库）
   if (dispatchLoaded.value && activeTab.value === 'dispatch') await loadDispatchTab()
@@ -621,11 +639,35 @@ async function loadLands() {
     return
   }
   try {
+    // 仅服务发布/编辑表单的地块下拉；地图已改用下面的 loadMapLands（上限 200 块）
     lands.value = await listLands()
   } catch {
-    // 地块失败不阻断主列表；地图视图会为空
+    // 地块失败不阻断主列表；表单地块下拉为空
     lands.value = []
   }
+}
+
+/* 地图地块：切换视图时按需加载，复用 listLandsForMap 的 200 条上限 */
+async function loadMapLands(force = false) {
+  if (!canLoadTasks.value) {
+    mapLands.value = []
+    mapLandsError.value = ''
+    return
+  }
+  if (mapLandsLoaded && !force) return
+  mapLandsError.value = ''
+  try {
+    mapLands.value = await listLandsForMap()
+    mapLandsLoaded = true
+  } catch (e) {
+    mapLands.value = []
+    mapLandsError.value = `地块地图加载失败：${e?.message || '未知错误'}`
+  }
+}
+
+function switchView(next) {
+  view.value = next
+  if (next === 'map') loadMapLands()
 }
 
 async function loadWorkTypes() {
@@ -877,8 +919,10 @@ function writeErrorText(action, error, perm) {
   const message = error?.msg || error?.payload?.msg || error?.message || '未知错误'
   return code === 403 ? `${action}失败：无权限（需要 ${perm}）· ${message}` : `${action}失败：${message}`
 }
-// 派单写角色：技术超管(userId=1/*:*:*) + 后端 hasAnyRoles('admin,company_admin,team_leader') 对应的 role_key
-const canDispatch = computed(() => isSuperAdmin() || hasAnyRole(['admin', 'company_admin', 'team_leader']))
+// 派单写角色：技术超管(userId=1/*:*:*) + admin/team_leader。
+// 后端 DispatchController 写端点为 hasAnyRoles('admin,company_admin,team_leader')；
+// company_admin 已在 getInfo 入口归一为 admin（S15.1B），页面不再重复列出。
+const canDispatch = computed(() => isSuperAdmin() || hasAnyRole(['admin', 'team_leader']))
 const currentUserId = computed(() => toStringId(userStore.userId ?? userStore.user?.userId))
 
 const activeTab = ref('tasks')

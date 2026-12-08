@@ -76,7 +76,11 @@ export const useUserStore = defineStore('user', {
       this.userId = user.userId ?? null
       this.name = user.userName || user.nickName || ''
       this.avatar = user.avatar || defaultAvatar
-      this.roles = Array.isArray(res?.roles) ? res.roles : []
+      // 后端兼容（S15.1B）：company_admin 与 admin 同为公司管理员语义，在入口单点归一为 admin。
+      // 其余角色（team_leader / finance / operator 等）原样保留；permissions 不做任何伪造。
+      // Array.isArray 保证 roles 为空/undefined/非数组时安全降级为空数组，map 不改变原数组。
+      const rawRoles = Array.isArray(res?.roles) ? res.roles : []
+      this.roles = rawRoles.map((role) => (role === 'company_admin' ? 'admin' : role))
       this.permissions = Array.isArray(res?.permissions) ? res.permissions : []
       this.departmentNames = Array.isArray(res?.departmentNames) ? res.departmentNames : []
       this.loaded = true

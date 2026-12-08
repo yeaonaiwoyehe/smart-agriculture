@@ -202,6 +202,85 @@ export async function getDashboard() {
   }
 }
 
+/**
+ * S15.4 队长工作台聚合：只接入“后端已按 LoginScope.applyDataScope 片区过滤 +
+ * Controller 注解放行 team_leader”的真实接口，逐模块错误隔离（一个模块失败不影响其他模块）。
+ *
+ * 数据来源与片区边界（均为后端保证，前端不传片区 ID、不本地伪造过滤）：
+ *   - 地块概况：GET /landPlot + /landPlot/ledger（LandPlotServiceImpl 按 deptId 过滤）
+ *   - 农机情况：POST /agriculturalMachinery/list（AgriculturalMachineryServiceImpl.applyDataScope）
+ *   - 作业任务：POST /farmWork/list（FarmWorkServiceImpl.applyDataScope）
+ *   - 派单统计：GET /dispatch/stats（DispatchService.completionStats.applyDataScope）
+ *   - 待初核记录：GET /reviewRequest/list（ReviewRequestServiceImpl.applyDataScope，按片区手机号）
+ *   - 生产统计：GET /report/statistics（ReportServiceImpl.deptScoped，按片区手机号/用户）
+ *
+ * 不接入：轨迹回放/异常（Service 无片区过滤）、有效轨迹全量列表（无片区范围）、
+ *        农机实时位置（后端无实时 GPS 接口）、screen 全局统计、知识库（注解不含 team_leader）。
+ * 这些属于“后端无对应能力/无片区范围”，前端不编造、不展示假数据。
+ */
+export async function getLeaderDashboard() {
+  // 仅 team_leader；admin 走 getDashboard，finance/未识别角色 fail-closed 零请求。
+  if (!isTeamLeader() || isAdminUser()) {
+    throw new Error('队长工作台仅片区负责人可用')
+  }
+  const [landListRes, landCountRes, machineRes, taskRes, dispatchRes, reviewRes, reportRes] = await Promise.all([
+    dashboardCall(() => listLandsForDashboard()),
+    dashboardCall(() => getDashboardLandCount()),
+    dashboardCall(() => listMachines()),
+    dashboardCall(() => listTasks()),
+    dashboardCall(() => getDispatchStats()),
+    dashboardCall(() => listReviewRequests({ pageNum: 1, pageSize: 1000 })),
+    dashboardCall(() => getReport('week'))
+  ])
+
+  const reviewRows = Array.isArray(reviewRes.value) ? reviewRes.value : []
+  // 复核状态口径与 WorkorderList 一致：0=待初核、1=初核通过、2=初核驳回（含终审驳回展示态）
+  const reviewPending = reviewRows.filter((r) => String(r.status) === '0').length
+  const reviewRejected = reviewRows.filter((r) => String(r.status) === '2').length
+
+  const machineList = Array.isArray(machineRes.value) ? machineRes.value : []
+  // listTasks 返回 { list, total }（与 listMachines 的带 __total 数组不同），按对象取数
+  const taskResult = taskRes.value && !Array.isArray(taskRes.value) ? taskRes.value : {}
+  const taskList = Array.isArray(taskResult.list) ? taskResult.list : []
+  const landList = Array.isArray(landListRes.value) ? landListRes.value : []
+
+  return {
+    lands: {
+      list: landList,
+      total: dashboardNumber(landCountRes.value?.total),
+      error: landListRes.error || landCountRes.error || (landCountRes.value?.source ? null : classifyApiError(new Error('地块总数接口均不可用'))),
+      totalSource: landCountRes.value?.source || null
+    },
+    machines: {
+      list: machineList,
+      total: dashboardNumber(machineRes.value?.__total) ?? machineList.length,
+      listedCount: machineList.filter((m) => m.available).length,
+      error: machineRes.error
+    },
+    tasks: {
+      list: taskList,
+      total: dashboardNumber(taskResult.total) ?? taskList.length,
+      error: taskRes.error
+    },
+    dispatch: {
+      stats: dispatchRes.error ? null : (dispatchRes.value || null),
+      error: dispatchRes.error
+    },
+    review: {
+      total: reviewRows.length,
+      pending: reviewPending,
+      rejected: reviewRejected,
+      error: reviewRes.error
+    },
+    report: {
+      kpi: reportRes.error ? null : (reportRes.value?.kpi || null),
+      hasData: reportRes.value?.hasData ?? null,
+      scope: reportRes.value?.scope || null,
+      error: reportRes.error
+    }
+  }
+}
+
 /* ================= 地块 ================= */
 export async function listLands(params = {}, opts = {}) {
   // S14.53C-7A（FE-1）：finance/未识别角色 fail-closed，不发起地块请求（后端 BE-13 全量分支）
@@ -858,14 +937,20 @@ export async function refreshDispatchTimeout() {
 }
 
 /**
- * 全局派单统计：GET /dispatch/stats
- * 后端无参数且不按人过滤，机手账号不提供“个人统计”，
- * 避免把全局数字伪装成个人数据（按人统计接口后端待补充）。
+ * 派单完成率统计：GET /dispatch/stats（S15.4 队长对接）
+ * 后端 DispatchController.stats() 注解为 hasAnyRoles('admin,company_admin,team_leader,operator')，
+ * 且 DispatchService.completionStats() 已按 LoginScope.applyDataScope 过滤：
+ *   - admin/全量角色：全平台统计；
+ *   - team_leader：仅本片区机手（assigneeId in 本片区用户）的派单统计；
+ *   - 其他角色（operator）：后端按本人过滤。
+ * 因此该接口返回的是“当前账号数据范围内的真实统计”，不是不可细分的全局口径。
+ * 前端仅对 finance（assertDispatchNotFinance）与 operator/未识别角色 fail-closed；
+ * admin 与 team_leader 放行，队长的片区边界由后端 applyDataScope 保证，前端不本地伪造过滤。
  */
 export async function getDispatchStats() {
   assertDispatchNotFinance('查询派单统计')
-  if (!isAdminUser()) {
-    throw new Error('派单统计为全局口径，机手账号不提供（后端无按人统计接口）')
+  if (!isAdminUser() && !isTeamLeader()) {
+    throw new Error('派单统计仅管理员与片区负责人可用')
   }
   const data = unwrapData(await dispatchApi.getDispatchStats()) || {}
   return {
