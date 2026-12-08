@@ -153,7 +153,7 @@
             :page-size="pageSize"
             :total="tableMachines.length"
             layout="total, prev, pager, next"
-            small
+            size="small"
             background
           />
         </PanelCard>

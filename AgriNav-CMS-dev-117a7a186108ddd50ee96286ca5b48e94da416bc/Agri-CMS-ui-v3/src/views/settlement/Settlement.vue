@@ -57,7 +57,7 @@
           </el-table>
           <div v-if="total !== null" class="panel-pager">
             <el-pagination v-model:current-page="listPage" v-model:page-size="pageSize"
-              :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next" small
+              :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next" size="small"
               @current-change="loadList" @size-change="onListSize" />
           </div>
         </PanelCard>
@@ -83,7 +83,7 @@
           </el-table>
           <div v-if="rulesTotal !== null" class="panel-pager">
             <el-pagination v-model:current-page="rulePage" v-model:page-size="ruleSize"
-              :page-sizes="[10, 20, 50]" :total="rulesTotal" layout="total, sizes, prev, pager, next" small
+              :page-sizes="[10, 20, 50]" :total="rulesTotal" layout="total, sizes, prev, pager, next" size="small"
               @current-change="loadRules" @size-change="onRuleSize" />
           </div>
         </PanelCard>

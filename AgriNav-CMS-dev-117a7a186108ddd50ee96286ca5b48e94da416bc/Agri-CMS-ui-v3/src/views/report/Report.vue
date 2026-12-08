@@ -95,7 +95,7 @@
         </el-table-column>
       </el-table>
       <div class="panel-pager">
-        <el-pagination v-model:current-page="opPage" :page-size="5" :total="sortedOperators.length" layout="total, prev, pager, next" small />
+        <el-pagination v-model:current-page="opPage" :page-size="5" :total="sortedOperators.length" layout="total, prev, pager, next" size="small" />
       </div>
     </PanelCard>
 
@@ -658,6 +658,9 @@ function loadAnalysisAll() {
 }
 
 onMounted(() => { if (canLoadReport.value) load(); loadRegion(); loadAnalysisAll() })
+// 角色信息可能晚于页面挂载才就绪：若挂载时 canLoadReport 还是 false，load() 会直接 return，
+// 之后再没人触发加载，页面会一直空着。这里补一次「权限就绪后加载」。
+watch(canLoadReport, (ready) => { if (ready) load() })
 watch([timeDim, () => filters.range, () => filters.district, () => filters.workType, () => filters.operator], load)
 
 function selectPreset(dimension) {

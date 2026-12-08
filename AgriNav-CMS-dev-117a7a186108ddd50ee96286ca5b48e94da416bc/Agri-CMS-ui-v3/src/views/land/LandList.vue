@@ -127,7 +127,7 @@
           :page-size="pageSize"
           :total="landPageTotal"
           layout="total, prev, pager, next"
-          small
+          size="small"
           background
         />
       </PanelCard>

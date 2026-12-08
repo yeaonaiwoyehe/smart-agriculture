@@ -49,7 +49,7 @@
       <div v-if="total !== null" class="panel-pager">
         <el-pagination v-model:current-page="page" v-model:page-size="size"
           :page-sizes="[10, 20, 50]" :total="total"
-          layout="total, sizes, prev, pager, next" small
+          layout="total, sizes, prev, pager, next" size="small"
           @current-change="load" @size-change="onSize" />
       </div>
     </PanelCard>

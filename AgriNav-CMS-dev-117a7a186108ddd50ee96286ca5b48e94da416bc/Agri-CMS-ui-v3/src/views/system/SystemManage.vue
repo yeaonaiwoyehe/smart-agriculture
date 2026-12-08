@@ -68,7 +68,7 @@
           <div v-if="state.users.total !== null" class="panel-pager">
             <el-pagination v-model:current-page="state.users.page" v-model:page-size="state.users.size"
               :page-sizes="[10, 20, 50]" :total="state.users.total"
-              layout="total, sizes, prev, pager, next" small
+              layout="total, sizes, prev, pager, next" size="small"
               @current-change="loadUsers" @size-change="onSize('users')" />
           </div>
         </PanelCard>
@@ -175,7 +175,7 @@
           <div v-if="state.roles.total !== null" class="panel-pager">
             <el-pagination v-model:current-page="state.roles.page" v-model:page-size="state.roles.size"
               :page-sizes="[10, 20, 50]" :total="state.roles.total"
-              layout="total, sizes, prev, pager, next" small
+              layout="total, sizes, prev, pager, next" size="small"
               @current-change="loadRoles" @size-change="onSize('roles')" />
           </div>
         </PanelCard>
@@ -241,7 +241,7 @@
             <div v-if="roleDetail.users.total !== null" class="panel-pager">
               <el-pagination v-model:current-page="roleDetail.users.page" v-model:page-size="roleDetail.users.size"
                 :page-sizes="[10, 20, 50]" :total="roleDetail.users.total"
-                layout="total, sizes, prev, pager, next" small
+                layout="total, sizes, prev, pager, next" size="small"
                 @current-change="loadRoleUsers" @size-change="onRoleUserSize" />
             </div>
           </div>
@@ -351,7 +351,7 @@
           <div v-if="state.login.total !== null" class="panel-pager">
             <el-pagination v-model:current-page="state.login.page" v-model:page-size="state.login.size"
               :page-sizes="[10, 20, 50]" :total="state.login.total"
-              layout="total, sizes, prev, pager, next" small
+              layout="total, sizes, prev, pager, next" size="small"
               @current-change="loadLogin" @size-change="onSize('login')" />
           </div>
         </PanelCard>
@@ -417,7 +417,7 @@
           <div v-if="state.oper.total !== null" class="panel-pager">
             <el-pagination v-model:current-page="state.oper.page" v-model:page-size="state.oper.size"
               :page-sizes="[10, 20, 50]" :total="state.oper.total"
-              layout="total, sizes, prev, pager, next" small
+              layout="total, sizes, prev, pager, next" size="small"
               @current-change="loadOper" @size-change="onSize('oper')" />
           </div>
         </PanelCard>
@@ -573,7 +573,7 @@
           <div v-if="state.agent.total !== null" class="panel-pager">
             <el-pagination v-model:current-page="state.agent.page" v-model:page-size="state.agent.size"
               :page-sizes="[10, 20, 50]" :total="state.agent.total"
-              layout="total, sizes, prev, pager, next" small
+              layout="total, sizes, prev, pager, next" size="small"
               @current-change="loadAgent" @size-change="onSize('agent')" />
           </div>
         </PanelCard>
