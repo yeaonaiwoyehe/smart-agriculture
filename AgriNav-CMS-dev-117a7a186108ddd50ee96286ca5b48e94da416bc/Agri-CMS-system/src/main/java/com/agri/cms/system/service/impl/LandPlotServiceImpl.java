@@ -104,7 +104,7 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
         LoginScope scope = LoginScope.current();
         LambdaQueryWrapper<LandPlot> plotQueryWrapper = new LambdaQueryWrapper<>();
         plotQueryWrapper.eq(LandPlot::getIsDeleted, Constants.NOT_DELETED);
-        if (scope.isFullScope() || scope.isFinance()) {
+        if (scope.isFullScope()) {
             // 全量角色：不加归属条件
         } else if (scope.isTeamLeader()) {
             plotQueryWrapper.eq(LandPlot::getDeptId, scope.getDeptId());
@@ -119,7 +119,7 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     @Override
     public IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district) {
         LoginScope scope = LoginScope.current();
-        boolean fullScope = scope.isFullScope() || scope.isFinance();
+        boolean fullScope = scope.isFullScope();
         Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
         return landPlotMapper.selectLedgerPage(new Page<>(current, size), userId.toString(), keyword, district,
                 importMapper.hasCodeTable(), landPlotMapper.hasDemoProfiles(), fullScope, deptId);
@@ -128,7 +128,7 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     @Override
     public List<LandLedgerDistrict> summarizeLedger(Long userId) {
         LoginScope scope = LoginScope.current();
-        boolean fullScope = scope.isFullScope() || scope.isFinance();
+        boolean fullScope = scope.isFullScope();
         Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
         return landPlotMapper.summarizeLedger(userId.toString(), importMapper.hasCodeTable(),
                 landPlotMapper.hasDemoProfiles(), fullScope, deptId);

@@ -3,6 +3,8 @@ package com.agri.cms.system.service.impl;
 import cn.hutool.core.util.ObjectUtil;
 import com.agri.cms.common.constant.Constants;
 import com.agri.cms.common.core.domain.AjaxResult;
+import com.agri.cms.common.exception.ServiceException;
+import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.common.utils.bean.BeanUtils;
 import com.agri.cms.system.domain.*;
 import com.agri.cms.system.domain.dto.FarmWorkDTO;
@@ -46,6 +48,8 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     private WorkTypeService uniqueWorkTypeService;
     @Autowired
     private SysUserServiceImpl userService;
+    @Autowired
+    private DataScopeService dataScopeService;
     private static final int DELETE = 2;
 
     @Override
@@ -76,6 +80,8 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     @Override
     @DS("pg")
     public void deleteById(String id) {
+        // 写操作所有权校验，防止越权下架他人农活
+        assertCanManage(id);
         LambdaUpdateWrapper<FarmWork> wrapper = new LambdaUpdateWrapper<>();
         //设置下架状态
         wrapper.set(FarmWork::getStatus, Constants.NO_LONGER_AVAILABLE);
@@ -87,6 +93,8 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     @Override
     @DS("pg")
     public void update(FarmWorkDTO farmWorkDTO, String userId) {
+        // 写操作所有权校验，防止越权修改他人农活
+        assertCanManage(farmWorkDTO.getId());
         //将FarmWorkDTO转换为FarmWork对象
         FarmWork farmWork = farmWorkDTO.toFarmWork();
         //将FarmWorkDTO转为FarmWorkCrop集合
@@ -133,7 +141,10 @@ public class FarmWorkServiceImpl implements FarmWorkService {
         // 2. 处理关联条件
         handleRelatedConditions(queryWrapper, farmWorkDTO);
 
-        // 3. 执行分页查询获取基础数据
+        // 3. 叠加角色数据范围（全量/队长片区/本人）
+        applyDataScope(queryWrapper, userId);
+
+        // 4. 执行分页查询获取基础数据
         Page<FarmWork> page = farmWorkInfoService.page(Page.of(pageNum, pageSize), queryWrapper);
         if (page.getRecords().isEmpty()) {
             return AjaxResult.success()
@@ -141,7 +152,7 @@ public class FarmWorkServiceImpl implements FarmWorkService {
                     .put("total", 0);
         }
 
-        // 4. 批量查询关联数据
+        // 5. 批量查询关联数据
         List<FarmWorkVO> voList = batchQueryAndBuildVOs(page.getRecords());
 
         return AjaxResult.success()
@@ -175,53 +186,173 @@ public class FarmWorkServiceImpl implements FarmWorkService {
 
     }
 
+    /**
+     * 数据范围：全量角色（admin/company_admin）不加条件；队长限本片区成员创建的数据；
+     * 其余角色（finance、operator）仅本人创建的数据。归属字段 createBy 存 user_id。
+     */
+    private void applyDataScope(LambdaQueryWrapper<FarmWork> wrapper, String userId) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            List<String> userIds = dataScopeService.listUserIdsByDept(scope.getDeptId());
+            if (userIds.isEmpty()) {
+                wrapper.eq(FarmWork::getCreateBy, "-1");
+            } else {
+                wrapper.in(FarmWork::getCreateBy, userIds);
+            }
+            return;
+        }
+        wrapper.eq(FarmWork::getCreateBy, userId);
+    }
+
+    /**
+     * 写操作所有权：全量角色可操作任意；队长限本片区成员创建的数据；其余角色仅本人创建的数据。
+     */
+    private void assertCanManage(String id) {
+        FarmWork target = farmWorkInfoService.getById(id);
+        if (target == null) {
+            throw new ServiceException("农活不存在", 404);
+        }
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            List<String> userIds = dataScopeService.listUserIdsByDept(scope.getDeptId());
+            if (userIds.contains(target.getCreateBy())) {
+                return;
+            }
+            throw new ServiceException("无权操作其他片区的农活", 403);
+        }
+        if (!scope.getUserId().toString().equals(target.getCreateBy())) {
+            throw new ServiceException("无权操作他人发布的农活", 403);
+        }
+    }
+
+    /**
+     * 关联条件筛选（参数化，禁止字符串拼接 SQL）：
+     * 用安全 Wrapper 分别查关联表得到农活 ID 集合，多个条件在内存做交集，
+     * 最后以 in 条件安全传入主查询，杜绝 SQL 注入。
+     */
     private void handleRelatedConditions(LambdaQueryWrapper<FarmWork> queryWrapper, FarmWorkDTO farmWorkDTO) {
-        List<String> subQueries = new ArrayList<>();
+        Set<String> matched = null;
 
-        // 处理作物查询 - 必须包含所有选中的作物
+        // 作物：多个作物必须同时命中，eq 自动参数化
         if (farmWorkDTO.getCropId() != null && !farmWorkDTO.getCropId().isEmpty()) {
-            String cropQuery = farmWorkDTO.getCropId().stream()
-                    .map(cropId -> "SELECT farm_work_id FROM farm_work_crop WHERE crop_id = " + cropId)
-                    .collect(Collectors.joining(" INTERSECT "));
-            subQueries.add("(" + cropQuery + ")");
+            Set<String> ids = null;
+            for (Long cropId : farmWorkDTO.getCropId()) {
+                Set<String> one = farmWorkCropService.list(
+                                new LambdaQueryWrapper<FarmWorkCrop>()
+                                        .eq(FarmWorkCrop::getCropId, cropId))
+                        .stream()
+                        .map(FarmWorkCrop::getFarmWorkId)
+                        .collect(Collectors.toSet());
+                ids = intersect(ids, one);
+            }
+            matched = intersect(matched, ids);
         }
 
-        // 处理作业类型查询 - 必须包含所有选中的作业类型
+        // 作业类型：多个类型必须同时命中
         if (farmWorkDTO.getWorkTypeId() != null && !farmWorkDTO.getWorkTypeId().isEmpty()) {
-            String workTypeQuery = farmWorkDTO.getWorkTypeId().stream()
-                    .map(typeId -> "SELECT farm_work_id FROM farm_work_type WHERE work_type_id = " + typeId)
-                    .collect(Collectors.joining(" INTERSECT "));
-            subQueries.add("(" + workTypeQuery + ")");
+            Set<String> ids = null;
+            for (Long workTypeId : farmWorkDTO.getWorkTypeId()) {
+                Set<String> one = farmWorkTypeService.list(
+                                new LambdaQueryWrapper<FarmWorkType>()
+                                        .eq(FarmWorkType::getWorkTypeId, workTypeId))
+                        .stream()
+                        .map(FarmWorkType::getFarmWorkId)
+                        .collect(Collectors.toSet());
+                ids = intersect(ids, one);
+            }
+            matched = intersect(matched, ids);
         }
 
-        // 处理地址查询 - 必须包含所有选中的地址
+        // 地址：先按地址 like 查地块，再反查关联表得农活 ID
         if (farmWorkDTO.getLocation() != null && !farmWorkDTO.getLocation().isEmpty()) {
-            String locationQuery = farmWorkDTO.getLocation().stream()
-                    .map(location ->
-                            "SELECT DISTINCT fwlp.farm_work_id " +
-                                    "FROM farm_work_land_plot fwlp " +
-                                    "JOIN land_plot lp ON CAST(fwlp.land_plot_id AS VARCHAR) = CAST(lp.id AS VARCHAR) " +
-                                    "WHERE lp.address LIKE '%" + location + "%'"
-                    )
-                    .collect(Collectors.joining(" INTERSECT "));
-            subQueries.add("(" + locationQuery + ")");
-        }
-        //根据地块ID查询
-        if (farmWorkDTO.getLandPlotId() != null && !farmWorkDTO.getLandPlotId().isEmpty()) {
-            String landPlotQuery = farmWorkDTO.getLandPlotId().stream()
-                    .map(landPlotId ->
-                            "SELECT DISTINCT fwlp.farm_work_id " +
-                                    "FROM farm_work_land_plot fwlp " +
-                                    "WHERE fwlp.land_plot_id = '" + landPlotId + "'"
-                    )
-                    .collect(Collectors.joining(" INTERSECT "));
-            subQueries.add("(" + landPlotQuery + ")");
+            Set<Long> plotIds = null;
+            for (String location : farmWorkDTO.getLocation()) {
+                Set<Long> one = landPlotService.list(
+                                new LambdaQueryWrapper<LandPlot>()
+                                        .like(LandPlot::getAddress, location))
+                        .stream()
+                        .map(LandPlot::getId)
+                        .collect(Collectors.toSet());
+                plotIds = intersectLong(plotIds, one);
+            }
+            matched = intersect(matched, farmWorkIdsByPlotIds(plotIds));
         }
 
-        // 组合所有查询条件
-        if (!subQueries.isEmpty()) {
-            queryWrapper.inSql(FarmWork::getId, String.join(" INTERSECT ", subQueries));
+        // 地块 ID：字符串转 Long 后反查关联表，非法 ID 直接判无匹配
+        if (farmWorkDTO.getLandPlotId() != null && !farmWorkDTO.getLandPlotId().isEmpty()) {
+            Set<Long> plotIds = new HashSet<>();
+            boolean valid = true;
+            for (String landPlotId : farmWorkDTO.getLandPlotId()) {
+                try {
+                    plotIds.add(Long.parseLong(landPlotId));
+                } catch (NumberFormatException e) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid) {
+                matched = intersect(matched, farmWorkIdsByPlotIds(plotIds));
+            } else {
+                matched = new HashSet<>();
+            }
         }
+
+        if (matched != null) {
+            if (matched.isEmpty()) {
+                queryWrapper.in(FarmWork::getId, List.of("-1"));
+            } else {
+                queryWrapper.in(FarmWork::getId, matched);
+            }
+        }
+    }
+
+    /**
+     * 按地块 ID 集合反查关联表，得到农活 ID 集合。
+     */
+    private Set<String> farmWorkIdsByPlotIds(Set<Long> plotIds) {
+        if (plotIds == null || plotIds.isEmpty()) {
+            return new HashSet<>();
+        }
+        return farmWorkLandPlotService.list(
+                        new LambdaQueryWrapper<FarmWorkLandPlot>()
+                                .in(FarmWorkLandPlot::getLandPlotId, plotIds))
+                .stream()
+                .map(FarmWorkLandPlot::getFarmWorkId)
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * 字符串集合交集：首次直接复制，后续保留共同元素。
+     */
+    private Set<String> intersect(Set<String> acc, Set<String> one) {
+        if (one == null) {
+            return acc;
+        }
+        if (acc == null) {
+            return new HashSet<>(one);
+        }
+        acc.retainAll(one);
+        return acc;
+    }
+
+    /**
+     * Long 集合交集。
+     */
+    private Set<Long> intersectLong(Set<Long> acc, Set<Long> one) {
+        if (one == null) {
+            return acc;
+        }
+        if (acc == null) {
+            return new HashSet<>(one);
+        }
+        acc.retainAll(one);
+        return acc;
     }
 
     private List<FarmWorkVO> batchQueryAndBuildVOs(List<FarmWork> farmWorks) {

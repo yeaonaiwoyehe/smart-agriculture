@@ -28,6 +28,7 @@ public class ReviewRequestController extends BaseController {
 
     @Operation(summary = "查询复核申请列表")
     @GetMapping("/list")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,operator')")
     public TableDataInfo list(ReviewRequest query) {
         startPage();
         List<ReviewRequest> list = reviewRequestService.selectList(query);
@@ -36,12 +37,14 @@ public class ReviewRequestController extends BaseController {
 
     @Operation(summary = "查询复核申请详情")
     @GetMapping("/{id}")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,operator')")
     public AjaxResult getInfo(@PathVariable Long id) {
         return success(reviewRequestService.selectById(id));
     }
 
     @Operation(summary = "提交复核申请")
     @PostMapping
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,operator')")
     public AjaxResult submit(@RequestBody ReviewRequest request) {
         reviewRequestService.submit(request);
         return success();
@@ -59,7 +62,7 @@ public class ReviewRequestController extends BaseController {
 
     @Operation(summary = "管理员终审")
     @PutMapping("/final")
-    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
+    @PreAuthorize("@ss.hasRole('admin')")
     public AjaxResult finalReview(@RequestParam Long id,
                                   @RequestParam boolean pass,
                                   @RequestParam(required = false) String comment) {

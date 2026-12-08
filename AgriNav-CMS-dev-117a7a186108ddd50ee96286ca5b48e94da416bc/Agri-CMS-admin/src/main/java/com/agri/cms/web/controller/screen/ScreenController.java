@@ -10,6 +10,7 @@ import jakarta.annotation.Resource;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -233,8 +234,8 @@ public class ScreenController {
      *
      * @return AjaxResult
      */
-    @GetMapping("/refresh")
-    @PreAuthorize("@ss.hasPermi('system:screen:display')")
+    @PostMapping("/refresh")
+    @PreAuthorize("@ss.hasRole('admin')")
     public AjaxResult refreshScreenStatistics() {
         screenService.updateScreenStatistics();
         return AjaxResult.success("大屏统计刷新成功");

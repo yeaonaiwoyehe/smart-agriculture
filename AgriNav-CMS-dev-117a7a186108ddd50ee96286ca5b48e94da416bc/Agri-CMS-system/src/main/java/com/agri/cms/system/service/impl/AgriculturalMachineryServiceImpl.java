@@ -4,6 +4,8 @@ import cn.hutool.core.util.ObjectUtil;
 import com.agri.cms.common.constant.Constants;
 import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.common.core.domain.entity.SysUser;
+import com.agri.cms.common.exception.ServiceException;
+import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.common.utils.bean.BeanUtils;
 import com.agri.cms.common.utils.uuid.UUID;
 import com.agri.cms.system.domain.*;
@@ -51,6 +53,8 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     private Validator validator;
     @Autowired
     private SysUserServiceImpl userService;
+    @Autowired
+    private DataScopeService dataScopeService;
     private final int DELETE = 2;
     private static final String BUCKET_NAME = "agricultural-machinery";
 
@@ -78,6 +82,8 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     @DS("pg")
     @Transactional(rollbackFor = Exception.class)
     public void delete(String id) {
+        // 写操作所有权校验，防止越权下架他人农机
+        assertCanManage(id);
         LambdaUpdateWrapper<AgriculturalMachinery> wrapper = new LambdaUpdateWrapper<>();
         //设置删除状态
         wrapper.set(AgriculturalMachinery::getStatus, Constants.NO_LONGER_AVAILABLE);
@@ -88,6 +94,8 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
 
     @Override
     public void update(AgriculturalMachineryDTO agriculturalMachineryDTO, String userId) {
+        // 写操作所有权校验，防止越权修改他人农机
+        assertCanManage(agriculturalMachineryDTO.getId());
         //将DTO转换成实体类
         List<AgriculturalMachineryCrop> agriculturalMachineryCrop = agriculturalMachineryDTO.toAgriculturalMachineryCrop();
         List<AgriculturalMachineryImage> agriculturalMachineryImage = agriculturalMachineryDTO.toAgriculturalMachineryImage();
@@ -115,7 +123,10 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
         // 2. 处理位置和作物条件
         handleLocationAndCropConditions(queryWrapper, agriculturalMachineryDTO);
 
-        // 3. 执行分页查询
+        // 3. 叠加角色数据范围（全量/队长片区/本人）
+        applyDataScope(queryWrapper, userId);
+
+        // 4. 执行分页查询
         Page<AgriculturalMachinery> page = agriculturalMachineryInfoService.page(Page.of(pageNum, pageSize), queryWrapper);
         if (page.getRecords().isEmpty()) {
             return AjaxResult.success()
@@ -123,7 +134,7 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
                     .put("total", 0);
         }
 
-        // 4. 批量构建VO列表
+        // 5. 批量构建VO列表
         List<AgriculturalMachineryVO> voList = batchBuildVOs(page.getRecords());
 
         return AjaxResult.success()
@@ -248,6 +259,51 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
         return AjaxResult.success();
     }
 
+    /**
+     * 数据范围：全量角色（admin/company_admin）不加条件；队长限本片区成员创建的数据；
+     * 其余角色（finance、operator）仅本人创建的数据。归属字段 createBy 存 user_id。
+     */
+    private void applyDataScope(LambdaQueryWrapper<AgriculturalMachinery> wrapper, String userId) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            List<String> userIds = dataScopeService.listUserIdsByDept(scope.getDeptId());
+            if (userIds.isEmpty()) {
+                wrapper.eq(AgriculturalMachinery::getCreateBy, "-1");
+            } else {
+                wrapper.in(AgriculturalMachinery::getCreateBy, userIds);
+            }
+            return;
+        }
+        wrapper.eq(AgriculturalMachinery::getCreateBy, userId);
+    }
+
+    /**
+     * 写操作所有权：全量角色可操作任意；队长限本片区成员创建的数据；其余角色仅本人创建的数据。
+     */
+    private void assertCanManage(String id) {
+        AgriculturalMachinery target = agriculturalMachineryInfoService.getById(id);
+        if (target == null) {
+            throw new ServiceException("农机不存在", 404);
+        }
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            List<String> userIds = dataScopeService.listUserIdsByDept(scope.getDeptId());
+            if (userIds.contains(target.getCreateBy())) {
+                return;
+            }
+            throw new ServiceException("无权操作其他片区的农机", 403);
+        }
+        if (!scope.getUserId().toString().equals(target.getCreateBy())) {
+            throw new ServiceException("无权操作他人发布的农机", 403);
+        }
+    }
+
     private LambdaQueryWrapper<AgriculturalMachinery> buildBaseQueryWrapper(
             AgriculturalMachineryDTO dto, String userId) {
         return new LambdaQueryWrapper<AgriculturalMachinery>()
@@ -274,38 +330,66 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
                 .orderByAsc(dto.getOrderByCreateTimeDesc() != null && !dto.getOrderByCreateTimeDesc(), AgriculturalMachinery::getCreateTime);
     }
 
+    /**
+     * 位置与作物筛选（参数化，禁止字符串拼接 SQL）：
+     * 分别用安全 Wrapper 查关联表得到农机 ID 集合，多个条件在内存做交集，
+     * 最后以 in 条件安全传入主查询，杜绝 SQL 注入。
+     */
     private void handleLocationAndCropConditions(LambdaQueryWrapper<AgriculturalMachinery> wrapper,
                                                  AgriculturalMachineryDTO dto) {
-        List<String> subQueries = new ArrayList<>();
+        Set<String> matched = null;
 
-        // 处理地址查询 - 必须包含所有选中的地址
+        // 地址：多个地址必须同时命中，like 自动参数化
         if (dto.getLocation() != null && !dto.getLocation().isEmpty()) {
-            String locationQuery = dto.getLocation().stream()
-                    .map(location ->
-                            "SELECT DISTINCT agriculture_machinery_id " +
-                                    "FROM agricultural_machinery_location " +
-                                    "WHERE location LIKE '%" + location + "%'"
-                    )
-                    .collect(Collectors.joining(" INTERSECT "));
-            subQueries.add("(" + locationQuery + ")");
+            Set<String> ids = null;
+            for (String location : dto.getLocation()) {
+                Set<String> one = agriculturalMachineryLocationService.list(
+                                new LambdaQueryWrapper<AgriculturalMachineryLocation>()
+                                        .like(AgriculturalMachineryLocation::getLocation, location))
+                        .stream()
+                        .map(AgriculturalMachineryLocation::getAgriculturalMachineryId)
+                        .collect(Collectors.toSet());
+                ids = intersect(ids, one);
+            }
+            matched = intersect(matched, ids);
         }
 
-        // 处理作物查询 - 必须包含所有选中的作物
+        // 作物：多个作物必须同时命中，eq 自动参数化
         if (dto.getCropId() != null && !dto.getCropId().isEmpty()) {
-            String cropQuery = dto.getCropId().stream()
-                    .map(cropId ->
-                            "SELECT DISTINCT agricultural_machinery_id " +
-                                    "FROM agricultural_machinery_crop " +
-                                    "WHERE crop_id = " + cropId
-                    )
-                    .collect(Collectors.joining(" INTERSECT "));
-            subQueries.add("(" + cropQuery + ")");
+            Set<String> ids = null;
+            for (Long cropId : dto.getCropId()) {
+                Set<String> one = agriculturalMachineryCropService.list(
+                                new LambdaQueryWrapper<AgriculturalMachineryCrop>()
+                                        .eq(AgriculturalMachineryCrop::getCropId, cropId))
+                        .stream()
+                        .map(AgriculturalMachineryCrop::getAgriculturalMachineryId)
+                        .collect(Collectors.toSet());
+                ids = intersect(ids, one);
+            }
+            matched = intersect(matched, ids);
         }
 
-        // 组合所有查询条件
-        if (!subQueries.isEmpty()) {
-            wrapper.inSql(AgriculturalMachinery::getId, String.join(" INTERSECT ", subQueries));
+        if (matched != null) {
+            if (matched.isEmpty()) {
+                wrapper.in(AgriculturalMachinery::getId, List.of("-1"));
+            } else {
+                wrapper.in(AgriculturalMachinery::getId, matched);
+            }
         }
+    }
+
+    /**
+     * 集合交集：首次直接复制，后续保留共同元素。
+     */
+    private Set<String> intersect(Set<String> acc, Set<String> one) {
+        if (one == null) {
+            return acc;
+        }
+        if (acc == null) {
+            return new HashSet<>(one);
+        }
+        acc.retainAll(one);
+        return acc;
     }
 
     private List<AgriculturalMachineryVO> batchBuildVOs(List<AgriculturalMachinery> machineries) {

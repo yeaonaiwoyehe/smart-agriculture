@@ -4,6 +4,8 @@ import cn.hutool.core.bean.BeanUtil;
 import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.common.exception.LandPlotException;
+import com.agri.cms.common.exception.ServiceException;
+import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.common.utils.StringUtils;
 import com.agri.cms.system.dao.LandPlotRepository;
 import com.agri.cms.system.domain.LandPlot;
@@ -42,7 +44,7 @@ import java.util.stream.Collectors;
 @Tag(name = "地块管理")
 @RestController
 @RequestMapping("/landPlot")
-@PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance,operator')")
+@PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
 public class LandPlotController extends BaseController {
 
     @Autowired
@@ -267,7 +269,11 @@ public class LandPlotController extends BaseController {
     @GetMapping("/{id}")
     @Operation(summary = "根据地块id查询地块信息")
     public AjaxResult queryById(@PathVariable Long id) {
-        return AjaxResult.success(landPlotService.getById(id));
+        LandPlot plot = landPlotService.getById(id);
+        if (plot != null) {
+            assertCanRead(plot);
+        }
+        return AjaxResult.success(plot);
     }
 
 
@@ -323,6 +329,23 @@ public class LandPlotController extends BaseController {
     public AjaxResult deleteByUsername(@PathVariable String username) {
         landPlotService.deleteByUsername(username);
         return AjaxResult.success();
+    }
+
+    /**
+     * 地块详情所有权：全量角色放行；队长仅能读本片区地块；其余角色拒绝。
+     */
+    private void assertCanRead(LandPlot plot) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            if (plot.getDeptId() != null && plot.getDeptId().equals(scope.getDeptId())) {
+                return;
+            }
+            throw new ServiceException("无权查看其他片区的地块", 403);
+        }
+        throw new ServiceException("无权查看该地块", 403);
     }
 
     private static void validate(LandPlotVO landPlotVO) {

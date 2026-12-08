@@ -3,6 +3,7 @@ package com.agri.cms.system.service;
 import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.common.exception.ServiceException;
 import com.agri.cms.common.utils.LoginScope;
+import com.agri.cms.common.utils.SecurityUtils;
 import com.agri.cms.system.domain.FarmWork;
 import com.agri.cms.system.domain.FarmWorkLandPlot;
 import com.agri.cms.system.domain.WorkDispatch;
@@ -209,10 +210,11 @@ public class DispatchService {
     }
 
     /**
-     * 取消派单（管理员），已完成的不可取消。
+     * 取消派单（管理员），已完成的不可取消；队长只能取消本片区派单。
      */
     public void cancel(Long id, String operatorId) {
         WorkDispatch dispatch = mustGet(id);
+        assertCanManage(dispatch);
         if (WorkDispatch.STATUS_COMPLETED.equals(dispatch.getStatus())) {
             throw new ServiceException("已完成的派单无法取消");
         }
@@ -228,26 +230,30 @@ public class DispatchService {
      * 超时标记：把所有未完成且已过时限的派单更新为 TIMEOUT，返回处理条数。
      */
     public int markTimeout() {
+        String operator = currentOperator();
         List<WorkDispatch> overdue = dispatchMapper.selectList(
                 new LambdaQueryWrapper<WorkDispatch>()
                         .in(WorkDispatch::getStatus, OPEN_STATUSES)
                         .isNotNull(WorkDispatch::getDeadline)
                         .lt(WorkDispatch::getDeadline, LocalDateTime.now()));
         for (WorkDispatch dispatch : overdue) {
+            String previousStatus = dispatch.getStatus();
+            // 仅命中仍处于开放状态的单并更新为 TIMEOUT；已超时单不在 OPEN_STATUSES，重复执行不会重复处理，天然幂等。
             dispatch.setStatus(WorkDispatch.STATUS_TIMEOUT);
             dispatchMapper.updateById(dispatch);
+            log.info("[A-19] 超时状态变更：派单={} {}->{} 操作人={}",
+                    dispatch.getId(), previousStatus, WorkDispatch.STATUS_TIMEOUT, operator);
         }
         if (!overdue.isEmpty()) {
-            log.info("[A-19] 标记超时派单 {} 条", overdue.size());
+            log.info("[A-19] 标记超时派单 {} 条，操作人={}", overdue.size(), operator);
         }
         return overdue.size();
     }
 
     /**
-     * 列表查询：先刷新超时状态，再按状态/机手/农活筛选，按派单时间倒序。
+     * 列表查询（只读，不再触发超时刷新）：按状态/机手/农活筛选，按派单时间倒序。
      */
     public List<WorkDispatch> selectList(WorkDispatch query) {
-        markTimeout();
         LambdaQueryWrapper<WorkDispatch> wrapper = new LambdaQueryWrapper<>();
         if (query != null) {
             if (query.getStatus() != null && !query.getStatus().isBlank()) {
@@ -266,11 +272,12 @@ public class DispatchService {
     }
 
     /**
-     * 数据范围：全量角色不加条件；队长限本片区机手；机手仅本人。
+     * 数据范围：全量角色（admin/company_admin）不加条件；队长限本片区机手；
+     * 其余角色（含 finance、机手）仅本人，finance 不会仅凭角色获得派单全量。
      */
     private void applyDataScope(LambdaQueryWrapper<WorkDispatch> wrapper) {
         LoginScope scope = LoginScope.current();
-        if (scope.isFullScope() || scope.isFinance()) {
+        if (scope.isFullScope()) {
             return;
         }
         if (scope.isTeamLeader()) {
@@ -286,18 +293,21 @@ public class DispatchService {
     }
 
     /**
-     * 详情查询。
+     * 详情查询：取出记录后校验当前登录者的数据所有权，防止凭 ID 越权读取。
      */
     public WorkDispatch selectById(Long id) {
-        return mustGet(id);
+        WorkDispatch dispatch = mustGet(id);
+        assertCanAccess(dispatch);
+        return dispatch;
     }
 
     /**
-     * 完成率统计：总数、各状态数量、完成率与超时率。
+     * 完成率统计（只读，按当前角色数据范围）：总数、各状态数量、完成率与超时率。
      */
     public Map<String, Object> completionStats() {
-        markTimeout();
-        List<WorkDispatch> all = dispatchMapper.selectList(null);
+        LambdaQueryWrapper<WorkDispatch> scopeWrapper = new LambdaQueryWrapper<>();
+        applyDataScope(scopeWrapper);
+        List<WorkDispatch> all = dispatchMapper.selectList(scopeWrapper);
 
         int total = all.size();
         long completed = countByStatus(all, WorkDispatch.STATUS_COMPLETED);
@@ -332,6 +342,53 @@ public class DispatchService {
             throw new ServiceException("未找到派单记录 " + id);
         }
         return dispatch;
+    }
+
+    /**
+     * 读取所有权：全量角色放行；队长限本片区执行人；其余角色（含 finance、机手）仅本人。
+     */
+    private void assertCanAccess(WorkDispatch dispatch) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            if (!dataScopeService.listUserIdsByDept(scope.getDeptId()).contains(dispatch.getAssigneeId())) {
+                throw new ServiceException("无权访问其他片区的派单", 403);
+            }
+            return;
+        }
+        if (!dispatch.getAssigneeId().equals(String.valueOf(scope.getUserId()))) {
+            throw new ServiceException("无权访问该派单", 403);
+        }
+    }
+
+    /**
+     * 管理操作所有权（取消等）：仅全量角色或本片区队长；其他角色一律拒绝。
+     */
+    private void assertCanManage(WorkDispatch dispatch) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            if (!dataScopeService.listUserIdsByDept(scope.getDeptId()).contains(dispatch.getAssigneeId())) {
+                throw new ServiceException("只能管理本片区的派单", 403);
+            }
+            return;
+        }
+        throw new ServiceException("无权管理该派单", 403);
+    }
+
+    /**
+     * 读取当前操作人名称用于审计；无安全上下文（如定时任务）时返回系统标识。
+     */
+    private String currentOperator() {
+        try {
+            return SecurityUtils.getUsername();
+        } catch (Exception e) {
+            return "system/scheduled";
+        }
     }
 
     private String nextDispatchNo() {

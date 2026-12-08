@@ -89,13 +89,41 @@ public class SettlementServiceImpl implements SettlementService {
         }
     }
 
+    /**
+     * 详情/明细所有权：口径与列表 applyDataScope 完全一致。
+     * admin/company_admin/finance 全量；队长限本片区手机号；其余角色仅本人手机号。
+     */
+    private void assertCanRead(Settlement settlement) {
+        if (settlement == null) {
+            throw new ServiceException("结算单不存在", 404);
+        }
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope() || scope.isFinance()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            if (dataScopeService.listPhonesByDept(scope.getDeptId()).contains(settlement.getPhoneNumber())) {
+                return;
+            }
+            throw new ServiceException("无权查看其他片区的结算单", 403);
+        }
+        String phone = SecurityUtils.getLoginUser().getUser().getPhonenumber();
+        if (!phone.equals(settlement.getPhoneNumber())) {
+            throw new ServiceException("无权查看该结算单", 403);
+        }
+    }
+
     @Override
     public Settlement selectById(Long id) {
-        return settlementMapper.selectById(id);
+        Settlement settlement = settlementMapper.selectById(id);
+        assertCanRead(settlement);
+        return settlement;
     }
 
     @Override
     public List<SettlementItem> selectItems(Long settlementId) {
+        // 先校验结算单所有权，再返回明细，防止凭 settlementId 越权拉明细
+        assertCanRead(settlementMapper.selectById(settlementId));
         LambdaQueryWrapper<SettlementItem> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(SettlementItem::getSettlementId, settlementId)
                 .orderByAsc(SettlementItem::getId);
@@ -196,11 +224,13 @@ public class SettlementServiceImpl implements SettlementService {
 
     /**
      * 结算写操作仅超管与财务可执行。
+     * 注意区分两个维度：isFullScope（含 company_admin）只决定数据"可见范围"，
+     * 而结算生成/确认/支付/导出属于财务专属"业务操作"，company_admin、team_leader 均不放行。
      */
     private void assertSettlementWritable() {
         LoginScope scope = LoginScope.current();
         if (!scope.isAdmin() && !scope.isFinance()) {
-            throw new ServiceException("无权进行结算操作");
+            throw new ServiceException("无权进行结算操作", 403);
         }
     }
 

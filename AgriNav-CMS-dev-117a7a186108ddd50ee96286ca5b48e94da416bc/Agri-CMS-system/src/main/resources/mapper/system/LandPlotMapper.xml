@@ -7,14 +7,14 @@
         plot.is_deleted = 0
         <choose>
             <when test="fullScope">
-                <!-- 全量角色：admin / company_admin / finance，不再附加归属条件 -->
+                <!-- 全量角色：admin / company_admin，不附加归属条件 -->
             </when>
             <when test="deptId != null">
                 <!-- 片区队长：仅本片区地块 -->
                 AND plot.dept_id = #{deptId}
             </when>
             <otherwise>
-                <!-- 机手：仅本人创建的地块 -->
+                <!-- 其他角色（含 finance、机手）：仅本人创建的地块 -->
                 AND plot.create_by = #{creator}
             </otherwise>
         </choose>
