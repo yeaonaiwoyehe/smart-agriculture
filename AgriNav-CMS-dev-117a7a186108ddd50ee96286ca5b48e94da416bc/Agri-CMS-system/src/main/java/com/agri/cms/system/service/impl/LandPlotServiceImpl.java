@@ -23,6 +23,7 @@ import com.agri.cms.system.domain.vo.LandLedgerRow;
 import com.agri.cms.system.domain.vo.LandPlotVO;
 import com.agri.cms.system.mapper.LandPlotMapper;
 import com.agri.cms.system.mapper.LandPlotSplitMapper;
+import com.agri.cms.system.mapper.LandPlotMergeMapper;
 import com.agri.cms.system.mapper.GeoJsonLandPlotImportMapper;
 import com.agri.cms.system.mapper.EffectivePointBufferMapper;
 import com.agri.cms.system.service.ILandAddressService;
@@ -76,6 +77,8 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     private LandPlotMapper landPlotMapper;
     @Resource
     private LandPlotSplitMapper landPlotSplitMapper;
+    @Resource
+    private LandPlotMergeMapper landPlotMergeMapper;
 
     @Resource
     private GeoJsonLandPlotImportMapper importMapper;
@@ -224,6 +227,9 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
         }
         if (landPlotSplitMapper.hasSplitTable() && landPlotSplitMapper.isSplitParent(id)) {
             throw new LandPlotException("该地块已经拆分，请使用拆分后的子地块");
+        }
+        if (landPlotMergeMapper.hasTable() && landPlotMergeMapper.isMergedSource(id)) {
+            throw new LandPlotException("该地块已经合并，请使用合并后的地块");
         }
         one.setIsDeleted(Constants.NOT_DELETED);
         updateById(one);

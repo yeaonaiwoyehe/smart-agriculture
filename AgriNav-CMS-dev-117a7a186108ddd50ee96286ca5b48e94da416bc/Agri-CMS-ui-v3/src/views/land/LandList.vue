@@ -39,7 +39,7 @@
       <div class="grow" />
       <span class="filter-hint">已选 {{ selectedRows.length }} 块</span>
       <el-button :disabled="selectedRows.length !== 1" @click="batchSplit">拆分</el-button>
-      <el-button :disabled="selectedRows.length < 2" @click="batchMerge">合并</el-button>
+      <el-button :disabled="selectedRows.length !== 2" @click="batchMerge">合并</el-button>
     </div>
 
     <div class="land-grid">
@@ -176,6 +176,7 @@
     </el-dialog>
 
     <LandSplitDialog v-if="splitTarget" :land="splitTarget" @close="splitTarget = null" @saved="onSplitSaved" />
+    <LandMergeDialog v-if="mergeTargets" :lands="mergeTargets" @close="mergeTargets = null" @saved="onMergeSaved" />
 
     <el-drawer v-model="detailVisible" title="地块详情" :size="640" destroy-on-close>
       <div v-if="detail">
@@ -247,12 +248,26 @@
             </div>
           </el-tab-pane>
           <el-tab-pane label="历史版本" name="history">
+            <div v-if="mergeHistoryLoading" class="empty" role="status">合并来源加载中…</div>
+            <el-alert v-else-if="mergeHistoryError" :title="mergeHistoryError" type="error" :closable="false" />
+            <el-table v-else-if="mergeHistory.length" :data="mergeHistory" size="small">
+              <el-table-column label="合并前地块" min-width="130">
+                <template #default="{ row }">{{ row.snapshot.land_name }}</template>
+              </el-table-column>
+              <el-table-column label="原编码" min-width="150">
+                <template #default="{ row }">{{ row.snapshot.plot_code || row.sourceId }}</template>
+              </el-table-column>
+              <el-table-column prop="createdAt" label="合并时间" min-width="150" />
+            </el-table>
             <el-timeline>
               <el-timeline-item v-for="h in detail.history" :key="h.version" :timestamp="h.at" placement="top">
                 <div class="strong" style="font-size: 12.5px">{{ h.version }} · {{ h.user }}</div>
                 <div class="hint" style="font-size: 11.5px">{{ h.note }}</div>
               </el-timeline-item>
             </el-timeline>
+            <div v-if="!mergeHistoryLoading && !mergeHistoryError && !mergeHistory.length && !detail.history.length" class="empty">
+              暂无历史记录
+            </div>
           </el-tab-pane>
           <el-tab-pane label="作业记录" name="orders" lazy>
             <el-alert v-if="landOrdersError" :title="landOrdersError" :closable="false" type="error" show-icon />
@@ -363,7 +378,7 @@ import {
   createLand,
   updateLand,
   removeLand,
-  mergeLands,
+  getLandMergeSources,
   checkLandBoundary,
   listLandGroups,
   listLandGroupAssignments
@@ -374,6 +389,7 @@ import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
 import LandSplitDialog from './LandSplitDialog.vue'
+import LandMergeDialog from './LandMergeDialog.vue'
 import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const lands = ref([])
@@ -392,11 +408,16 @@ let filterTimer
 const selectedLandId = ref('')
 const selectedRows = ref([])
 const splitTarget = ref(null)
+const mergeTargets = ref(null)
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
 const detailTab = ref('base')
+const mergeHistory = ref([])
+const mergeHistoryLoading = ref(false)
+const mergeHistoryError = ref('')
+let mergeHistoryRequest = 0
 const landOrders = ref([])
 const landOrdersTotal = ref(0)
 const landOrdersPage = ref(1)
@@ -692,6 +713,7 @@ onBeforeUnmount(() => {
   groupsRequest++
   detailRequest++
   landOrdersRequest++
+  mergeHistoryRequest++
 })
 
 function onMapSelect(land) {
@@ -709,6 +731,10 @@ async function openDetail(row) {
   if (!row) return
   const request = ++detailRequest
   landOrdersRequest++
+  mergeHistoryRequest++
+  mergeHistory.value = []
+  mergeHistoryLoading.value = false
+  mergeHistoryError.value = ''
   selectedLandId.value = row.id
   detailTab.value = 'base'
   detail.value = row
@@ -771,11 +797,28 @@ async function loadLandOrders() {
   }
 }
 
+async function loadMergeHistory() {
+  if (!detailVisible.value || detailTab.value !== 'history') return
+  if (!detail.value?.id) return
+  const request = ++mergeHistoryRequest
+  mergeHistoryLoading.value = true
+  mergeHistoryError.value = ''
+  try {
+    const sources = await getLandMergeSources(detail.value.id)
+    if (request === mergeHistoryRequest) mergeHistory.value = sources
+  } catch (failure) {
+    if (request === mergeHistoryRequest) mergeHistoryError.value = failure.message || '合并来源加载失败'
+  } finally {
+    if (request === mergeHistoryRequest) mergeHistoryLoading.value = false
+  }
+}
+watch(detailTab, loadMergeHistory)
 watch([detailTab, landOrdersPage], loadLandOrders)
 watch(detailVisible, visible => {
   if (!visible) {
     detailRequest++
     landOrdersRequest++
+    mergeHistoryRequest++
   }
 }, { flush: 'sync' })
 
@@ -802,21 +845,14 @@ async function onSplitSaved(result) {
   await loadLands()
 }
 
-async function batchMerge() {
-  if (selectedRows.value.length < 2) return
-  try {
-    await ElMessageBox.confirm(
-      `将把 ${selectedRows.value.length} 个地块合并为一个新地块，原编码与历史版本保留，是否继续？`,
-      '合并地块',
-      { type: 'warning', confirmButtonText: '确认合并', cancelButtonText: '取消' }
-    )
-  } catch (e) {
-    return
-  }
-  const res = await mergeLands(selectedRows.value.map((r) => r.id))
-    .catch((e) => { ElMessage.warning(e.message); return null })
-  if (!res) return
-  ElMessage.success(res.message)
+function batchMerge() {
+  if (selectedRows.value.length === 2) mergeTargets.value = [...selectedRows.value]
+}
+
+async function onMergeSaved(result) {
+  mergeTargets.value = null
+  detailVisible.value = false
+  ElMessage.success(`已保存合并地块 · ${result.code}`)
   selectedRows.value = []
   await loadLands()
 }
@@ -825,27 +861,14 @@ function splitCurrent() {
   if (detail.value) splitTarget.value = detail.value
 }
 
-async function mergeCurrent() {
+function mergeCurrent() {
   if (!detail.value) return
   const others = selectedRows.value.filter((r) => r.id !== detail.value.id)
-  if (!others.length) {
-    ElMessage.warning('请先在列表中勾选至少 1 个其他地块后再合并')
+  if (others.length !== 1) {
+    ElMessage.warning('请在列表中勾选另一块相邻地块')
     return
   }
-  try {
-    await ElMessageBox.confirm(`将把 ${detail.value.name} 与勾选的 ${others.length} 个地块合并，是否继续？`, '合并地块', {
-      type: 'warning', confirmButtonText: '确认合并', cancelButtonText: '取消'
-    })
-  } catch (e) {
-    return
-  }
-  const res = await mergeLands([detail.value.id, ...others.map((r) => r.id)])
-    .catch((e) => { ElMessage.warning(e.message); return null })
-  if (!res) return
-  ElMessage.success(res.message)
-  detailVisible.value = false
-  selectedRows.value = []
-  await loadLands()
+  mergeTargets.value = [detail.value, others[0]]
 }
 
 async function adjustBoundary() {

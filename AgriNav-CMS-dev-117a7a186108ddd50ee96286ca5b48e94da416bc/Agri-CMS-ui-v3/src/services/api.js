@@ -336,7 +336,7 @@ export async function restoreLand(id) {
   return (await remote.remoteLandRestore(id)).msg
 }
 
-/* 拆分 / 合并：后端 LandPlotController 无对应端点，属“后端待补充”，见 S4 报告第 5 节 */
+/* 地块拆分与合并：预览后按版本确认保存。 */
 export async function getLandSplitSource(id) {
   const source = unwrapData(await remote.remoteLandSplitSource(id))
   return { ...source, geometry: JSON.parse(source.geometry) }
@@ -348,8 +348,17 @@ export async function previewLandSplit(id, line) {
 export async function splitLand(id, line) {
   return unwrapData(await remote.remoteLandSplit(id, line))
 }
-export async function mergeLands(ids = []) {
-  throw new Error('地块合并：后端待补充（缺少合并接口）')
+export async function previewLandMerge(ids) {
+  const data = unwrapData(await remote.remoteLandMergePreview({ ids }))
+  return { ...data, originals: JSON.parse(data.originals), geometry: JSON.parse(data.geometry) }
+}
+export async function mergeLands(ids, name, revision) {
+  return unwrapData(await remote.remoteLandMerge({ ids, name, revision }))
+}
+export async function getLandMergeSources(id) {
+  return rowsOf(await remote.remoteLandMergeSources(id)).map(row => ({
+    ...row, snapshot: JSON.parse(row.snapshot)
+  }))
 }
 
 /* ================= 农机 / 机手 ================= */
