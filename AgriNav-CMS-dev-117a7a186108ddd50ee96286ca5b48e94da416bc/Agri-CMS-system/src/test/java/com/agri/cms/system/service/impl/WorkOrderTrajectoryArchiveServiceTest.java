@@ -82,7 +82,7 @@ public class WorkOrderTrajectoryArchiveServiceTest {
         var query = new PlaybackModels.Query("EFFECTIVE", ID, null, null, null);
         var replay = playback.query(query, new PlaybackModels.Actor(42, PHONE, false));
         assertEquals(2, replay.pointCount());
-        assertEquals(ID, replay.tracks().getFirst().trajectoryId());
+        assertEquals(ID, replay.tracks().get(0).trajectoryId());
         assertEquals(new WorkOrderTrajectoryArchiveService.Result(ID, STORED_AREA, true), service.archive(ID, actor));
 
         var writes = inOrder(buffer, points, orders);
