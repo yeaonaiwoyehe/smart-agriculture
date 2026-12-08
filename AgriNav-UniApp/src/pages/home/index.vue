@@ -576,7 +576,7 @@ function openSync() {
 }
 
 .head--home .head-tools {
-  margin-top: 24rpx;
+  margin-top: 0;
 }
 
 .head-top {
@@ -634,7 +634,7 @@ function openSync() {
   align-items: center;
   justify-content: flex-end;
   gap: 16rpx;
-  margin-top: 30rpx;
+  margin-top: 0;
   flex-wrap: nowrap;
 }
 
