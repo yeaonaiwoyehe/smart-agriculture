@@ -5,19 +5,33 @@
       desc="农田作业需求查看与管理"
     >
       <template #actions>
-        <el-button :icon="Refresh" @click="handleQuery">刷新列表</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新增农田作业</el-button>
+        <el-button v-if="!roleLimited" :icon="Refresh" @click="handleQuery">刷新列表</el-button>
+        <el-button v-if="canCreate" type="primary" :icon="Plus" @click="openCreate">新增农田作业</el-button>
       </template>
     </PageHeader>
 
-    <div class="grid cols-4">
+    <!-- S14.53C-6C：角色数据范围提示。后端 POST /farmWork/list 鉴权被注释且 Service 无
+         LoginScope 数据范围（任何登录角色全量），无法确认 team_leader 片区归属，按规则暂不展示；
+         finance/未识别角色拒绝加载。 -->
+    <el-alert v-if="financeUser" class="mt-3" type="info" :closable="false" show-icon
+      title="当前角色为财务人员，农田作业管理暂不可用"
+      description="农田作业需求为非财务业务数据，按角色数据范围规则不加载、不展示。" />
+    <el-alert v-else-if="roleLimited" class="mt-3" type="info" :closable="false" show-icon
+      title="当前角色数据范围受限，农田作业管理暂不可用"
+      description="后端农事作业接口未提供片区数据范围，无法确认作业需求与片区归属，按规则不展示全量数据；待后端补齐片区数据范围后开放。" />
+    <!-- S14.59B：只读提示。写按钮已按后端权限标识隐藏（不是角色限制），避免用户以为页面坏了。 -->
+    <el-alert v-else-if="!canWrite" class="mt-3" type="info" :closable="false" show-icon
+      title="当前账号仅有查看权限"
+      description="后端写接口要求 home:farmWork:add / update / delete 权限标识，未授权时新增、编辑、结束作业入口不展示，需由管理员在菜单权限中分配。" />
+
+    <div class="grid cols-4" v-if="!roleLimited">
       <StatCard label="当前页任务" :value="list.length" unit="条" icon="Tickets" :foot="`第 ${pageNum} 页`" />
       <StatCard label="符合条件的任务" :value="total" unit="条" icon="Files" tone="blue" :foot="query.myFarmWork ? '仅我发布的需求' : '全部发布需求'" />
       <StatCard label="本页面积合计" :value="pageArea" unit="亩" icon="DataLine" foot="按本页招工面积累加" />
-      <StatCard label="已过期" :value="expiredCount" unit="条" icon="Warning" tone="amber" foot="截止时间早于当前" />
+      <StatCard label="已过期" :value="expiredCount" unit="条" icon="Warning" tone="amber" foot="当前页 · 截止时间早于当前" />
     </div>
 
-    <div class="filter-bar mt-3">
+    <div class="filter-bar mt-3" v-if="!roleLimited">
       <el-input
         v-model="query.name"
         placeholder="招工名称"
@@ -83,7 +97,7 @@
       <el-button :icon="RefreshLeft" @click="resetQuery">重置</el-button>
     </div>
 
-    <div class="filter-bar">
+    <div class="filter-bar" v-if="!roleLimited">
       <el-input
         v-model="locationInput"
         placeholder="作业区域关键词，回车添加"
@@ -117,7 +131,7 @@
       <span v-if="isAdmin" class="filter-hint">管理员默认查看全部农田作业</span>
     </div>
 
-    <PanelCard title="农田作业台账" :sub="`共 ${total} 条 · 列表数据来自 /farmWork/list`" tight>
+    <PanelCard title="农田作业台账" :sub="`共 ${total} 条 · 列表数据来自 /farmWork/list`" tight v-if="!roleLimited">
       <template #extra>
         <span class="tag green no-dot">{{ list.length }} / {{ total }}</span>
       </template>
@@ -161,10 +175,11 @@
         <el-table-column label="操作" width="168" align="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click.stop="openDetail(row)">查看</el-button>
-            <el-button link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
-            <!-- 后端 deleteById 是逻辑下架（status→1），不是物理删除；已结束的记录不再给可点入口。 -->
+            <el-button v-if="canUpdate" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
+            <!-- 后端 deleteById 是逻辑下架（status→1），不是物理删除；已结束的记录不再给可点入口。
+                 S14.59B：仅具备 home:farmWork:delete 时展示（与后端 @PreAuthorize 对齐）。 -->
             <el-button
-              v-if="!isWorkEnded(row.status)"
+              v-if="canDelete && !isWorkEnded(row.status)"
               link
               type="warning"
               size="small"
@@ -174,7 +189,7 @@
             >
               结束作业
             </el-button>
-            <span v-else class="cell-sub">已结束</span>
+            <span v-else-if="isWorkEnded(row.status)" class="cell-sub">已结束</span>
           </template>
         </el-table-column>
         <template #empty>
@@ -321,6 +336,12 @@
             <div class="detail-label">创建时间</div>
             <div class="detail-value mono">{{ formatDateTime(detail.createTime) }}</div>
           </div>
+          <!-- 发布人：后端 FarmWorkVO.createBy 由 create_by 的 userId 反解为 sys_user.user_name，
+               与 DELETE /farmWork/signOut/{username} 的入参同一命名空间；取不到时显示 -。 -->
+          <div class="detail-field">
+            <div class="detail-label">发布人</div>
+            <div class="detail-value mono">{{ detail.createBy || '-' }}</div>
+          </div>
           <div class="detail-field">
             <div class="detail-label">作物名称</div>
             <div class="detail-value">{{ joinText(detail.cropName) }}</div>
@@ -383,11 +404,15 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { InfoFilled, Lock, Picture, Plus, Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
-import { addFarmWork, delFarmWork, listFarmWork, updateFarmWork } from '@/api/farmWork/farmWork'
 import { listCrops } from '@/api/crop'
 import { listFieldWorkOptions } from '@/api/fieldWork'
+// S14.59B：写操作统一走 services/api.js 封装（createTask / updateTask / revokeTask），
+// 不再直连 @/api/farmWork/farmWork；底层 API 文件与其函数全部保留，仅本页不再引用。
+import { createTask, listTasks, revokeTask, updateTask } from '@/services/api'
+import { checkPermi } from '@/utils/permission'
+import { imageUrl } from '@/utils/adapter'
 import { get } from '@/utils/request'
-import { isAdminUser } from '@/stores/permission'
+import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -422,6 +447,23 @@ const detail = ref(null)
 // 管理员判定复用 stores/permission 中的统一口径（admin 角色或 *:*:* 通配权限），
 // 与 appStore.canAccess 内部判断一致，不在此处硬编码角色名。
 const isAdmin = computed(() => isAdminUser())
+/* S14.53C-6C：三角色数据范围标志。
+ * 后端 POST /farmWork/list 鉴权被注释、FarmWorkServiceImpl 无 LoginScope 数据范围（全员全量），
+ * 无法确认 team_leader 的片区归属——按规则不开放、不本地筛选伪造隔离；
+ * finance 及未识别角色拒绝加载。仅 admin 保留原功能。 */
+const tlUser = computed(() => !isAdmin.value && isTeamLeader())
+const financeUser = computed(() => isFinance())
+const roleLimited = computed(() => !isAdmin.value)
+
+/* S14.59B：写操作按后端权限标识门禁，与 FarmWorkController 的注解一一对应
+ * （add -> home:farmWork:add、update -> home:farmWork:update、delete -> home:farmWork:delete）。
+ * 页面访问范围仍是 roleLimited（仅 admin），这里只在其之上再加一层，不放开 team_leader/finance；
+ * checkPermi 含 *:*:* 通配，与后端 PermissionService#hasPermissions 同口径。 */
+const canCreate = computed(() => !roleLimited.value && checkPermi(['home:farmWork:add']))
+const canUpdate = computed(() => !roleLimited.value && checkPermi(['home:farmWork:update']))
+const canDelete = computed(() => !roleLimited.value && checkPermi(['home:farmWork:delete']))
+// 三个写权限是否至少有一个：仅用于“只有查看权限”的提示，不参与任何写操作判断。
+const canWrite = computed(() => canCreate.value || canUpdate.value || canDelete.value)
 
 // 请求序号：并发/快速切换时只允许“最后一次”请求写入状态，防止旧响应覆盖新结果。
 let listSeq = 0
@@ -447,8 +489,12 @@ const expiredCount = computed(() => list.value.filter((row) => isExpired(row.end
 const workTypePlaceholder = computed(() =>
   query.cropId.length ? '作业类型' : '请先选择作物'
 )
+// S14.58B：后端 landPlotImage 可能是相对路径（/profile/...），必须经 imageUrl() 拼上 API 前缀，
+// 否则开发环境会 404；已是 http/data/blob 的绝对地址原样返回。
 const detailImages = computed(() =>
-  Array.isArray(detail.value?.landPlotImage) ? detail.value.landPlotImage.filter(Boolean) : []
+  (Array.isArray(detail.value?.landPlotImage) ? detail.value.landPlotImage : [])
+    .map((url) => imageUrl(url))
+    .filter(Boolean)
 )
 
 /* ---------------- 展示工具 ---------------- */
@@ -558,16 +604,29 @@ function toQueryIds(list) {
 // 请求序号保护：每次调用自增 seq，异步返回后只有 seq 仍等于最新值时才允许写回状态。
 // 旧请求晚返回时直接丢弃，且不改动 loading，避免“旧请求把新请求的 loading 提前关掉”。
 async function getList() {
+  // S14.53C-6C：team_leader（后端无片区范围，无法确认归属）与 finance/未识别角色
+  // 不发起农事作业列表请求，页面显示“暂不可用”，不用全量数据伪装片区隔离
+  if (roleLimited.value) {
+    list.value = []
+    total.value = 0
+    loadError.value = ''
+    return
+  }
   const seq = ++listSeq
   loading.value = true
   loadError.value = ''
   try {
-    // pageNum / pageSize 由 listFarmWork 内部放到 query，其余条件进 body。
-    const response = await listFarmWork({ ...buildQuery(), pageNum: pageNum.value, pageSize: pageSize.value })
+    // S14.58B：改用 services/api.js 的 listTasks，复用统一门禁（assertFarmWorkListAllowed）
+    // 与 adapter 字段映射，不再直连底层 api/farmWork/farmWork 绕过门禁。
+    // pageNum / pageSize 由 listTasks 放到 query，其余条件进 body（与后端 FarmWorkDTO 一一对应）。
+    const { list: rows, total: totalCount } = await listTasks({
+      ...buildQuery(),
+      pageNum: pageNum.value,
+      pageSize: pageSize.value
+    })
     if (seq !== listSeq) return
-    const data = Array.isArray(response?.data) ? response.data : []
-    list.value = data
-    total.value = Number(response?.total) || 0
+    list.value = Array.isArray(rows) ? rows : []
+    total.value = Number(totalCount) || 0
   } catch (error) {
     if (seq !== listSeq) return
     list.value = []
@@ -649,6 +708,8 @@ function removeLocation(index) {
 /* ---------------- 下拉选项 ---------------- */
 
 async function loadCrops() {
+  // S14.53C-6C：受限角色不加载作物下拉（仅服务筛选与新增/编辑表单，入口已隐藏）
+  if (roleLimited.value) return
   cropLoading.value = true
   try {
     const response = await listCrops()
@@ -678,6 +739,9 @@ function isWarnError(error) {
 //   'error'   全部请求都真实异常（网络失败/5xx 等），选项已清空，调用方需同步清理 workTypeId
 //   'stale'   本批次已被更新的批次取代，结果被丢弃，调用方不应基于它做任何状态变更
 async function loadWorkTypeOptions() {
+  // S14.53C-7C：受限角色（team_leader / finance / 未识别）不发起 /fieldWork/getWork 请求。
+  // 返回 { status: 'stale' } 让调用方 handleCropChange 直接退出，且不解构 options。
+  if (roleLimited.value) return { status: 'stale', options: [] }
   const seq = ++workTypeSeq
   // 只保留合法数字 id：toQueryId 对非法值返回 null，不能拿去发请求（后端 @RequestParam @NotNull Long）。
   const cropIds = query.cropId.map(toQueryId).filter((id) => id !== null)
@@ -891,6 +955,9 @@ const formRules = {
 }
 
 async function loadLandPlots() {
+  // S14.53C-7C：受限角色不发起 GET /landPlot（该直连绕过 services/api.js 的 assertLandListAllowed，
+  // 页面守卫为纵深防御，不依赖上层是否已隐藏入口）。
+  if (roleLimited.value) return
   // 成功加载过一次就复用（即使结果为空数组）；失败不缓存，下次打开可重试。
   if (landPlotLoaded) return
   if (landPlotPromise) return landPlotPromise
@@ -923,6 +990,8 @@ async function loadLandPlots() {
 // 与 loadWorkTypeOptions 同理用 allSettled：601（该作物没有可用作业）是正常空态，
 // 不能因为它把其他作物已取到的作业类型一起丢掉，也不能弹红条。
 async function loadFormWorkTypeOptions() {
+  // S14.53C-7C：受限角色不发起 /fieldWork/getWork 请求；返回 stale 供三处调用方安全退出。
+  if (roleLimited.value) return { status: 'stale', options: [] }
   const seq = ++formWorkTypeSeq
   // 同 loadWorkTypeOptions：过滤非法 id，避免用 null 发请求。
   const cropIds = form.cropId.map(toQueryId).filter((id) => id !== null)
@@ -1000,6 +1069,9 @@ function resetForm() {
 }
 
 function openCreate() {
+  // S14.53C-7C：受限角色不得打开新增弹窗（弹窗打开会触发地块/作业类型下拉请求）
+  // S14.59B：在角色范围之上再校验后端权限标识 home:farmWork:add（fail-closed）
+  if (!canCreate.value) return ElMessage.warning('当前账号无权新增农田作业（需要 home:farmWork:add 权限）')
   formMode.value = 'create'
   resetForm()
   formVisible.value = true
@@ -1011,6 +1083,9 @@ function openCreate() {
 // 编辑回显必须“先拿到选项、再做归属判断”，否则 landPlotOptions 尚未加载时
 // 会把所有地块都误判成“不在可选范围”，提示信息失去意义。
 async function openEdit(row) {
+  // S14.53C-7C：受限角色不得进入编辑流程（会触发下拉与详情回填请求）
+  // S14.59B：在角色范围之上再校验后端权限标识 home:farmWork:update（fail-closed）
+  if (!canUpdate.value) return ElMessage.warning('当前账号无权编辑农田作业（需要 home:farmWork:update 权限）')
   if (!row || typeof row !== 'object' || Array.isArray(row)) return
   // 已结束/已下架的记录不再进入编辑：后端 update 会带上 status 字段，误操作可能把 1 写回 0。
   if (isWorkEnded(row.status)) {
@@ -1095,7 +1170,22 @@ function buildSubmitPayload() {
   return payload
 }
 
+// S14.59B：写操作失败提示。403 单独点明权限缺失，其余情况原样透传后端 msg，
+// 不吞掉真实错误、不伪装成功（成功提示只在 await 正常返回后给出）。
+function writeErrorText(action, error, perm) {
+  const code = Number(error?.code ?? error?.payload?.code ?? error?.status)
+  const message = error?.msg || error?.payload?.msg || error?.message || '未知错误'
+  return code === 403 ? `${action}失败：无权限（需要 ${perm}）· ${message}` : `${action}失败：${message}`
+}
+
 async function submitForm() {
+  // S14.53C-7C / S14.59B：写操作 fail-closed。新增与修改分别校验各自的后端权限标识，
+  // 不能再只凭角色判断（前端角色与服务端 sys_menu 授权不是同一套依据）。
+  if (formMode.value === 'edit') {
+    if (!canUpdate.value) return ElMessage.warning('当前账号无权编辑农田作业（需要 home:farmWork:update 权限）')
+  } else if (!canCreate.value) {
+    return ElMessage.warning('当前账号无权新增农田作业（需要 home:farmWork:add 权限）')
+  }
   if (submitting.value) return
   if (!formRef.value) return
   // 编辑分支的 ID 防御：payload 不带 id 时后端 updateById 会匹配 0 行却仍返回成功（假成功）。
@@ -1117,20 +1207,23 @@ async function submitForm() {
   submitting.value = true
   try {
     if (formMode.value === 'create') {
-      await addFarmWork(payload)
+      // S14.59B：统一走 services/api.js 封装（内部 remote.remoteFarmWorkAdd -> POST /farmWork/add）
+      await createTask(payload)
       ElMessage.success('新增农田作业成功')
     } else {
-      await updateFarmWork(payload)
+      // id 必须单独传入：updateTask 会先校验 id 合法性再提交 PUT /farmWork
+      await updateTask({ ...payload, id: form.id })
       ElMessage.success('保存农田作业成功')
     }
     formVisible.value = false
     handleQuery()
   } catch (error) {
-    // 失败时保留表单内容，仅提示错误。
-    ElMessage.error(
-      (formMode.value === 'create' ? '新增失败：' : '保存失败：')
-      + (error?.msg || error?.payload?.msg || error?.message || '未知错误')
-    )
+    // 失败时保留表单内容，仅提示错误；403 会明确写出所需权限标识。
+    ElMessage.error(writeErrorText(
+      formMode.value === 'create' ? '新增' : '保存',
+      error,
+      formMode.value === 'create' ? 'home:farmWork:add' : 'home:farmWork:update'
+    ))
   } finally {
     submitting.value = false
   }
@@ -1150,6 +1243,9 @@ function handleFormClosed() {
 const endingRowId = ref('')
 
 async function handleEndWork(row) {
+  // S14.53C-7C：结束作业 = DELETE /farmWork/{id}，写操作 fail-closed
+  // S14.59B：再校验后端权限标识 home:farmWork:delete
+  if (!canDelete.value) return ElMessage.warning('当前账号无权结束农田作业（需要 home:farmWork:delete 权限）')
   if (!row || typeof row !== 'object' || Array.isArray(row)) return
   const id = isEmptyId(row.id) ? '' : String(row.id)
   if (!id) {
@@ -1185,12 +1281,13 @@ async function handleEndWork(row) {
 
   endingRowId.value = id
   try {
-    await delFarmWork(id)
+    // S14.59B：统一走 services/api.js 封装（内部 remote.remoteFarmWorkDelete -> DELETE /farmWork/{id}）
+    await revokeTask(id)
     ElMessage.success('已结束该农田作业，列表已按后端最新状态刷新。')
     // 重新查询列表，状态显示完全以服务端为准；结束后记录仍在列表中展示为「已结束」。
     await getList()
   } catch (error) {
-    ElMessage.error('结束作业失败：' + (error?.msg || error?.payload?.msg || error?.message || '未知错误'))
+    ElMessage.error(writeErrorText('结束作业', error, 'home:farmWork:delete'))
   } finally {
     endingRowId.value = ''
   }
@@ -1206,6 +1303,8 @@ function openDetail(row) {
 }
 
 onMounted(() => {
+  // S14.53C-6C：受限角色（team_leader 范围未确认 / finance / 未识别）零请求
+  if (roleLimited.value) return
   getList()
   loadCrops()
 })

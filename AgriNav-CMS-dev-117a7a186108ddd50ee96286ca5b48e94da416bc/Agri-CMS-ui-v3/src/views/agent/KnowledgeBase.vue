@@ -12,6 +12,10 @@
       </template>
     </PageHeader>
 
+    <el-alert v-if="!canUseKnowledge" type="warning" :closable="false" show-icon class="mt-3"
+      title="当前账号没有可用的 CMS 角色权限"
+      description="知识库仅对管理员、片区负责人、财务人员开放；自学习队列与 AI 草稿仅对管理员开放。" />
+
     <el-alert v-if="loadError" type="error" :closable="false" show-icon class="mt-3" :title="loadError.message">
       <template #default><el-button size="small" @click="load">重试</el-button></template>
     </el-alert>
@@ -330,7 +334,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getKnowledge, searchKnowledge, getKnowledgeFaqs, getLearningQueue, generateLearningDrafts, approveLearningDraft, rejectLearningDraft } from '@/services/api'
-import { isAdminUser } from '@/stores/permission'
+import { isAdminUser, isSuperAdmin, isAdminRole, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -411,6 +415,12 @@ const learningStats = computed(() => {
  * 失败时清空列表并保留错误原因，不使用示例数据兜底。
  */
 async function loadLearning() {
+  // 非 admin 不请求 /learning/list（后端 admin-only，BE 侧无注解但按 PRD 口径前端收敛）
+  if (!draftEnabled) {
+    learning.value = []
+    learningError.value = null
+    return
+  }
   learningLoading.value = true
   learningError.value = null
   try {
@@ -437,6 +447,13 @@ const DRAFT_LIMIT_OPTIONS = [1] // S14.28G-2：单次生成数量暂时限制为
 const DRAFT_GUARD_KEY = 'learning_draft_guard'
 const DRAFT_TIMEOUT_MS = 180000 // 与 api.js 生成请求超时保持一致（不擅自延长）
 const draftEnabled = isAdminUser()
+
+// S14.53C-7B（FE-3）页面级门禁：
+// ① 知识切片/FAQ 检索属共享知识资源，admin / team_leader / finance 三类 CMS 角色均可浏览
+//   （对应 Agent 工具 T01/T08 等的知识读取能力），未知角色与角色未加载 fail-closed。
+// ② 自学习队列 /learning/list、AI 草稿、草稿审核为 admin 专属（后端 LearningController 仅
+//   放行 admin）；非 admin 不发起该请求，避免 403 噪音。draftEnabled 原有按钮门禁保持不变。
+const canUseKnowledge = computed(() => isAdminUser() || isTeamLeader() || isFinance())
 const draftLimit = ref(1)
 const draftLoading = ref(false)
 const draftNeedsVerify = ref(false)
@@ -777,6 +794,7 @@ async function load() {
 }
 
 async function doSearch() {
+  if (!canUseKnowledge.value) return ElMessage.warning('当前账号没有可用的 CMS 角色权限')
   if (!query.value.trim()) return ElMessage.warning('请输入要检索的问题')
   searching.value = true
   searched.value = true
@@ -813,6 +831,7 @@ async function loadFaqs() {
 }
 
 function refreshAll() {
+  if (!canUseKnowledge.value) return
   load()
   loadFaqs()
   loadLearning()
@@ -824,11 +843,13 @@ function openFaq(row) {
 }
 
 onMounted(() => {
-  load()
-  loadFaqs()
-  loadLearning()
-  restoreDraftGuardOnMount()
-  window.addEventListener('storage', handleDraftStorageEvent)
+  if (canUseKnowledge.value) {
+    load()
+    loadFaqs()
+    loadLearning()
+    restoreDraftGuardOnMount()
+    window.addEventListener('storage', handleDraftStorageEvent)
+  }
 })
 onBeforeUnmount(() => {
   window.removeEventListener('storage', handleDraftStorageEvent)

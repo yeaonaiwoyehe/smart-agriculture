@@ -5,19 +5,28 @@
       desc="农机档案与设备管理"
     >
       <template #actions>
-        <el-button :icon="Plus" @click="openCreate">新增农机</el-button>
+        <el-button v-if="!roleLimited" :icon="Plus" @click="openCreate">新增农机</el-button>
         <el-button :icon="Aim" @click="router.push('/monitor')">查看实时位置</el-button>
       </template>
     </PageHeader>
 
-    <el-alert v-if="baseError" type="error" :closable="false" show-icon class="mt-3" :title="baseError">
+    <!-- S14.53C-6C：角色数据范围提示。后端 /agriculturalMachinery/list 鉴权被注释且 Service 无
+         片区数据范围（全员全量），无法确认 team_leader 片区归属，按规则暂不展示；finance/未识别角色拒绝。 -->
+    <el-alert v-if="financeUser" class="mt-3" type="info" :closable="false" show-icon
+      title="当前角色为财务人员，农机与农机手管理暂不可用"
+      description="农机档案为非财务业务数据，按角色数据范围规则不加载、不展示。" />
+    <el-alert v-else-if="roleLimited" class="mt-3" type="info" :closable="false" show-icon
+      title="当前角色数据范围受限，农机与农机手管理暂不可用"
+      description="后端农机接口未提供片区数据范围，无法确认农机与片区归属，按规则不展示全量数据；待后端补齐片区数据范围后开放。" />
+
+    <el-alert v-if="!roleLimited && baseError" type="error" :closable="false" show-icon class="mt-3" :title="baseError">
       <template #default><el-button size="small" type="primary" @click="retryBase">重试</el-button></template>
     </el-alert>
-    <el-alert v-if="!baseError && machineTruncated" type="warning" :closable="false" show-icon class="mt-3"
+    <el-alert v-if="!roleLimited && !baseError && machineTruncated" type="warning" :closable="false" show-icon class="mt-3"
       title="农机数据未完整加载，统计仅基于已加载部分"
       :description="`后端总数 ${machineTotal} 台，已加载 ${allMachines.length} 台`" />
 
-    <div class="grid cols-2">
+    <div class="grid cols-2" v-if="!roleLimited">
       <StatCard label="农机总数" :value="baseError ? '—' : machineTotal" unit="台" icon="Van" foot="后端分页总数" />
       <StatCard label="已上架" :value="stats.listed" unit="台" icon="CircleCheck" tone="blue" foot="上架/下架为业务状态，不等同于在线" />
     </div>
@@ -69,7 +78,8 @@
       </template>
     </el-dialog>
 
-    <el-tabs v-model="tab" class="mt-3">
+    <!-- S14.53C-6C：档案/地图/类型字典三个页签仅管理员可见；受限角色不加载任何农机数据 -->
+    <el-tabs v-model="tab" class="mt-3" v-if="!roleLimited">
       <el-tab-pane label="农机档案" name="machines">
         <div class="filter-bar">
           <el-input
@@ -341,7 +351,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Picture, Plus, Refresh } from '@element-plus/icons-vue'
 import { listMachines, listLandsForMap, listRecentTrajectoriesByPhone, listMachineTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
 import { listCrops } from '@/api/crop'
-import { isAdminUser } from '@/stores/permission'
+import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -400,6 +410,13 @@ const resolvedAccounts = new Set()
  * convert_failed 为保留态（本页已无转换来源，正常不会出现，仅防御性展示）。 */
 
 const isAdmin = computed(() => isAdminUser())
+/* S14.53C-6C：三角色数据范围标志。
+ * 后端 POST /agriculturalMachinery/list 鉴权被注释、Service 无 LoginScope 数据范围（全员全量），
+ * 无法确认 team_leader 的片区归属——按规则不开放、不本地筛选伪造隔离；
+ * finance 及未识别角色拒绝加载农机数据。仅 admin 保留原功能。 */
+const tlUser = computed(() => !isAdmin.value && isTeamLeader())
+const financeUser = computed(() => isFinance())
+const roleLimited = computed(() => !isAdmin.value)
 const machineTypes = ref([])
 const typeRows = computed(() => machineTypes.value)
 const typeLoading = ref(false)
@@ -467,6 +484,8 @@ function resetMachineForm() {
   editingId.value = ''
 }
 async function loadTypes() {
+  // S14.53C-6C：受限角色不加载机型字典（非财务数据，页签已隐藏）
+  if (roleLimited.value) return
   typeLoading.value = true
   typeError.value = ''
   try {
@@ -549,6 +568,8 @@ async function handleDeleteType(row) {
 }
 
 async function loadCrops() {
+  // S14.53C-6C：受限角色不加载作物字典（仅服务新增/编辑表单，入口已隐藏）
+  if (roleLimited.value) return
   cropError.value = ''
   try {
     const res = await listCrops()
@@ -673,6 +694,15 @@ const formatTime = (v) => (typeof v === 'string' && v.includes('T') ? v.replace(
  * 地块边界仅服务地图页签，首次切入地图时经 listLandsForMap() 按需加载 1 次请求（≤200 条）。
  */
 async function loadBase() {
+  // S14.53C-6C：team_leader（后端无片区范围，无法确认归属）与 finance/未识别角色
+  // 不发起农机列表请求，页面显示“暂不可用”，不用全量数据伪装片区隔离
+  if (roleLimited.value) {
+    allMachines.value = []
+    machineTotal.value = 0
+    machineTruncated.value = false
+    baseError.value = ''
+    return
+  }
   loading.value = true
   baseError.value = ''
   try {
@@ -692,7 +722,7 @@ async function loadBase() {
 
 /* 地图页签按需加载：失败有独立提示与重试，不影响农机档案 */
 async function loadMapLands() {
-  if (mapLoading.value) return
+  if (roleLimited.value || mapLoading.value) return
   mapLoading.value = true
   mapError.value = ''
   try {

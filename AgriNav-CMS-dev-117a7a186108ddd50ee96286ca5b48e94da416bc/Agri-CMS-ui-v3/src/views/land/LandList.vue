@@ -5,20 +5,27 @@
       desc="地块信息与边界管理"
     >
       <template #actions>
-        <el-button :icon="Plus" @click="openCreate">新增地块</el-button>
-        <el-button :icon="Upload" @click="importVisible = true">导入地块</el-button>
-        <el-button type="primary" :icon="MagicStick" @click="agentVisible = true">地块 AI 助手</el-button>
+        <!-- S14.53C-6D：写操作后端依赖 field:square:*（sys_menu 未落地，非管理员必 403），按钮仅管理员可见 -->
+        <el-button v-if="adminUser" :icon="Plus" @click="openCreate">新增地块</el-button>
+        <el-button v-if="adminUser" :icon="Upload" @click="importVisible = true">导入地块</el-button>
+        <!-- 地块 AI 助手：finance/未识别角色整页不加载地块数据，入口一并关闭 -->
+        <el-button v-if="!blocked" type="primary" :icon="MagicStick" @click="agentVisible = true">地块 AI 助手</el-button>
       </template>
     </PageHeader>
+
+    <!-- S14.53C-6D：finance/未识别角色 fail-closed，零请求；地块数据非财务职责 -->
+    <el-alert v-if="blocked" type="info" :closable="false" show-icon class="mt-3"
+      title="地块管理暂不可用"
+      description="地块档案属于生产业务数据，不属于财务职责范围，当前角色不加载、不展示地块数据。" />
 
     <el-alert v-if="loadError || summaryError" type="error" :closable="false" show-icon class="mt-3" :title="loadError || summaryError">
       <template #default><el-button size="small" type="primary" @click="loadLands">重试</el-button></template>
     </el-alert>
 
-    <el-alert v-if="summary?.demoCount" type="info" :closable="false" show-icon class="mt-3"
+    <el-alert v-if="!blocked && summary?.demoCount" type="info" :closable="false" show-icon class="mt-3"
       :title="`当前账号含 ${summary.demoCount.toLocaleString('zh-CN')} 块模拟地块，作物、等级、单价和状态用于演示。`" />
 
-    <div class="grid cols-4">
+    <div v-if="!blocked" class="grid cols-4">
       <StatCard label="地块总数" :value="summary?.total ?? '—'" unit="块" icon="MapLocation" foot="当前账号可见地块" />
       <StatCard label="总面积" :value="summary?.area.toFixed(1) ?? '—'" unit="亩" icon="DataLine" foot="当前账号可见地块" />
       <StatCard label="一地一码覆盖率"
@@ -28,7 +35,7 @@
         unit="块" icon="Warning" tone="amber" :foot="summary?.demoCount ? '按模拟作业状态统计' : '暂无地块作业状态'" />
     </div>
 
-    <div class="filter-bar mt-3">
+    <div v-if="!blocked" class="filter-bar mt-3">
       <el-input v-model="keyword" placeholder="搜索名称 / 编码 / 地址" clearable style="width: 242px" />
       <el-select v-model="district" placeholder="片区" style="width: 118px">
         <el-option label="全部" value="" />
@@ -40,7 +47,7 @@
       <el-button :disabled="selectedRows.length !== 2" @click="batchMerge">合并</el-button>
     </div>
 
-    <div class="land-grid">
+    <div v-if="!blocked" class="land-grid">
       <PanelCard title="地块分布" sub="独立加载最多 200 条可用边界，点击可聚焦边界">
         <template #extra><span class="tag green">{{ mapLands.length }} 块</span></template>
         <div v-loading="mapLoading">
@@ -87,9 +94,10 @@
           <el-table-column label="面积（亩）" width="77" align="right">
             <template #default="{ row }"><span class="num ledger-number">{{ row.area === null ? '—' : row.area.toFixed(3) }}</span></template>
           </el-table-column>
-          <el-table-column label="分组" min-width="76" show-overflow-tooltip>
+          <el-table-column label="分组归属" min-width="132">
             <template #default="{ row }">
-              <div class="sub-cell">{{ groupLabel(row) }}</div>
+              <div class="sub-cell">行政村：{{ villageGroupLabel(row) }}</div>
+              <div class="sub-cell">片区：{{ regionGroupLabel(row) }}</div>
             </template>
           </el-table-column>
           <el-table-column label="等级" width="48">
@@ -108,8 +116,9 @@
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
               <el-button link type="primary" size="small" @click.stop="openBoundary(row)">边界</el-button>
-              <el-button link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" size="small" @click.stop="removeLandRow(row)">删除</el-button>
+              <!-- 写操作 field:square:update/delete 未在 sys_menu 落地，非管理员必 403，按钮仅管理员可见 -->
+              <el-button v-if="adminUser" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
+              <el-button v-if="adminUser" link type="danger" size="small" @click.stop="removeLandRow(row)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -125,7 +134,12 @@
     </div>
 
     <div ref="groupsAnchor" aria-hidden="true"></div>
-    <PanelCard class="mt-3" title="地块分组统计" sub="GET /landPlot/groups · 仅统计当前账号名下未删除地块">
+    <PanelCard
+      v-if="!blocked"
+      class="mt-3"
+      title="地块分组统计"
+      sub="GET /landPlot/groups · 仅统计当前账号创建（create_by=当前账号）且未删除的地块"
+    >
       <template #extra>
         <el-select v-model="groupType" size="small" style="width: 118px" @change="loadGroups">
           <el-option label="行政村" value="VILLAGE" />
@@ -142,23 +156,51 @@
         title="分组功能尚未初始化"
         description="后端 land_plot_group / land_plot_group_assignment 表不存在，需先应用 database/land_plot_grouping_ddl.sql。" />
       <div v-else v-loading="groupsLoading">
+        <!-- 字典为空不是接口故障：未分组行仍来自真实统计，继续展示 -->
+        <el-alert
+          v-if="!groupsLoading && !dictGroups.length"
+          class="mb-2"
+          type="info"
+          :closable="false"
+          show-icon
+          :title="`尚未建立${groupTypeLabel}分组`"
+          :description="`后端 ${groupType} 字典当前没有任何记录，因此${groupTypeLabel}类分组暂无明细行；下方“未分组”仍为后端实时统计结果。本阶段只读，未接入创建分组入口。`"
+        />
+
+        <p v-if="groups.length && !groupsLoading" class="hint" style="font-size: 11.5px; margin: 0 0 8px">
+          {{ groupTypeLabel }}分组 {{ dictGroups.length }} 个 ·
+          未分组地块 {{ ungroupedRow && ungroupedRow.plotCount !== null ? ungroupedRow.plotCount : '—' }} 块
+        </p>
+
         <el-table v-if="groups.length" :data="groups" size="small" style="width: 100%">
-          <el-table-column prop="groupName" label="分组名称" min-width="150" />
-          <el-table-column label="分组编号" min-width="140">
-            <template #default="{ row }"><span class="mono">{{ row.groupCode || '—' }}</span></template>
+          <el-table-column label="分组名称" min-width="150">
+            <template #default="{ row }">
+              <span :class="row.groupCode ? 'cell-main' : 'hint'">{{ row.groupName }}</span>
+            </template>
           </el-table-column>
-          <el-table-column label="地块数" width="100" align="right">
+          <el-table-column label="分组编号" min-width="150">
+            <template #default="{ row }">
+              <span class="mono">{{ row.groupCode || '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="地块数" width="96" align="right">
             <template #default="{ row }"><span class="num">{{ row.plotCount === null ? '—' : row.plotCount }}</span></template>
           </el-table-column>
-          <el-table-column label="总面积" width="120" align="right">
+          <el-table-column label="面积（后端原值）" width="160" align="right">
             <template #default="{ row }"><span class="num">{{ row.totalArea === null ? '—' : row.totalArea }}</span></template>
           </el-table-column>
         </el-table>
-        <el-empty v-else-if="!groupsLoading" description="后端未返回分组数据" />
+        <el-empty v-else-if="!groupsLoading" :description="`后端未返回${groupTypeLabel}统计行（含未分组）`" />
       </div>
+
       <p class="hint" style="font-size: 11.5px; margin: 8px 0 0">
-        分组的创建与批量归组接口（POST /landPlot/groups、PUT /landPlot/groups/assignment）依赖 field:square:update，
-        该权限未在系统菜单中落地，非管理员无法授权，本轮暂不接入写操作。
+        统计口径：仅统计当前账号创建（create_by=当前账号）且未删除的地块，与“地块台账 / 看板”的数据权限口径不同，
+        两者数量不保证一致；行政村与片区各自独立统计，切换后“未分组”数量可能不同。
+      </p>
+      <p class="hint" style="font-size: 11.5px; margin: 4px 0 0">
+        “面积”为后端 SUM(land_area) 原值，单位尚未经后端确认，本页不标注单位、不做换算、不做四舍五入。
+        分组创建与批量归组接口（POST /landPlot/groups、PUT /landPlot/groups/assignment）依赖 field:square:update
+        且未在系统菜单落地，本阶段不接入任何写操作。
       </p>
     </PanelCard>
 
@@ -192,7 +234,7 @@
         <div class="detail-head">
           <div style="min-width: 0">
             <div class="detail-title">{{ detail.name }}</div>
-            <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.village || '—' }} · 当前版本 {{ detail.version || '—' }}</div>
+            <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.address || '地址未填写' }} · {{ detail.village || '—' }} · 当前版本 {{ detail.version || '—' }}</div>
             <div v-if="detailLoading" class="hint" role="status">补充信息加载中…</div>
           </div>
           <StatusTag v-if="detail.status" :status="detail.status" />
@@ -269,30 +311,35 @@
               <el-table-column prop="createdAt" label="合并时间" min-width="150" />
             </el-table>
             <el-timeline>
-              <el-timeline-item v-for="h in detail.history" :key="h.version" :timestamp="h.at" placement="top">
+              <el-timeline-item v-for="h in (detail.history || [])" :key="h.version" :timestamp="h.at" placement="top">
                 <div class="strong" style="font-size: 12.5px">{{ h.version }} · {{ h.user }}</div>
                 <div class="hint" style="font-size: 11.5px">{{ h.note }}</div>
               </el-timeline-item>
             </el-timeline>
-            <div v-if="!mergeHistoryLoading && !mergeHistoryError && !mergeHistory.length && !detail.history.length" class="empty">
-              暂无历史记录
+            <div v-if="!mergeHistoryLoading && !mergeHistoryError && !mergeHistory.length && !(detail.history || []).length" class="empty" style="line-height: 1.9; text-align: left">
+              暂无可展示的版本记录。GET /landPlot/history 返回的是已删除地块列表（非版本历史），GET /landPlot/remeasure 依赖 Elasticsearch（当前不可用），均未接入。
             </div>
           </el-tab-pane>
           <el-tab-pane label="作业记录" name="orders" lazy>
-            <el-alert v-if="landOrdersError" :title="landOrdersError" :closable="false" type="error" show-icon />
-            <div v-else-if="landOrdersLoading" class="empty" role="status">作业记录加载中…</div>
-            <el-table v-else-if="landOrders.length" :data="landOrders" size="small">
-              <el-table-column prop="id" label="作业单号" width="132" />
-              <el-table-column label="作业面积" width="86">
-                <template #default="{ row }"><span class="num">{{ row.effectiveArea == null ? '—' : row.effectiveArea + ' 亩' }}</span></template>
-              </el-table-column>
-              <el-table-column label="状态" width="76">
-                <template #default="{ row }"><StatusTag :status="row.status" /></template>
-              </el-table-column>
-            </el-table>
-            <div v-else class="empty">该地块暂无作业记录</div>
-            <el-pagination v-if="landOrdersTotal > landOrdersPageSize" v-model:current-page="landOrdersPage"
-              :page-size="landOrdersPageSize" :total="landOrdersTotal" layout="prev, pager, next" small />
+            <!-- S14.53C-6D：作业记录数据源无片区数据范围，仅管理员加载；team_leader 显示明确暂不可用 -->
+            <template v-if="adminUser">
+              <el-alert v-if="landOrdersError" :title="landOrdersError" :closable="false" type="error" show-icon />
+              <div v-else-if="landOrdersLoading" class="empty" role="status">作业记录加载中…</div>
+              <el-table v-else-if="landOrders.length" :data="landOrders" size="small">
+                <el-table-column prop="id" label="作业单号" width="132" />
+                <el-table-column label="作业面积" width="86">
+                  <template #default="{ row }"><span class="num">{{ row.effectiveArea == null ? '—' : row.effectiveArea + ' 亩' }}</span></template>
+                </el-table-column>
+                <el-table-column prop="operatorName" label="农机手" min-width="76" />
+                <el-table-column label="状态" width="76">
+                  <template #default="{ row }"><StatusTag :status="row.status" /></template>
+                </el-table-column>
+              </el-table>
+              <div v-else class="empty">该地块暂无作业记录</div>
+              <el-pagination v-if="landOrdersTotal > landOrdersPageSize" v-model:current-page="landOrdersPage"
+                :page-size="landOrdersPageSize" :total="landOrdersTotal" layout="prev, pager, next" small />
+            </template>
+            <div v-else class="empty">作业记录暂不可用：数据源接口未提供片区数据范围，无法确认记录归属，不加载展示。</div>
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -376,7 +423,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, InfoFilled, MagicStick, Picture, Plus, Upload } from '@element-plus/icons-vue'
 import AddressCascade from '@/components/AddressCascade.vue'
@@ -395,6 +442,8 @@ import {
   listLandGroups,
   listLandGroupAssignments
 } from '@/services/api'
+// S14.53C-6D：三角色数据范围收敛
+import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -424,6 +473,22 @@ let pageRequest = 0
 let summaryRequest = 0
 let filterTimer
 const selectedLandId = ref('')
+
+/* ---------- S14.53C-6D：三角色数据范围收敛 ----------
+ * 后端源码核实（本轮只读审计）：
+ *  - 地块列表/台账/地图（/landPlot、/landPlot/ledger*）：team_leader 按 deptId 片区过滤 ✓，
+ *    finance 被并入全量分支（BE-13，后端待修复）→ finance 前端 fail-closed 零请求。
+ *  - 农机与有效轨迹（作业记录数据源）无片区数据范围 → 仅管理员加载。
+ *  - 边界检查 /landPlot/boundary/check：后端 access.canRead 归属校验（403）✓，对 TL 可用。
+ *  - 分组统计 /landPlot/groups：按 create_by 本人 ✓。
+ * 未识别角色与 finance 同口径拒绝（fail-closed）。
+ */
+const adminUser = computed(() => isAdminUser())
+const tlUser = computed(() => isTeamLeader())
+// blocked：完全拒绝加载与展示（finance + 未识别角色）
+const blocked = computed(() => !adminUser.value && !tlUser.value)
+
+// 地块拆分/合并（develop 新增功能）
 const selectedRows = ref([])
 const splitTarget = ref(null)
 const mergeTargets = ref(null)
@@ -468,6 +533,12 @@ const groupsLoading = ref(true)
 const groupsError = ref('')
 const groupsAvailable = ref(true)
 const detailGroupText = ref('—')
+const groupTypeLabel = computed(() => (groupType.value === 'REGION' ? '片区' : '行政村'))
+// S14.54B：字典行（有编号）与“未分组”合成行（groupCode 为 null）分开判断。
+// 字典为空只代表尚未建立分组，不是接口故障；未分组行仍来自后端真实统计，需继续展示。
+const dictGroups = computed(() => groups.value.filter((g) => !!g.groupCode))
+// 后端固定返回一行 groupCode=null 的“未分组”合成行；仅供概览展示，数值原样使用
+const ungroupedRow = computed(() => groups.value.find((g) => !g.groupCode) || null)
 
 const boundaryVisible = ref(false)
 const boundaryLoading = ref(false)
@@ -476,6 +547,7 @@ const boundaryResult = ref(null)
 const boundaryForm = reactive({ plotId: '', landName: '', longitude: '', latitude: '' })
 
 async function loadGroups() {
+  if (blocked.value) return // S14.53C-6D：finance/未识别角色零请求
   groupsObserver?.disconnect()
   const request = ++groupsRequest
   groupsLoading.value = true
@@ -661,20 +733,25 @@ async function removeLandRow(row) {
 }
 
 /* 列表分组列：仅对当前页地块（pageSize=8，远小于后端 1000 上限）批量查真实归属。
- * GET /landPlot/groups/assignments 只返回已归组记录，未返回即“未分组”；失败显示“—”并提示，不推测。 */
-const groupNameById = ref(new Map())
+ * GET /landPlot/groups/assignments 只返回已归组记录，未返回即“未分组”；失败显示“—”并提示，不推测。
+ * S14.54B：该接口不按 group_type 过滤，同一地块可能同时返回行政村与片区两条记录；
+ * 因此按 groupType 分别落两张 Map，禁止再用单张 Map.set 让后到的一条随机覆盖前一条。 */
+const villageNameById = ref(new Map())
+const regionNameById = ref(new Map())
 const groupMapLoading = ref(false)
 const groupMapError = ref('')
 
 async function loadPageGroupNames(rows) {
   const ids = (rows || []).map((r) => r.id).filter(Boolean)
   if (!ids.length) {
-    groupNameById.value = new Map()
+    villageNameById.value = new Map()
+    regionNameById.value = new Map()
     groupMapError.value = ''
     return
   }
   if (ids.length > 1000) {
-    groupNameById.value = new Map()
+    villageNameById.value = new Map()
+    regionNameById.value = new Map()
     groupMapError.value = '当前页地块数超过 1000，无法查询分组'
     return
   }
@@ -682,11 +759,18 @@ async function loadPageGroupNames(rows) {
   groupMapError.value = ''
   try {
     const list = await listLandGroupAssignments(ids)
-    const map = new Map()
-    for (const item of list) map.set(String(item.plotId), item.groupName || '')
-    groupNameById.value = map
+    const villageMap = new Map()
+    const regionMap = new Map()
+    for (const item of list) {
+      const id = String(item.plotId)
+      if (item.groupType === 'VILLAGE') villageMap.set(id, item.groupName || '')
+      else if (item.groupType === 'REGION') regionMap.set(id, item.groupName || '')
+    }
+    villageNameById.value = villageMap
+    regionNameById.value = regionMap
   } catch (e) {
-    groupNameById.value = new Map()
+    villageNameById.value = new Map()
+    regionNameById.value = new Map()
     groupMapError.value = e?.message || '未知错误'
   } finally {
     groupMapLoading.value = false
@@ -695,10 +779,16 @@ async function loadPageGroupNames(rows) {
 
 watch(lands, (rows) => { loadPageGroupNames(rows) }, { immediate: true })
 
-function groupLabel(row) {
+function villageGroupLabel(row) {
   if (groupMapLoading.value) return '…'
   if (groupMapError.value) return '—'
-  return groupNameById.value.get(String(row.id)) || '未分组'
+  return villageNameById.value.get(String(row.id)) || '未分组'
+}
+
+function regionGroupLabel(row) {
+  if (groupMapLoading.value) return '…'
+  if (groupMapError.value) return '—'
+  return regionNameById.value.get(String(row.id)) || '未分组'
 }
 
 function isValidMapPoint(point) {
@@ -716,6 +806,7 @@ function hasRenderableBoundary(land) {
 }
 
 async function loadMapLands() {
+  if (blocked.value) return // S14.53C-6D：finance/未识别角色零请求
   const request = ++mapRequest
   mapLoading.value = true
   mapError.value = ''
@@ -734,6 +825,7 @@ async function loadMapLands() {
 }
 
 async function loadLandPage() {
+  if (blocked.value) return // S14.53C-6D：finance/未识别角色零请求
   const request = ++pageRequest
   loading.value = true
   loadError.value = ''
@@ -763,6 +855,7 @@ async function loadLandPage() {
 }
 
 async function loadLandSummary() {
+  if (blocked.value) return // S14.53C-6D：finance/未识别角色零请求
   const request = ++summaryRequest
   summaryError.value = ''
   try {
@@ -782,6 +875,7 @@ function loadLands() {
 }
 
 onMounted(() => {
+  if (blocked.value) return // S14.53C-6D：finance/未识别角色不发起任何地块请求
   loadLands()
   if (typeof IntersectionObserver === 'undefined' || !groupsAnchor.value) {
     loadGroups()
@@ -861,7 +955,12 @@ async function openDetail(row) {
       demo: row.demo
     }
   } catch (e) {
-    if (request === detailRequest) ElMessage.warning(`补充信息加载失败：${e.message}`)
+    // fail-closed：详情主请求失败即清空，不展示半份数据（保留 HEAD 语义）
+    if (request === detailRequest) {
+      detail.value = null
+      landOrders.value = []
+      ElMessage.error(`地块详情加载失败：${e.message}`)
+    }
   } finally {
     if (request === detailRequest) detailLoading.value = false
   }
