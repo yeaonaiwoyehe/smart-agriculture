@@ -958,16 +958,6 @@ export async function createPriceRule(rule = {}) {
 
 /* ================= 报表（B-13/B-14 主报表） ================= */
 export async function getReport(dimension = 'week', range, filters = {}) {
-  if (!USE_REAL) {
-    await wait(350)
-    const role = scope()
-    const report = clone(db.reportData)
-    if (role.district) {
-      report.district = report.district.filter((d) => d.name === role.district)
-      report.operator = report.operator.filter((o) => o.district === role.district)
-    }
-    return { ...report, dimension, scope: '演示数据', source: 'demo', hasData: true, warnings: [] }
-  }
   const params = { dimension }
   if (range?.length === 2) {
     params.start = range[0]

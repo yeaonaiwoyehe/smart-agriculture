@@ -41,7 +41,7 @@
       <span class="filter-hint grow">共 {{ filtered.length }} 单 · 已驳回复核 {{ filtered.filter((w) => reviewFor(w.id)?.status === 2 || reviewFor(w.id)?.status === 4).length }} 单 · 面积来自后端有效轨迹</span>
     </div>
 
-    <PanelCard title="作业单核算列表" sub="差异率 =（GPS 面积 − 有效面积）/ GPS 面积 · 点击单号查看轨迹回放">
+    <PanelCard title="作业单核算列表" sub="差异率 =（上报面积 − GPS 实际面积）÷ 上报面积 × 100% · 点击单号查看轨迹回放">
       <template #extra><span class="tag no-dot gray">按开始时间倒序</span></template>
       <div v-if="loadError" class="list-state">
         <el-empty :description="loadError.message">
