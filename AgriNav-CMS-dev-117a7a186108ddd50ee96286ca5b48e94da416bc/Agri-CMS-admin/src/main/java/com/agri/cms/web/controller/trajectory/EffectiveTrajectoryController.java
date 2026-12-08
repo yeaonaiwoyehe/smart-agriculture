@@ -102,6 +102,21 @@ public class EffectiveTrajectoryController extends BaseController {
         return ajaxResult;
     }
 
+    @GetMapping("/byPlot")
+    @Operation(summary = "分页查询当前用户在指定地块的作业记录")
+    @PreAuthorize("@ss.hasPermi('trajectory:effective:search')")
+    public AjaxResult listPlotWorkOrders(@RequestParam long plotId,
+                                       @RequestParam(defaultValue = "1") int pageNum,
+                                       @RequestParam(defaultValue = "20") int pageSize) {
+        if (plotId <= 0 || pageNum <= 0 || pageSize <= 0 || pageSize > 100) {
+            return AjaxResult.error("地块编号或分页参数无效");
+        }
+        var login = getLoginUser();
+        var page = trajectoryPointsService.listPlotWorkOrders(plotId, login.getUsername(),
+                login.getUser().getNickName(), pageNum, pageSize);
+        return success(page.getRecords()).put("total", page.getTotal());
+    }
+
     /**
      * 生成轨迹
      *

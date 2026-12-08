@@ -187,6 +187,11 @@ export async function getLand(id) {
   return landFromBackend(land, 0)
 }
 
+export async function getPlotWorkOrders(plotId, pageNum, pageSize) {
+  const { list, total } = pageOf(await remote.remotePlotWorkOrders({ plotId, pageNum, pageSize }))
+  return { rows: list, total }
+}
+
 export async function getLandLedgerPage(params) {
   const { list, total } = pageOf(await remote.remoteLandLedger(params))
   if (!Number.isSafeInteger(total) || total < 0) throw new Error('地块台账接口缺少有效的分页总数')
@@ -332,8 +337,16 @@ export async function restoreLand(id) {
 }
 
 /* 拆分 / 合并：后端 LandPlotController 无对应端点，属“后端待补充”，见 S4 报告第 5 节 */
-export async function splitLand(id, parts = 2) {
-  throw new Error('地块拆分：后端待补充（缺少拆分接口）')
+export async function getLandSplitSource(id) {
+  const source = unwrapData(await remote.remoteLandSplitSource(id))
+  return { ...source, geometry: JSON.parse(source.geometry) }
+}
+export async function previewLandSplit(id, line) {
+  const preview = unwrapData(await remote.remoteLandSplitPreview(id, line))
+  return { ...preview, parts: preview.parts.map(part => ({ ...part, geometry: JSON.parse(part.geometry) })) }
+}
+export async function splitLand(id, line) {
+  return unwrapData(await remote.remoteLandSplit(id, line))
 }
 export async function mergeLands(ids = []) {
   throw new Error('地块合并：后端待补充（缺少合并接口）')
