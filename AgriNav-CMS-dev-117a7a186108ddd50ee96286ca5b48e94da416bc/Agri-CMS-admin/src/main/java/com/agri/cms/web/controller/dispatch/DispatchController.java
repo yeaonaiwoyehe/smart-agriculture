@@ -62,6 +62,7 @@ public class DispatchController extends BaseController {
 
     @Operation(summary = "派单列表")
     @GetMapping("/list")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,operator')")
     public TableDataInfo list(WorkDispatch query) {
         startPage();
         List<WorkDispatch> list = dispatchService.selectList(query);
@@ -70,12 +71,14 @@ public class DispatchController extends BaseController {
 
     @Operation(summary = "派单详情")
     @GetMapping("/{id}")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,operator')")
     public AjaxResult getInfo(@PathVariable Long id) {
         return success(dispatchService.selectById(id));
     }
 
     @Operation(summary = "机手接单")
     @PutMapping("/{id}/accept")
+    @PreAuthorize("@ss.hasRole('operator')")
     public AjaxResult accept(@PathVariable Long id) {
         dispatchService.accept(id, String.valueOf(getUserId()));
         return success();
@@ -83,6 +86,7 @@ public class DispatchController extends BaseController {
 
     @Operation(summary = "完成派单")
     @PutMapping("/{id}/complete")
+    @PreAuthorize("@ss.hasRole('operator')")
     public AjaxResult complete(@PathVariable Long id) {
         dispatchService.complete(id, String.valueOf(getUserId()));
         return success();
@@ -98,6 +102,7 @@ public class DispatchController extends BaseController {
 
     @Operation(summary = "手动刷新超时标记")
     @PostMapping("/timeout")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
     public AjaxResult markTimeout() {
         int count = dispatchService.markTimeout();
         return AjaxResult.success("已标记超时派单 " + count + " 条", count);
@@ -105,6 +110,7 @@ public class DispatchController extends BaseController {
 
     @Operation(summary = "完成率统计")
     @GetMapping("/stats")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,operator')")
     public AjaxResult stats() {
         return success(dispatchService.completionStats());
     }

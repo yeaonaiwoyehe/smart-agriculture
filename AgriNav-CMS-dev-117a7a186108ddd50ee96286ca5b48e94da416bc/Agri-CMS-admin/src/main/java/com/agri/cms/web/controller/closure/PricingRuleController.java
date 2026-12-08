@@ -28,6 +28,7 @@ public class PricingRuleController extends BaseController {
 
     @Operation(summary = "查询单价规则列表")
     @GetMapping("/list")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,finance')")
     public TableDataInfo list(PricingRule query) {
         startPage();
         List<PricingRule> list = pricingRuleService.selectList(query);
@@ -36,13 +37,14 @@ public class PricingRuleController extends BaseController {
 
     @Operation(summary = "查询单价规则详情")
     @GetMapping("/{id}")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,finance')")
     public AjaxResult getInfo(@PathVariable Long id) {
         return success(pricingRuleService.selectById(id));
     }
 
     @Operation(summary = "新增单价规则")
     @PostMapping
-    @PreAuthorize("@ss.hasPermi('agri:pricingRule:add')")
+    @PreAuthorize("@ss.hasRole('admin')")
     public AjaxResult add(@RequestBody PricingRule rule) {
         pricingRuleService.insert(rule, getUsername());
         return success();
@@ -50,7 +52,7 @@ public class PricingRuleController extends BaseController {
 
     @Operation(summary = "修改单价规则")
     @PutMapping
-    @PreAuthorize("@ss.hasPermi('agri:pricingRule:edit')")
+    @PreAuthorize("@ss.hasRole('admin')")
     public AjaxResult edit(@RequestBody PricingRule rule) {
         pricingRuleService.update(rule, getUsername());
         return success();
@@ -58,7 +60,7 @@ public class PricingRuleController extends BaseController {
 
     @Operation(summary = "删除单价规则")
     @DeleteMapping("/{ids}")
-    @PreAuthorize("@ss.hasPermi('agri:pricingRule:remove')")
+    @PreAuthorize("@ss.hasRole('admin')")
     public AjaxResult remove(@PathVariable Long[] ids) {
         pricingRuleService.deleteByIds(ids);
         return success();

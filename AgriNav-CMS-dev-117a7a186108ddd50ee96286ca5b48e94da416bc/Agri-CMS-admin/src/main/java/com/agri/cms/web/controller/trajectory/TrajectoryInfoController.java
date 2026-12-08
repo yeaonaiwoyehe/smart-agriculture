@@ -1,10 +1,12 @@
 package com.agri.cms.web.controller.trajectory;
 
-import com.agri.cms.common.annotation.Anonymous;
 import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.common.core.domain.model.LoginUser;
+import com.agri.cms.common.exception.ServiceException;
+import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.system.domain.TrajectoryInfo;
+import com.agri.cms.system.service.DataScopeService;
 import com.agri.cms.system.service.SearchEngineService;
 import com.agri.cms.system.service.TrajectoryInfoService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,6 +32,9 @@ public class TrajectoryInfoController extends BaseController {
 
     @Resource
     private SearchEngineService searchEngineService;
+
+    @Autowired
+    private DataScopeService dataScopeService;
 
     /**
      * 根据轨迹信息上传轨迹信息
@@ -63,7 +68,8 @@ public class TrajectoryInfoController extends BaseController {
      * @since 2024/9/26
      */
     @Operation(summary = "生成轨迹id")
-    @GetMapping("/create")
+    @PostMapping("/create")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance,operator')")
     public AjaxResult createTrajectoryId(String phoneNumber) {
         AjaxResult result = AjaxResult.success();
         //生成轨迹id
@@ -79,9 +85,31 @@ public class TrajectoryInfoController extends BaseController {
     }
 
     @GetMapping("/picture")
-    @Anonymous
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance,operator')")
     public AjaxResult getTrajectoryPictures(String phoneNumber, LocalDateTime startTime, LocalDateTime endTime) {
+        // 去掉匿名访问，按角色校验手机号所有权，防止匿名枚举任意手机号轨迹图片
+        assertCanReadPhone(phoneNumber);
         return success(searchEngineService.findByClientIdAndTimeRange(phoneNumber, startTime, endTime));
+    }
+
+    /**
+     * 手机号读取范围：全量角色放行；队长限本片区手机号；其余角色仅本人手机号。
+     */
+    private void assertCanReadPhone(String phoneNumber) {
+        LoginScope scope = LoginScope.current();
+        if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isTeamLeader()) {
+            if (dataScopeService.listPhonesByDept(scope.getDeptId()).contains(phoneNumber)) {
+                return;
+            }
+            throw new ServiceException("无权查看其他片区的轨迹图片", 403);
+        }
+        String currentPhone = getLoginUser().getUser().getPhonenumber();
+        if (!currentPhone.equals(phoneNumber)) {
+            throw new ServiceException("无权查看他人的轨迹图片", 403);
+        }
     }
 
 }
