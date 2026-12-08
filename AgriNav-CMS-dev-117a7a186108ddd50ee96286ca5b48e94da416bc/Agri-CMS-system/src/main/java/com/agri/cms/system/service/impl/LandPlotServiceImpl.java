@@ -8,6 +8,7 @@ import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.common.core.redis.RedisCache;
 import com.agri.cms.common.exception.LandPlotException;
 import com.agri.cms.common.utils.SecurityUtils;
+import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.common.utils.StringUtils;
 import com.agri.cms.common.utils.file.FileUploadUtils;
 import com.agri.cms.system.domain.dto.AddressAreaDTO;
@@ -97,9 +98,16 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     @Override
     @Transactional
     public List<LandPlot> getLandPlotByCreatorName(Long userId, Long current, Long size) {
+        LoginScope scope = LoginScope.current();
         LambdaQueryWrapper<LandPlot> plotQueryWrapper = new LambdaQueryWrapper<>();
         plotQueryWrapper.eq(LandPlot::getIsDeleted, Constants.NOT_DELETED);
-        plotQueryWrapper.eq(LandPlot::getCreateBy, String.valueOf(userId));
+        if (scope.isFullScope() || scope.isFinance()) {
+            // 全量角色：不加归属条件
+        } else if (scope.isTeamLeader()) {
+            plotQueryWrapper.eq(LandPlot::getDeptId, scope.getDeptId());
+        } else {
+            plotQueryWrapper.eq(LandPlot::getCreateBy, String.valueOf(userId));
+        }
         // 降序
         plotQueryWrapper.orderByDesc(LandPlot::getCreateTime);
         return list(new Page<>(current, size), plotQueryWrapper);
@@ -107,14 +115,20 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
 
     @Override
     public IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district) {
+        LoginScope scope = LoginScope.current();
+        boolean fullScope = scope.isFullScope() || scope.isFinance();
+        Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
         return landPlotMapper.selectLedgerPage(new Page<>(current, size), userId.toString(), keyword, district,
-                importMapper.hasCodeTable(), landPlotMapper.hasDemoProfiles());
+                importMapper.hasCodeTable(), landPlotMapper.hasDemoProfiles(), fullScope, deptId);
     }
 
     @Override
     public List<LandLedgerDistrict> summarizeLedger(Long userId) {
+        LoginScope scope = LoginScope.current();
+        boolean fullScope = scope.isFullScope() || scope.isFinance();
+        Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
         return landPlotMapper.summarizeLedger(userId.toString(), importMapper.hasCodeTable(),
-                landPlotMapper.hasDemoProfiles());
+                landPlotMapper.hasDemoProfiles(), fullScope, deptId);
     }
 
     @Override
@@ -162,7 +176,8 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
             landPlot.setBoundary(new Polygon(landPlotVO.getBoundary()));
             landPlot.setCenterPoint(new org.postgis.Point(landPlotVO.getCenterPoint()));
             landPlot.setIsDeleted(Constants.NOT_DELETED);
-            landPlot.setCreateBy(SecurityUtils.getUserId().toString());
+                        landPlot.setCreateBy(SecurityUtils.getUserId().toString());
+            landPlot.setDeptId(SecurityUtils.getDeptId());
             landPlot.setUpdateBy(SecurityUtils.getUserId().toString());
             landPlot.setUpdateTime(LocalDateTime.now());
             landPlot.setCreateTime(LocalDateTime.now());

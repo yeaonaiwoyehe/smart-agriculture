@@ -52,6 +52,9 @@ public class LandPlot {
     private String ownerName;
     private String ownerPhone;
 
+    /** 所属片区部门 ID（sys_dept.dept_id），未划分片区为 NULL */
+    private Long deptId;
+
     public LandPlot() {
     }
 
@@ -202,5 +205,13 @@ public class LandPlot {
 
     public void setOwnerPhone(String ownerPhone) {
         this.ownerPhone = ownerPhone;
+    }
+
+    public Long getDeptId() {
+        return deptId;
+    }
+
+    public void setDeptId(Long deptId) {
+        this.deptId = deptId;
     }
 }

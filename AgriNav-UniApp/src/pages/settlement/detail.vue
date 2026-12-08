@@ -8,6 +8,8 @@ import { SETTLEMENT_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatMoney } from '@/utils/format'
 import { goBack } from '@/utils/nav'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import { showDialog } from '@/utils/dialog'
+import SfDialog from '@/components/SfDialog.vue'
 
 const settlement = ref<Settlement | null>(null)
 const settlementId = ref('')
@@ -95,10 +97,11 @@ async function handleSubmitReview() {
     })
     hideLoading()
     activeItem.value = null
-    uni.showModal({
+    showDialog({
       title: '提交成功',
       content: `回执编号：${res.receiptNo}\n${res.message}`,
-      showCancel: false
+      showCancel: false,
+      confirmText: '好的'
     })
     await load(settlement.value.settlementId)
   } catch (e) {
@@ -284,6 +287,7 @@ async function handleSubmitReview() {
       </view>
       <text class="sheet-note">提交后结算单将进入复核状态，回执编号由业务系统生成。</text>
     </view>
+    <SfDialog />
   </view>
 </template>
 

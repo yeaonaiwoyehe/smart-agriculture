@@ -3,7 +3,7 @@ import { isMockEnabled } from '@/config'
 import { getCachedUser } from '@/utils/storage'
 import * as mockTask from '@/mock/task'
 import request from './request'
-import { fetchPlots } from './user'
+import { fetchPlots, fetchPlotById } from './user'
 
 export type TaskCounts = mockTask.TaskCounts
 
@@ -288,6 +288,24 @@ async function buildAllTasks(force = false): Promise<Task[]> {
     fetchMyClaims().catch(() => new Map<string, ClaimInfo>())
   ])
   const plotMap = new Map(plots.map((p) => [String(p.plotId), p]))
+
+  // 任务关联的地块可能不在列表首页（前 50 条），缺哪个按 ID 单独拉取
+  const neededPlotIds = new Set<string>()
+  works.forEach((w) => {
+    const pid = w.landPlotId?.[0]
+    if (pid) neededPlotIds.add(String(pid))
+  })
+  dispatches.forEach((d) => {
+    if (d.plotId) neededPlotIds.add(String(d.plotId))
+  })
+  const missingIds = [...neededPlotIds].filter((id) => !plotMap.has(id))
+  if (missingIds.length) {
+    const fetched = await Promise.all(missingIds.map((id) => fetchPlotById(id).catch(() => null)))
+    fetched.forEach((p) => {
+      if (p) plotMap.set(String(p.plotId), p)
+    })
+  }
+
   const workMap = new Map(works.map((w) => [w.id, w]))
 
   const tasks: Task[] = []

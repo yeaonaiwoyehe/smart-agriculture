@@ -30,26 +30,20 @@ function parseTime(value: unknown): number {
 }
 
 /**
- * 后端时间格式化：容器时区是 UTC，LocalDateTime 序列化后不带时区标记（如 2026-12-02T07:00:03），
- * 直接 new Date 会被当成本地时间，导致比实际多出 8 小时。这里按 UTC 解析后转本地展示。
+ * 后端时间统一转成本地展示时间。
+ * WorkOrderService 用 Asia/Shanghai 生成 LocalDateTime，序列化后不带时区标记，
+ * 因此无时区字符串必须按 +08:00 解析，不能按 UTC（否则开始时间会落到未来 8 小时）。
+ * 已带 Z / ±HH:mm 的时间则尊重原时区。
  */
 function fmtTime(value: unknown): string {
   if (!value) return ''
   const raw = String(value).trim()
   if (!raw) return ''
 
-  let date: Date
-  try {
-    if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw)) {
-      // 已带时区标记，交给 Date 直接解析
-      date = new Date(raw)
-    } else {
-      const iso = raw.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')
-      date = new Date(`${iso}Z`)
-    }
-  } catch {
-    return raw.replace('T', ' ').slice(0, 19)
-  }
+  const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw)
+  const normalized = raw.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')
+  const date = new Date(hasZone ? normalized : `${normalized}+08:00`)
+
   if (isNaN(date.getTime())) return raw.replace('T', ' ').slice(0, 19)
 
   const p = (n: number) => String(n).padStart(2, '0')
@@ -153,6 +147,7 @@ export async function fetchTrajectoryPlayback(
   pointCount: number
   startTime: string
   endTime: string
+  plotId: number
 }> {
   const res = await request<any>({
     url: '/trajectory/playback',
@@ -179,7 +174,8 @@ export async function fetchTrajectoryPlayback(
     points,
     pointCount: Number(data.pointCount ?? allRawPoints.length),
     startTime: fmtTime(data.startTime),
-    endTime: fmtTime(data.endTime)
+    endTime: fmtTime(data.endTime),
+    plotId: Number(tracks[0]?.plotId ?? 0)
   }
 }
 
@@ -202,26 +198,22 @@ export async function fetchTrajectoryAccounting(
   differenceMu: number
   warnings: string[]
 }> {
-  try {
-    const res = await request<any>({
-      url: '/trajectory/accounting',
-      method: 'GET',
-      query: { trajectoryId },
-      raw: true,
-      timeout: 30000
-    })
-    const data = res.data || {}
-    const calc = data.calculation || {}
-    return {
-      areaMu: Number(calc.effectiveAreaMu ?? 0),
-      widthCm: Number(data.widthCm ?? 0),
-      travelLengthMetres: Number(calc.travelLengthMetres ?? 0),
-      recordedAreaMu: Number(data.recordedAreaMu ?? 0),
-      differenceMu: Number(data.differenceFromRecordedAreaMu ?? 0),
-      warnings: Array.isArray(data.warnings) ? data.warnings : []
-    }
-  } catch {
-    return { areaMu: 0, widthCm: 0, travelLengthMetres: 0, recordedAreaMu: 0, differenceMu: 0, warnings: [] }
+  const res = await request<any>({
+    url: '/trajectory/accounting',
+    method: 'GET',
+    query: { trajectoryId },
+    raw: true,
+    timeout: 30000
+  })
+  const data = res.data || {}
+  const calc = data.calculation || {}
+  return {
+    areaMu: Number(calc.effectiveAreaMu ?? 0),
+    widthCm: Number(data.widthCm ?? 0),
+    travelLengthMetres: Number(calc.travelLengthMetres ?? 0),
+    recordedAreaMu: Number(data.recordedAreaMu ?? 0),
+    differenceMu: Number(data.differenceFromRecordedAreaMu ?? 0),
+    warnings: Array.isArray(data.warnings) ? data.warnings : []
   }
 }
 
@@ -241,8 +233,9 @@ function mapTrajectoryRow(
   const workTypeCode = String(r.workType ?? '').trim()
   const workTypeName = workTypeMap[workTypeCode] || workTypeCode || '--'
 
-  // 后端 trajectory_info.status：0=进行中 1=已完成；startTime/endTime 由轨迹链路决定
-  const status = mapRealStatus(r.status ?? (r.endTime ? 3 : 1))
+  // 后端 trajectory_info.status：0=进行中 1=已完成；有结束时间但面积未回填时仍是待核算
+  const fallbackStatus = !r.endTime ? 1 : r.area == null ? 2 : 3
+  const status = mapRealStatus(r.status ?? fallbackStatus)
 
   return {
     trajectoryInfoId: String(r.trajectoryInfoId ?? ''),
@@ -347,7 +340,13 @@ export async function fetchWorkHistory(): Promise<WorkOrder[]> {
   // workTypeMap key 统一为字符串
   const finalWorkTypeMap = workTypeMap
 
-  return rows.map((r) => mapTrajectoryRow(r, plotMap, finalWorkTypeMap))
+  return rows
+    .map((r) => mapTrajectoryRow(r, plotMap, finalWorkTypeMap))
+    .sort((a, b) => {
+      const ta = a.startTime ? new Date(a.startTime).getTime() : 0
+      const tb = b.startTime ? new Date(b.startTime).getTime() : 0
+      return tb - ta
+    })
 }
 
 /**
@@ -359,78 +358,85 @@ export async function fetchWorkHistory(): Promise<WorkOrder[]> {
  * 后端无独立查询 trajectory_info 的 REST（仅有 /trajectoryInfo POST 上传 / GET create 生成），
  * 因此详情数据完全由 playback + accounting 两条链路组装。
  */
-export async function fetchWorkDetail(trajectoryInfoId: string): Promise<WorkOrder> {
+function isPendingAccounting(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error || '')
+  return message.includes('尚无可核算') || message.includes('尚无已保存的有效轨迹')
+}
+
+export async function fetchWorkDetail(
+  trajectoryInfoId: string,
+  statusHint?: WorkStatus
+): Promise<WorkOrder> {
   if (isMockEnabled()) return mockWork.fetchWorkDetail(trajectoryInfoId)
 
-  const [playback, accounting] = await Promise.all([
-    fetchTrajectoryPlayback(trajectoryInfoId, 'EFFECTIVE').catch(() => ({
-      points: [],
-      pointCount: 0,
-      startTime: '',
-      endTime: ''
-    })),
-    fetchTrajectoryAccounting(trajectoryInfoId).catch(() => ({
-      areaMu: 0,
-      widthCm: 0,
-      travelLengthMetres: 0,
-      recordedAreaMu: 0,
-      differenceMu: 0,
-      warnings: []
-    }))
+  // 回放失败直接抛错，不能把网络/权限异常伪装成 0 点、0 亩
+  const [playback, orderResult] = await Promise.all([
+    fetchTrajectoryPlayback(trajectoryInfoId, 'EFFECTIVE'),
+    request<AjaxResult>({
+      url: '/effectiveTrajectory',
+      method: 'POST',
+      query: { pageNum: 1, pageSize: 50 },
+      data: {}
+    }).catch(() => null)
   ])
+  const orderRow = orderResult
+    ? asRows(orderResult).find((r) => String(r.trajectoryInfoId || '') === trajectoryInfoId)
+    : undefined
 
-  // 回填地块名 / 作业类型名
-  let plotName = '--'
-  let address = '--'
-  let workTypeName = '--'
-
-  // 尝试从 playback.tracks 取 plotId
+  let accounting: Awaited<ReturnType<typeof fetchTrajectoryAccounting>> | null = null
   try {
-    const res = await request<any>({
-      url: '/trajectory/playback',
-      method: 'GET',
-      query: { type: 'EFFECTIVE', trajectoryId: trajectoryInfoId },
-      raw: true,
-      timeout: 30000
-    })
-    const track: any = (res.data?.tracks || [])[0]
-    if (track?.plotId) {
-      const plotMap = await resolvePlotNames([Number(track.plotId)])
-      const info = plotMap[String(track.plotId)]
-      if (info) {
-        plotName = info.plotName
-        address = info.address
-      }
+    accounting = await fetchTrajectoryAccounting(trajectoryInfoId)
+  } catch (error) {
+    // 归档尚未完成是正常业务状态；其它异常必须让页面显示失败原因
+    if (!isPendingAccounting(error)) throw error
+  }
+
+  const plotId = playback.plotId || Number(orderRow?.plotId ?? 0)
+  let plotName = '--'
+  let address = String(orderRow?.location || '--')
+  if (plotId) {
+    const plotMap = await resolvePlotNames([plotId])
+    const info = plotMap[String(plotId)]
+    if (info) {
+      plotName = info.plotName
+      address = info.address
     }
-  } catch {
-    // 忽略
   }
 
   const workTypeMap = await resolveWorkTypeNames()
-  // workTypeCode 从 trajectoryInfoController 拿不到，先返回占位 --
-  // 历史列表 fetchWorkHistory 里会从 effectiveTrajectory 取 workType，但详情接口无此字段
-  // 让前端传过来更合理，这里保持 workTypeName 为占位
-  void workTypeMap
-
-  const endTime = playback.endTime || ''
-  const startTime = playback.startTime || ''
-  const status: WorkStatus = endTime ? 3 : 1 // 有结束时间即已完成
+  const workTypeCode = String(orderRow?.workType ?? '').trim()
+  const workTypeName = workTypeMap[workTypeCode] || workTypeCode || '--'
+  const status: WorkStatus = accounting
+    ? 3
+    : statusHint ?? (orderRow?.endTime ? 2 : orderRow ? 1 : 2)
+  const startTime = fmtTime(orderRow?.startTime) || playback.startTime
+  const endTime = orderRow
+    ? fmtTime(orderRow.endTime)
+    : status === 1
+      ? ''
+      : playback.endTime
 
   return {
     trajectoryInfoId,
     taskId: '',
-    plotId: 0, // 详情接口暂拿不到
+    plotId,
     plotName,
     address,
-    workType: '',
+    workType: workTypeCode,
     workTypeName,
-    phoneNumber: '',
+    phoneNumber: orderRow?.phoneNumber || '',
     status,
     startTime,
     endTime,
-    area: accounting.recordedAreaMu || accounting.areaMu,
-    // 后端 width 单位：厘米；前端 detail.vue 展示为 "X m"，这里转米
-    width: accounting.widthCm ? Number((accounting.widthCm / 100).toFixed(2)) : 0,
+    area: accounting
+      ? accounting.recordedAreaMu || accounting.areaMu
+      : orderRow?.area == null
+        ? undefined
+        : Number(orderRow.area),
+    // 后端 width 单位：厘米；前端统一转米
+    width: Number(
+      (((accounting?.widthCm || Number(orderRow?.width || 0)) || 0) / 100).toFixed(2)
+    ),
     totalPoints: playback.pointCount || playback.points.length,
     pendingPoints: 0,
     trajectory: playback.points
@@ -580,8 +586,8 @@ export async function startWork(
     // 后端追问（参数不合规/需要确认）时，带同一会话再确认一次
     const conversationId = route.conversationId ? String(route.conversationId) : undefined
     const retryMessage = typeName
-      ? `确认，就按${typeName}在地块 ${input.plotId} 开始作业`
-      : `确认在地块 ${input.plotId} 开始作业`
+      ? `确认，就按${typeName}在地块 ${input.plotId} 开始作业${widthPart}`
+      : `确认在地块 ${input.plotId} 开始作业${widthPart}`
     const retry = await routeMessage(retryMessage, conversationId)
     if (retry.status === 'NEED_CONFIRM' && retry.confirmToken) {
       route = retry
@@ -628,7 +634,7 @@ export async function finishWork(trajectoryInfoId: string): Promise<WorkOrder> {
 
   // 后端已结束该单；再拉一次轨迹详情补全地块/面积等字段
   try {
-    const detail = await fetchWorkDetail(trajectoryInfoId)
+    const detail = await fetchWorkDetail(trajectoryInfoId, 2)
     return {
       ...detail,
       status: 2, // 待核算

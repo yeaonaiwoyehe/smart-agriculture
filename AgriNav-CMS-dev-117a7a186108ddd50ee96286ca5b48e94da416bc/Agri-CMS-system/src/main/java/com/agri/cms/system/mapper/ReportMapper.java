@@ -13,7 +13,8 @@ import java.util.Map;
 @Mapper
 @DS("pg")
 public interface ReportMapper {
-    record Scope(boolean admin, String userId, String phone) { }
+    record Scope(boolean admin, String userId, String phone,
+                 boolean deptScoped, List<String> deptPhones, List<String> deptUserIds) { }
     record Filter(String district, String workType, boolean operatorSelected, String assigneeId, String operatorPhone) {
         public static final Filter ALL = new Filter(null, null, false, null, null);
     }
@@ -72,6 +73,37 @@ public interface ReportMapper {
             (NOT #{window.filter.operatorSelected} OR assignee_id = #{window.filter.assigneeId,jdbcType=VARCHAR})
             """;
 
+    // 队长片区过滤：按机手手机号匹配（轨迹/结算）。子查询内列名唯一，直接用裸列名。
+    // 空集合时用 AND false 兜底，避免 IN () 语法错误。
+    String PHONE_DEPT_SCOPE = """
+            <if test="window.scope.deptScoped">
+              <choose>
+                <when test="window.scope.deptPhones.size() > 0">
+                  AND phone_number IN
+                  <foreach collection="window.scope.deptPhones" item="deptPhone" open="(" separator="," close=")">
+                    #{deptPhone}
+                  </foreach>
+                </when>
+                <otherwise>AND false</otherwise>
+              </choose>
+            </if>
+            """;
+
+    // 队长片区过滤：按机手 user_id 匹配（派单 assignee_id）。
+    String USER_DEPT_SCOPE = """
+            <if test="window.scope.deptScoped">
+              <choose>
+                <when test="window.scope.deptUserIds.size() > 0">
+                  AND assignee_id IN
+                  <foreach collection="window.scope.deptUserIds" item="deptUserId" open="(" separator="," close=")">
+                    #{deptUserId}
+                  </foreach>
+                </when>
+                <otherwise>AND false</otherwise>
+              </choose>
+            </if>
+            """;
+
     String TRAJECTORY_SOURCE = """
             trajectory_source AS (
                 SELECT ti.trajectory_info_id AS id, ti.phone_number, ti.start_time, ti.plot_id,
@@ -83,6 +115,7 @@ public interface ReportMapper {
                 WHERE ti.status = 1 AND ti.start_time >= #{window.from} AND ti.start_time &lt; #{window.until}
                   AND (#{window.scope.admin} OR ti.created_by = #{window.scope.userId}
                        OR ti.phone_number = #{window.scope.phone,jdbcType=VARCHAR})
+            """ + PHONE_DEPT_SCOPE + """
             ), trajectory_dimensions AS (
                 SELECT src.*, """ + DISTRICT_COLUMNS + ", " + TYPE_COLUMNS + """
                 FROM trajectory_source src
@@ -104,6 +137,7 @@ public interface ReportMapper {
                   AND wd.dispatch_time >= #{window.from} AND wd.dispatch_time &lt; #{window.until}
                   AND (#{window.scope.admin} OR wd.assignee_id = #{window.scope.userId}
                        OR wd.dispatch_by = #{window.scope.userId})
+            """ + USER_DEPT_SCOPE + """
             ), dispatch_types AS (
                 SELECT id, status, complete_time, plot_id, raw_work_type, assignee_id
                 FROM dispatch_source d
@@ -128,6 +162,7 @@ public interface ReportMapper {
                 FROM public.settlement s
                 WHERE s.create_time >= #{window.from} AND s.create_time &lt; #{window.until}
                   AND (#{window.scope.admin} OR s.phone_number = #{window.scope.phone,jdbcType=VARCHAR})
+            """ + PHONE_DEPT_SCOPE + """
             )
             """;
 
@@ -143,6 +178,17 @@ public interface ReportMapper {
                 WHERE (#{window.scope.admin} OR ti.trajectory_info_id IS NULL
                        OR ti.created_by = #{window.scope.userId}
                        OR ti.phone_number = #{window.scope.phone,jdbcType=VARCHAR})
+              <if test="window.scope.deptScoped">
+                <choose>
+                  <when test="window.scope.deptPhones.size() > 0">
+                    AND ti.phone_number IN
+                    <foreach collection="window.scope.deptPhones" item="deptPhone" open="(" separator="," close=")">
+                      #{deptPhone}
+                    </foreach>
+                  </when>
+                  <otherwise>AND false</otherwise>
+                </choose>
+              </if>
             ), settlement_dimensions AS (
                 SELECT src.*, """ + DISTRICT_COLUMNS + ", " + TYPE_COLUMNS + """
                 FROM settlement_details src

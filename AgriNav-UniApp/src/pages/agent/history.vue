@@ -10,6 +10,7 @@ import { formatDate } from '@/utils/format'
 import { markdownToPlain } from '@/utils/markdown'
 import { goBack } from '@/utils/nav'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import SfDialog from '@/components/SfDialog.vue'
 
 const sessions = ref<AgentSession[]>([])
 const store = useAgentStore()
@@ -131,6 +132,7 @@ function lastText(item: AgentSession): string {
       <SfIcon name="shield" :size="28" color="#6a7b70" />
       <text>会话按账号隔离保存；工具调用均校验身份，涉及写操作需二次确认。</text>
     </view>
+    <SfDialog />
   </view>
 </template>
 
