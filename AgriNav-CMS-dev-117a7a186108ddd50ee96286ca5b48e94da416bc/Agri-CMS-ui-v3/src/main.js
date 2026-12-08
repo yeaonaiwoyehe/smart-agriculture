@@ -22,8 +22,6 @@ import './styles/components.css'
 import './styles/ai.css'
 import './styles/element.css'
 
-// 兼容旧版图标字体 (同事加的)
-import '@/assets/styles/element-icons.css' 
 import '@/assets/styles/element-plus-override.scss' 
 
 // --- 插件与全局方法 ---
@@ -36,13 +34,8 @@ import { parseTime, resetForm, addDateRange, selectDictLabel, selectDictLabels, 
 
 // --- 全局组件引入 ---
 import Pagination from '@/components/Pagination/index.vue'
-import RightToolbar from '@/components/RightToolbar/index.vue'
-import FileUpload from '@/components/FileUpload/index.vue'
-import ImageUpload from '@/components/ImageUpload/index.vue'
-import ImagePreview from '@/components/ImagePreview/index.vue'
 import DictTag from '@/components/DictTag/index.vue'
 import DictData from '@/components/DictData'
-import ElementIcons from '@/components/ElementIcons'
 import SvgIcon from '@/components/SvgIcon/index.vue'
 
 const app = createApp(App)
@@ -63,10 +56,6 @@ app.component('DictTag', DictTag)
 app.component('SvgIcon', SvgIcon)
 app.component('svg-icon', SvgIcon)
 app.component('Pagination', Pagination)
-app.component('RightToolbar', RightToolbar)
-app.component('FileUpload', FileUpload)
-app.component('ImageUpload', ImageUpload)
-app.component('ImagePreview', ImagePreview)
 
 // --- 图标注册 ---
 for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
@@ -78,7 +67,6 @@ app.use(createPinia())
 app.use(router)
 app.use(directive)
 app.use(plugins)
-app.use(ElementIcons)
 DictData.install(app)
 
 // element-plus 的 size 配置

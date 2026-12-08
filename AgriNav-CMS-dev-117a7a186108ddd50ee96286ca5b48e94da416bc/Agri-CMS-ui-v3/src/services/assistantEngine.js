@@ -95,23 +95,27 @@ async function runLand({ message, context, tool, mark, steps }) {
     const onlyPrice = /单价/.test(message) && !/面积|权属|等级|幅宽/.test(message)
     const onlyArea = /面积/.test(message) && !/单价|权属|等级|幅宽/.test(message)
     if (onlyPrice) {
-      content = `已结合当前页面「${context.title || '地块管理'}」：地块 <b>${focus.name}</b>（${focus.code}）作业单价为 ` +
-        `<b>${focus.price} 元/亩</b>（${focus.grade} · ${focus.crop}）。单价依据地块等级与作物类型配置，取自地块主数据 T01。`
+      content = focus.price == null
+        ? `已结合当前页面「${context.title || '地块管理'}」：地块 <b>${focus.name}</b>（${focus.code}）单价暂未提供，未做估算。`
+        : `已结合当前页面「${context.title || '地块管理'}」：地块 <b>${focus.name}</b>（${focus.code}）作业单价为 ` +
+          `<b>${focus.price} 元/亩</b>（等级 ${focus.grade || '—'}）。单价取自地块主数据 T01，未做估算。`
     } else if (onlyArea) {
       content = `已结合当前页面「${context.title || '地块管理'}」：地块 <b>${focus.name}</b>（${focus.code}）面积 <b>${focus.area} 亩</b>，` +
-        `位于 ${focus.district} ${focus.village}，当前状态 ${focus.status}。面积取自地块主数据 T01，未做估算。`
+        `地址 ${focus.address || '地址未填写'}，当前状态 ${focus.status}。面积取自地块主数据 T01，未做估算。`
     } else {
       content = `已结合当前页面「${context.title || '地块管理'}」：地块 <b>${focus.name}</b>（${focus.code}）面积 <b>${focus.area} 亩</b>，` +
-        `权属 ${focus.owner || focus.village || '村集体'}，单价 <b>${focus.price} 元/亩</b>，标准幅宽 ${focus.width} 米，等级 ${focus.grade}，` +
-        `作物 ${focus.crop}，当前状态 ${focus.status}。以上均取自地块主数据 T01，未做估算。`
+        `权属 ${focus.owner || '未填写'}，${focus.price == null ? '单价暂未提供' : `单价 <b>${focus.price} 元/亩</b>`}，` +
+        `${focus.width == null ? '幅宽暂未提供' : `标准幅宽 ${focus.width} 米`}，等级 ${focus.grade || '—'}，` +
+        `当前状态 ${focus.status}。以上均取自地块主数据 T01，未做估算。`
     }
     table = {
       columns: ['指标', '数值'],
       rows: [
-        ['所属片区 / 行政村', `${focus.district} / ${focus.village}`],
+        // 后端 LandPlotVO 无 district/片区字段，不得把地址改名为片区
+        ['地块地址', focus.address || '地址未填写'],
         ['面积', `${focus.area} 亩`],
-        ['单价 / 标准幅宽', `${focus.price} 元/亩 / ${focus.width} 米`],
-        ['地块等级 / 作物', `${focus.grade} / ${focus.crop}`],
+        ['单价 / 标准幅宽', `${focus.price == null ? '—' : `${focus.price} 元/亩`} / ${focus.width == null ? '—' : `${focus.width} 米`}`],
+        ['地块等级', focus.grade || '—'],
         ['历史作业次数', `${focus.workCount || 0} 次`]
       ]
     }
@@ -129,8 +133,8 @@ async function runLand({ message, context, tool, mark, steps }) {
         '后端未提供地块作业状态字段，暂无法统计待作业数量。'
     }
     table = {
-      columns: ['地块', '片区', '面积', '作物', '状态', '单价'],
-      rows: rows.map((l) => [l.name, l.district, l.area === null ? '—' : `${l.area} 亩`, l.crop, l.status || '—', l.price === null ? '—' : `${l.price} 元/亩`])
+      columns: ['地块', '地址', '面积', '状态', '单价'],
+      rows: rows.map((l) => [l.name, l.address || '—', l.area === null ? '—' : `${l.area} 亩`, l.status || '—', l.price == null ? '—' : `${l.price} 元/亩`])
     }
   }
 
@@ -155,8 +159,8 @@ async function runMachine({ tool, mark, steps }) {
     steps,
     artifacts: {
       table: {
-        columns: ['农机', '型号', '片区', '上架状态', '联系电话'],
-        rows: machines.slice(0, 6).map((m) => [m.code, m.model || '—', m.district || '—', m.available ? '已上架' : '已下架', m.phone || '—'])
+        columns: ['名称', '类型', '地址', '上架状态', '联系方式'],
+        rows: machines.slice(0, 6).map((m) => [m.name || m.id, m.type || '—', m.address || '—', m.available ? '已上架' : '已下架', m.phone || '—'])
       },
       links: [{ text: '打开农机管理', route: '/machines' }, { text: '前往实时监控', route: '/monitor' }]
     }
@@ -216,8 +220,8 @@ async function runSettlement({ message, context, tool, mark, steps }) {
 
   if (focus) {
     let items = []
-    try { items = await api.getStatementItems(focus.raw?.id ?? focus.id) } catch { items = [] }
-    const content = `已结合当前页面「${context.title || '内部结算管理'}」：结算单 <b>${focus.id}</b>（机手手机号 ${focus.operatorName || '—'}，周期 ${focus.period || '—'}）` +
+    try { items = await api.getStatementItems(focus.settlementId || focus.raw?.id) } catch { items = [] }
+    const content = `已结合当前页面「${context.title || '内部结算管理'}」：结算单 <b>${focus.id}</b>（机手手机号 ${focus.phoneNumber || '—'}，周期 ${focus.period || '—'}）` +
       `结算金额 <b>¥ ${money(focus.amount)}</b>，作业面积 ${show(focus.area, ' 亩')}。` +
       (items.length ? `<br/>后端返回明细 ${items.length} 条。` : '<br/>后端未返回该结算单明细，无法展开金额组成。') +
       '<br/>说明：后端结算单无质量扣减字段，扣减金额暂不可用；金额与单价均来自结算接口，Agent 不参与计算，也不修改结算数据。'
@@ -247,7 +251,7 @@ async function runSettlement({ message, context, tool, mark, steps }) {
     artifacts: {
       table: {
         columns: ['结算单', '机手手机号', '周期', '面积', '金额', '状态'],
-        rows: list.slice(0, 6).map((s) => [s.id, s.operatorName || '—', s.period || '—', show(s.area, ' 亩'), `¥ ${money(s.amount)}`, s.status])
+        rows: list.slice(0, 6).map((s) => [s.id, s.phoneNumber || '—', s.period || '—', show(s.area, ' 亩'), `¥ ${money(s.amount)}`, s.status])
       },
       links: [{ text: '打开内部结算', route: '/settlement' }]
     }

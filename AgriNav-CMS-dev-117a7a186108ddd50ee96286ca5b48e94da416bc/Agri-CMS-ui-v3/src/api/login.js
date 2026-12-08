@@ -58,7 +58,7 @@ export function logout() {
   })
 }
 
-// 获取验证码
+// 获取图形验证码（远程 develop 新登录页依赖 /captchaImage，S14.20C 合并恢复）
 export function getCodeImg() {
   return request({
     url: '/captchaImage',
@@ -70,6 +70,7 @@ export function getCodeImg() {
   })
 }
 
+// 获取手机验证码（真实接口为 GET /captcha）
 export function getCaptcha(phoneNumber) {
   return request({
     url: '/captcha',

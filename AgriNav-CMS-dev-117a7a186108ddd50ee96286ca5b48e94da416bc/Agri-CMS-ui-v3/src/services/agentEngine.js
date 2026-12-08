@@ -368,7 +368,7 @@ async function runOrchestrator(steps, mark, tool, message) {
         columns: ['类型', '单据号', '主体', '状态', '处理建议'],
         rows: [
           ...pendingReview.slice(0, 3).map((r) => ['复核申请', r.id, r.trajectoryInfoId || '—', r.statusLabel || '—', '完成初核/终审']),
-          ...statements.list.slice(0, 2).map((s) => ['结算待确认', s.id, s.operatorName || '—', s.status, '核对后确认结算'])
+          ...statements.list.slice(0, 2).map((s) => ['结算待确认', s.id, s.phoneNumber || '—', s.status, '核对后确认结算'])
         ]
       },
       links: [

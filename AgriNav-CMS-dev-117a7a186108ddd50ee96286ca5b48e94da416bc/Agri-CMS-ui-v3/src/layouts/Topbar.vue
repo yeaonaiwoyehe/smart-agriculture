@@ -4,17 +4,10 @@
       <el-icon :size="17"><component :is="collapsed ? Expand : Fold" /></el-icon>
     </button>
 
-    <!-- Dashboard 页头已表达“运营总览”，此处隐藏面包屑，避免重复；其他页面保持原样 -->
-    <div v-if="route.meta.menuKey !== 'dashboard'" class="crumb">
+    <div class="crumb">
       <span>{{ route.meta.group || '工作台' }}</span>
       <span class="crumb-sep">/</span>
       <b>{{ route.meta.title || '数据总览' }}</b>
-    </div>
-
-    <div class="global-search" @click="onSearchClick">
-      <el-icon :size="14"><Search /></el-icon>
-      <span>全局搜索（暂未开放）</span>
-      <span class="kbd">Ctrl + K</span>
     </div>
 
     <div class="topbar-right">
@@ -29,9 +22,8 @@
       <div class="topbar-divider" />
       <el-popover placement="bottom-end" :width="330" trigger="click">
         <template #reference>
-          <button class="icon-btn" style="position: relative">
+          <button class="icon-btn">
             <el-icon :size="17"><Bell /></el-icon>
-            <span style="position: absolute; top: 6px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: #e04b4b" />
           </button>
         </template>
         <div style="padding: 2px 2px 4px">
@@ -66,7 +58,6 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { ElMessage } from 'element-plus'
@@ -82,11 +73,6 @@ const route = useRoute()
 const router = useRouter()
 const { sidebarCollapsed: collapsed, roleMeta } = storeToRefs(store)
 
-const searchTip = '全局搜索暂未开放：后端暂未提供统一搜索接口，请通过左侧菜单进入地块 / 农机 / 作业单模块。'
-function onSearchClick() {
-  ElMessage.info(searchTip)
-}
-
 async function onUserCommand(cmd) {
   if (cmd === 'system') router.push('/system')
   if (cmd === 'logout') {
@@ -98,15 +84,6 @@ async function onUserCommand(cmd) {
     router.replace('/login')
   }
 }
-
-function onKey(e) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault()
-    onSearchClick()
-  }
-}
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <style scoped>

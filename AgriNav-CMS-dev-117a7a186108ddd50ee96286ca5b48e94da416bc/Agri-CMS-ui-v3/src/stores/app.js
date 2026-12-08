@@ -35,6 +35,13 @@ export const useAppStore = defineStore('app', {
     assistantAgent: 'MA-05',
     // 侧边栏不展示待办数字：后端暂无对应统计接口，避免使用硬编码假数据
 
+    // --- 应用启动（刷新恢复）状态（S14.29B） ---
+    // 仅记录「瞬时失败」（初始化请求超时/网络异常/服务端 5xx）：保留 Token 与目标路由，
+    // 由 App.vue 展示错误与重试入口；真实 401 走 clearSession 原有流程，不会进入此状态。
+    bootFailed: false,
+    bootError: '',
+    bootRedirectTo: '',
+
     // --- 兼容同事的旧框架基础状态 ---
     device: 'desktop',
     size: Cookies.get('size') || 'default',
@@ -68,12 +75,27 @@ export const useAppStore = defineStore('app', {
     markAuthenticated() {
       this.loggedIn = true
     },
+    // --- 应用启动（刷新恢复）状态（S14.29B） ---
+    markBootFailed(message, redirectTo) {
+      this.bootFailed = true
+      this.bootError = message || '初始化请求失败'
+      if (redirectTo) this.bootRedirectTo = redirectTo
+    },
+    clearBootFailure() {
+      this.bootFailed = false
+      this.bootError = ''
+      this.bootRedirectTo = ''
+    },
     resetAuth() {
       this.loggedIn = false
       this.role = 'operator'
       this.userInfo = null
       this.departmentNames = []
       this.backendReady = false
+      // 会话被清理（真实 401 / 登录失效）时同步清理启动失败状态（S14.29B）
+      this.bootFailed = false
+      this.bootError = ''
+      this.bootRedirectTo = ''
     },
     login() {
       this.loggedIn = true

@@ -2,9 +2,7 @@
   <div class="page">
     <PageHeader
       title="Agent 运行监控"
-      code="AI-CENTER"
-      group="AI 智能体"
-      desc="基于智能体指令审计记录的真实只读监控；卡片统计范围仅限当前页，总数以筛选条件下的后端分页 total 为准。"
+      desc="智能体调用审计查看"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
@@ -98,12 +96,6 @@
           :page-sizes="[10, 20, 50]" :total="total"
           layout="total, sizes, prev, pager, next" small
           @current-change="load" @size-change="onSize" />
-      </div>
-    </PanelCard>
-
-    <PanelCard class="mt-3" title="聚合统计与趋势" sub="接口待接入">
-      <div class="hint-line">
-        调用量趋势、Agent 占比、响应时延分布、失败原因聚合暂无后端统计接口；本页不使用 Mock 或前端推算数据。
       </div>
     </PanelCard>
 

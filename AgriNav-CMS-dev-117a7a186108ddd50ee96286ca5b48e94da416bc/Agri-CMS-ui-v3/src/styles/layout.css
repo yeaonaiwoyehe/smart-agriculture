@@ -275,34 +275,6 @@
 .crumb-sep {
   color: var(--border-strong);
 }
-.global-search {
-  margin-left: 10px;
-  width: 260px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background: var(--surface-3);
-  border: 1px solid transparent;
-  color: var(--text-3);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.global-search:hover {
-  border-color: var(--border-strong);
-  background: #fff;
-}
-.kbd {
-  margin-left: auto;
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #fff;
-  border: 1px solid var(--border);
-  color: var(--text-3);
-}
 .topbar-right {
   margin-left: auto;
   display: flex;

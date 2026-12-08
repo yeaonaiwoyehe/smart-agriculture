@@ -2,9 +2,7 @@
   <div class="page" v-loading="loading">
     <PageHeader
       title="农田作业管理"
-      code="MP-05A"
-      group="业务管理"
-      desc="统一承接农户发布的农田作业需求：按作物、作业类型、面积与作业区域检索，查看地块与联系方式明细，为派单与结算提供任务来源。"
+      desc="农田作业需求查看与管理"
     >
       <template #actions>
         <el-button :icon="Refresh" @click="handleQuery">刷新列表</el-button>

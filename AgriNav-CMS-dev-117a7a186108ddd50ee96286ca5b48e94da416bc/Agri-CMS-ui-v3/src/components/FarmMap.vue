@@ -1,7 +1,7 @@
 <template>
   <AmapMap
     v-if="useAmap"
-    v-bind="{ ...$props, height, lands, machines, heat, tracks, activeTrack, playIndex, anomalies, selectedLand, showLabels, showLegend, live }"
+    v-bind="{ lands, machines, heat, tracks, activeTrack, breakBefore, playIndex, anomalies, selectedLand, height, showLabels, showLegend, live }"
     @select-land="$emit('select-land', $event)"
     @select-machine="$emit('select-machine', $event)"
     @error="onAmapError"
@@ -14,7 +14,7 @@
     </div>
     <div v-if="live" class="map-live"><span class="live-dot" />实时数据 · {{ live }}</div>
 
-    <svg viewBox="0 0 1000 620" :preserveAspectRatio="fitLands ? 'xMidYMid meet' : 'xMidYMid slice'">
+    <svg viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet">
       <defs>
         <linearGradient id="mapBg" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#f7fbf8" />
@@ -55,9 +55,9 @@
         </g>
 
         <!-- 热力 -->
-        <g v-if="heat && heat.length">
+        <g v-if="projectedHeat.length">
           <circle
-            v-for="(h, i) in heat.slice(0, 120)"
+            v-for="(h, i) in projectedHeat"
             :key="'h' + i"
             :cx="h[0]"
             :cy="h[1]"
@@ -70,7 +70,7 @@
         <!-- 地块 -->
         <g>
           <polygon
-            v-for="l in displayedLands"
+            v-for="l in projectedLands"
             :key="l.id"
             :points="toPoints(l.points)"
             :fill="landFill(l)"
@@ -81,7 +81,7 @@
           >
             <title>{{ l.name }} · {{ l.area }} 亩 · {{ l.status }}</title>
           </polygon>
-          <g v-for="l in displayedLands" :key="'t' + l.id" pointer-events="none">
+          <g v-for="l in projectedLands" :key="'t' + l.id" pointer-events="none">
             <text
               v-if="showLabels"
               :x="l.center[0]"
@@ -103,9 +103,9 @@
         </g>
 
         <!-- 轨迹 -->
-        <g v-if="tracks && tracks.length">
+        <g v-if="projectedTracks.length">
           <polyline
-            v-for="(t, i) in tracks"
+            v-for="(t, i) in projectedTracks"
             :key="'tk' + i"
             :points="toPoints(t)"
             fill="none"
@@ -115,13 +115,13 @@
             opacity="0.55"
           />
         </g>
-        <g v-if="activeTrack && activeTrack.length">
+        <g v-if="projectedActiveTrack.length">
           <polyline v-for="(line, i) in trackLines" :key="'full-' + i" :points="toPoints(line)" fill="none" stroke="#79998a" stroke-width="3" opacity="0.8" />
           <polyline v-for="(line, i) in progressLines" :key="'progress-' + i" :points="toPoints(line)" fill="none" stroke="#0f5537" stroke-width="3" stroke-linecap="round" filter="url(#softGlow)" />
           <circle
-            v-if="playIndex >= 0 && activeTrack[playIndex]"
-            :cx="activeTrack[playIndex][0]"
-            :cy="activeTrack[playIndex][1]"
+            v-if="playIndex >= 0 && projectedActiveTrack[playIndex]"
+            :cx="projectedActiveTrack[playIndex][0]"
+            :cy="projectedActiveTrack[playIndex][1]"
             r="6"
             fill="#fff"
             stroke="#0f5537"
@@ -131,16 +131,16 @@
 
         <!-- 异常点位 -->
         <g v-for="(a, i) in anomalies" :key="'an' + i">
-          <template v-if="activeTrack && activeTrack[a.point]">
-            <circle :cx="activeTrack[a.point][0]" :cy="activeTrack[a.point][1]" r="12" fill="none" stroke="#e04b4b" stroke-width="2" opacity="0.75" class="pulse" />
-            <circle :cx="activeTrack[a.point][0]" :cy="activeTrack[a.point][1]" r="3.5" fill="#e04b4b" />
-            <text :x="activeTrack[a.point][0] + 10" :y="activeTrack[a.point][1] - 8" font-size="9.5" fill="#c53030">{{ a.type }}</text>
+          <template v-if="projectedActiveTrack[a.point]">
+            <circle :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" r="12" fill="none" stroke="#e04b4b" stroke-width="2" opacity="0.75" class="pulse" />
+            <circle :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" r="3.5" fill="#e04b4b" />
+            <text :x="projectedActiveTrack[a.point][0] + 10" :y="projectedActiveTrack[a.point][1] - 8" font-size="9.5" fill="#c53030">{{ a.type }}</text>
           </template>
         </g>
 
         <!-- 农机 -->
         <g
-          v-for="m in machines"
+          v-for="m in projectedMachines"
           :key="m.id"
           :transform="`translate(${m.pos[0]} ${m.pos[1]})`"
           class="machine"
@@ -150,11 +150,19 @@
           <circle r="6.5" :fill="machineColor(m)" stroke="#fff" stroke-width="2" />
           <template v-if="showLabels">
             <rect x="9" y="-15" width="74" height="17" rx="4" fill="#fff" opacity="0.92" stroke="#dfe8e2" />
-            <text x="13" y="-3" font-size="9.5" fill="#2d4538" font-weight="600">{{ m.code }}</text>
+            <text x="13" y="-3" font-size="9.5" fill="#2d4538" font-weight="600">{{ m.name || '未命名' }}</text>
           </template>
         </g>
       </g>
     </svg>
+
+    <div v-if="hasBusinessData && !projection.ok" class="map-empty-tip">
+      暂无坐标数据，示意图仅保留底图装饰
+    </div>
+    <div v-else-if="machines.length && !projectedMachines.length" class="map-empty-tip">
+      农机暂无定位数据（后端未提供经纬度），不生成示意位置
+    </div>
+    <div v-if="!useAmap" class="map-schematic">地理位置示意图 · 非真实地图</div>
 
     <div v-if="showLegend" class="map-legend">
       <span><i style="background: #b7e6cb" />作业中</span>
@@ -186,7 +194,9 @@ const props = defineProps({
   height: { type: Number, default: 420 },
   showLabels: { type: Boolean, default: true },
   showLegend: { type: Boolean, default: true },
-  live: { type: String, default: '' }
+  live: { type: String, default: '' },
+  // 计算投影范围的稳定原始点（WGS84）。传入时不受轨迹滤波、播放进度影响
+  bounds: { type: Array, default: () => [] }
 })
 defineEmits(['select-land', 'select-machine'])
 
@@ -214,6 +224,120 @@ const useAmap = computed(() => {
     isLngLat(i?.lnglat?.[0]) || isLngLat(i?.centerLngLat) || isLngLat(i?.lnglat)
   )
 })
+
+// ===== SVG 示意图坐标归一化：全部业务图层共用一套 WGS84 → 1000×620 投影 =====
+const CANVAS = { width: 1000, height: 620, padding: 46 }
+const isValidLngLat = (p) => Array.isArray(p) && p.length >= 2 &&
+  Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])) &&
+  Math.abs(Number(p[0])) <= 180 && Math.abs(Number(p[1])) <= 90
+// 后端地块无边界时 adapter 会回落 [0,0]，该占位点不得参与投影
+const isUsable = (p) => isValidLngLat(p) && !(Number(p[0]) === 0 && Number(p[1]) === 0)
+
+/**
+ * 纯函数：依据一组 WGS84 点生成画布投影，保证等比缩放、纬度方向翻转，
+ * 单点/单轴零跨度走最小跨度兜底，输出始终是有限像素坐标。
+ */
+function createProjection(points, { width, height, padding }) {
+  const valid = (points || []).filter(isUsable)
+  if (!valid.length) return { ok: false, project: null }
+  let minLng = Infinity
+  let minLat = Infinity
+  let maxLng = -Infinity
+  let maxLat = -Infinity
+  for (const p of valid) {
+    const lng = Number(p[0])
+    const lat = Number(p[1])
+    if (lng < minLng) minLng = lng
+    if (lng > maxLng) maxLng = lng
+    if (lat < minLat) minLat = lat
+    if (lat > maxLat) maxLat = lat
+  }
+  const centreLng = (minLng + maxLng) / 2
+  const centreLat = (minLat + maxLat) / 2
+  // 经度方向按中心纬度收敛，避免高纬地区横向拉伸
+  const lngFactor = Math.max(Math.cos((centreLat * Math.PI) / 180), 0.1)
+  const innerW = Math.max(width - padding * 2, 1)
+  const innerH = Math.max(height - padding * 2, 1)
+  // 最小跨度兜底：防止单点或单轴零跨度导致除零 / 无限放大
+  const spanX = Math.max((maxLng - minLng) * lngFactor, (innerW / innerH) * 1e-4)
+  const spanY = Math.max(maxLat - minLat, 1e-4)
+  const scale = Math.min(innerW / spanX, innerH / spanY)
+  const project = (lng, lat) => {
+    const x = width / 2 + (Number(lng) - centreLng) * lngFactor * scale
+    const y = height / 2 - (Number(lat) - centreLat) * scale
+    return [Number.isFinite(x) ? x : width / 2, Number.isFinite(y) ? y : height / 2]
+  }
+  return { ok: true, project }
+}
+
+const projectionPoints = computed(() => {
+  // 只取稳定原始数据：不受播放进度、轨迹滤波、选中状态、标签/图例开关影响
+  if (props.bounds && props.bounds.length) return props.bounds
+  const points = []
+  for (const l of props.lands) {
+    if (Array.isArray(l.points)) points.push(...l.points)
+    if (Array.isArray(l.center)) points.push(l.center)
+  }
+  for (const m of props.machines) {
+    if (Array.isArray(m.pos)) points.push(m.pos)
+    else if (Array.isArray(m.lnglat)) points.push(m.lnglat)
+  }
+  for (const h of props.heat) if (Array.isArray(h)) points.push(h)
+  for (const line of props.tracks) if (Array.isArray(line)) points.push(...line)
+  if (Array.isArray(props.activeTrack)) points.push(...props.activeTrack)
+  return points
+})
+const projection = computed(() => createProjection(projectionPoints.value, CANVAS))
+const projectPoint = (p) => (projection.value.ok && isUsable(p) ? projection.value.project(p[0], p[1]) : null)
+
+const projectedLands = computed(() => {
+  if (!projection.value.ok) return []
+  return props.lands.map((l) => {
+    const points = (l.points || []).map(projectPoint).filter(Boolean)
+    let center = projectPoint(l.center)
+    if (!center && points.length) {
+      center = [
+        points.reduce((s, p) => s + p[0], 0) / points.length,
+        points.reduce((s, p) => s + p[1], 0) / points.length
+      ]
+    }
+    if (!points.length && !center) return null
+    return { ...l, points, center: center || [CANVAS.width / 2, CANVAS.height / 2], source: l }
+  }).filter(Boolean)
+})
+const projectedHeat = computed(() => {
+  if (!projection.value.ok) return []
+  return props.heat.map((h) => {
+    const p = projectPoint(h)
+    if (!p) return null
+    const weight = Number(h[2])
+    return [p[0], p[1], Number.isFinite(weight) ? weight : 0.3]
+  }).filter(Boolean)
+})
+const projectedTracks = computed(() => {
+  if (!projection.value.ok) return []
+  return props.tracks
+    .map((line) => (line || []).map(projectPoint).filter(Boolean))
+    .filter((line) => line.length >= 2)
+})
+const projectedActiveTrack = computed(() => {
+  if (!projection.value.ok) return []
+  // 保留原始索引：非法点沿用上一个有效投影点，异常点索引才不会错位
+  const out = []
+  for (const p of props.activeTrack) {
+    out.push(projectPoint(p) || out[out.length - 1] || [CANVAS.width / 2, CANVAS.height / 2])
+  }
+  return out
+})
+const projectedMachines = computed(() => {
+  if (!projection.value.ok) return []
+  return props.machines.filter((m) => isUsable(m.pos)).map((m) => {
+    const p = projectPoint(m.pos)
+    return p ? { ...m, pos: p } : null
+  }).filter(Boolean)
+})
+const hasBusinessData = computed(() => props.lands.length || props.machines.length ||
+  props.heat.length || props.tracks.length || props.activeTrack.length)
 
 const scale = ref(1)
 const zoom = (d) => {
@@ -264,9 +388,9 @@ function splitTrack(points) {
   }
   return lines.filter((line) => line.length >= 2)
 }
-const trackLines = computed(() => splitTrack(props.activeTrack))
-const progressLines = computed(() => splitTrack(props.activeTrack.slice(
-  0, props.playIndex < 0 ? props.activeTrack.length : props.playIndex + 1)))
+const trackLines = computed(() => splitTrack(projectedActiveTrack.value))
+const progressLines = computed(() => splitTrack(projectedActiveTrack.value.slice(
+  0, props.playIndex < 0 ? projectedActiveTrack.value.length : props.playIndex + 1)))
 const shortName = (n) => n.replace('村', '·').replace('号地', '号')
 const landFill = (l) => {
   if (props.selectedLand === l.id) return 'url(#fieldActive)'
@@ -286,6 +410,30 @@ const machineColor = (m) => {
 </script>
 
 <style scoped>
+.map-empty-tip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--border);
+  color: #6b7d73;
+  font-size: 12px;
+}
+.map-schematic {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  z-index: 3;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 10px;
+}
 .farm-map {
   position: relative;
   border-radius: 12px;

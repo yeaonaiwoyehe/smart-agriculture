@@ -2,9 +2,7 @@
   <div class="page" v-loading="loading">
     <PageHeader
       title="农机与农机手"
-      code="MP-02"
-      group="业务管理"
-      desc="统一维护农机档案、机手资质与实时状态，支撑派单匹配、效率评估与合作农机协同管理。"
+      desc="农机档案与设备管理"
     >
       <template #actions>
         <el-button :icon="Plus" @click="openCreate">新增农机</el-button>
@@ -19,18 +17,17 @@
       title="农机数据未完整加载，统计仅基于已加载部分"
       :description="`后端总数 ${machineTotal} 台，已加载 ${allMachines.length} 台`" />
 
-    <div class="grid cols-4">
+    <div class="grid cols-2">
       <StatCard label="农机总数" :value="baseError ? '—' : machineTotal" unit="台" icon="Van" foot="后端分页总数" />
       <StatCard label="已上架" :value="stats.listed" unit="台" icon="CircleCheck" tone="blue" foot="上架/下架为业务状态，不等同于在线" />
-      <StatCard label="在线台数" value="暂无数据" unit="" icon="Connection" foot="后端暂无在线状态接口" />
-      <StatCard label="作业状态" value="暂无数据" unit="" icon="VideoPlay" tone="amber" foot="后端暂无实时作业状态接口" />
     </div>
 
     <!-- 新增 / 编辑农机：契约 multipart，agriculturalMachinery(JSON) + image(可选多文件) -->
     <el-dialog v-model="formVisible" :title="formMode === 'create' ? '新增农机' : '编辑农机'" width="580px" :close-on-click-modal="false">
       <el-alert v-if="formError" type="error" :closable="false" show-icon :title="formError" style="margin-bottom: 10px" />
+      <el-alert v-if="cropError" type="warning" :closable="false" show-icon :title="cropError" style="margin-bottom: 10px" />
       <el-form label-width="96px">
-        <el-form-item label="农机名称" required><el-input v-model="machineForm.name" maxlength="50" placeholder="如：东方红 LX-2204" /></el-form-item>
+        <el-form-item label="农机名称" required><el-input v-model="machineForm.name" maxlength="50" placeholder="请输入农机找活名称" /></el-form-item>
         <el-form-item label="农机类型" required>
           <el-select v-model="machineForm.typeId" filterable placeholder="选择机型" style="width: 100%" :loading="typeLoading">
             <el-option v-for="t in machineTypes" :key="t.id" :label="t.name" :value="t.id" />
@@ -42,23 +39,29 @@
           </el-select>
         </el-form-item>
         <el-form-item label="作业区域" required>
-          <el-select v-model="machineForm.location" multiple filterable allow-create default-first-option placeholder="选择或输入片区" style="width: 100%">
-            <el-option v-for="d in districtChoices" :key="d" :label="d" :value="d" />
+          <el-select v-model="machineForm.location" multiple filterable allow-create default-first-option placeholder="选择或输入作业区域" style="width: 100%">
+            <el-option v-for="d in locationChoices" :key="d" :label="d" :value="d" />
           </el-select>
         </el-form-item>
         <el-form-item label="运粮车"><el-switch v-model="machineForm.havingGrainCarrier" /></el-form-item>
-        <el-form-item label="联系电话" required><el-input v-model="machineForm.phoneNumber" maxlength="20" placeholder="机手联系电话" /></el-form-item>
+        <el-form-item label="联系方式" required><el-input v-model="machineForm.phoneNumber" maxlength="20" placeholder="农机发布人联系方式" /></el-form-item>
         <el-form-item label="有效期至" required>
           <el-date-picker v-model="machineForm.endTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="选择到期时间" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="农机图片">
+        <el-form-item label="农机图片" :required="formMode === 'create'">
           <input ref="formImageInput" type="file" accept="image/*" multiple style="display: none" @change="onPickImages" />
           <el-button :icon="Picture" @click="formImageInput?.click()">选择图片</el-button>
-          <span class="filter-hint" style="margin-left: 8px">{{ imageNames || '可选，后端 image 参数非必填' }}</span>
+          <span class="filter-hint" style="margin-left: 8px">
+            {{ imageNames || (formMode === 'create' ? '至少 1 张：后端 Service 校验「图片不得为空」' : '可选：不选则保留后端已有图片') }}
+          </span>
+        </el-form-item>
+        <el-form-item v-if="formMode === 'edit' && existingImages.length">
+          <span class="filter-hint">后端已有 {{ existingImages.length }} 张图片，保存时原样提交保留；新选图片会追加。</span>
         </el-form-item>
       </el-form>
       <div class="filter-hint" style="line-height: 1.6">
-        字段与后端 AgriculturalMachineryDTO 一致；列表未返回的字段（作物/区域/电话/有效期）在编辑时需重新选择后保存。
+        字段与后端 AgriculturalMachineryDTO 一致；后端 PUT 会用提交的适配作物、作业区域与图片列表重建关联记录，
+        因此编辑时已按列表接口返回的 cropId / location / image 自动回填。
       </div>
       <template #footer>
         <el-button @click="formVisible = false">取消</el-button>
@@ -68,17 +71,14 @@
 
     <el-tabs v-model="tab" class="mt-3">
       <el-tab-pane label="农机档案" name="machines">
-        <el-alert v-if="tableError" type="error" :closable="false" show-icon class="mb-2" :title="tableError">
-          <template #default><el-button size="small" type="primary" @click="loadTable">重试</el-button></template>
-        </el-alert>
         <div class="filter-bar">
           <el-input
             v-model="keyword"
-            placeholder="搜索编号 / 型号 / 机手"
+            placeholder="搜索名称 / 记录ID"
             clearable
             style="width: 200px"
-            @keyup.enter="loadTable"
-            @clear="loadTable"
+            @keyup.enter="applyKeyword"
+            @clear="applyKeyword"
           />
           <div class="seg">
             <button v-for="t in typeOptions" :key="t" :class="{ active: type === t }" @click="type = t">{{ t }}</button>
@@ -86,9 +86,9 @@
           <span v-if="typeError" class="filter-hint" style="color: var(--el-color-danger)">
             {{ typeError }}<el-button link type="primary" size="small" @click="loadTypes">重试</el-button>
           </span>
-          <el-select v-model="district" placeholder="片区" style="width: 118px">
-            <el-option v-for="d in districtOptions" :key="d" :label="d" :value="d" />
-          </el-select>
+          <el-tooltip content="后端未提供农机与片区的归属字段/接口，暂不支持按片区筛选" placement="bottom">
+            <el-input disabled placeholder="片区筛选暂不支持" style="width: 148px" />
+          </el-tooltip>
           <el-select v-model="listing" placeholder="上架状态" style="width: 118px">
             <el-option v-for="s in listingOptions" :key="s" :label="s" :value="s" />
           </el-select>
@@ -96,18 +96,18 @@
           <span class="filter-hint">共 {{ tableMachines.length }} 台</span>
         </div>
 
-        <PanelCard title="农机档案" sub="合作农机以标签标注，定位可跳转地图分布" tight>
+        <PanelCard title="农机档案" sub="点击行查看详情，定位可跳转地图分布" tight>
           <el-table :data="pagedMachines" size="small" row-key="id" style="width: 100%" @row-click="openDetail">
-            <el-table-column label="编号" width="98">
+            <el-table-column label="记录ID" width="132" show-overflow-tooltip>
               <template #default="{ row }">
-                <span class="cell-main">{{ row.code }}</span>
-                <span v-if="isCollab(row.id)" class="tag lime no-dot collab">合作</span>
+                <span class="cell-main mono">{{ row.id }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="model" label="型号" min-width="150" show-overflow-tooltip />
+            <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
             <el-table-column prop="type" label="类型" width="72" />
-            <el-table-column prop="district" label="片区" width="82" />
-            <el-table-column prop="operatorName" label="关联机手" width="82" />
+            <el-table-column label="地址" width="110" show-overflow-tooltip>
+              <template #default="{ row }"><span>{{ row.address || '—' }}</span></template>
+            </el-table-column>
             <el-table-column label="在线状态" width="86">
               <template #default="{ row }">
                 <StatusTag v-if="row.hasOnlineStatus" :status="row.online ? 'online' : 'offline'" />
@@ -124,10 +124,10 @@
               </template>
             </el-table-column>
             <el-table-column label="今日面积" width="76" align="right">
-              <template #default="{ row }"><span class="num">{{ row.todayArea }} 亩</span></template>
+              <template #default="{ row }"><span class="num">{{ row.todayArea === null ? '—' : `${row.todayArea} 亩` }}</span></template>
             </el-table-column>
             <el-table-column label="效率" width="66" align="right">
-              <template #default="{ row }"><span class="num">{{ row.efficiency }} 亩/h</span></template>
+              <template #default="{ row }"><span class="num">{{ row.efficiency === null ? '—' : `${row.efficiency} 亩/h` }}</span></template>
             </el-table-column>
             <el-table-column label="操作" width="166">
               <template #default="{ row }">
@@ -149,52 +149,52 @@
         </PanelCard>
       </el-tab-pane>
 
-      <el-tab-pane label="农机手" name="operators">
-        <div class="filter-bar">
-          <el-input v-model="operatorKeyword" placeholder="搜索姓名 / 电话" clearable style="width: 220px" />
-          <div class="grow" />
-          <span class="filter-hint">共 {{ filteredOperators.length }} 名机手</span>
-        </div>
-        <PanelCard title="农机手档案" sub="证书等级与累计作业量来自业务库" tight>
-          <el-alert
-            v-if="operatorUnavailable"
-            type="warning"
-            :closable="false"
-            show-icon
-            title="农机手档案暂不可用"
-            :description="operatorUnavailable"
-            class="mb-2"
-          />
-          <el-table :data="filteredOperators" size="small" style="width: 100%">
-            <el-table-column prop="name" label="姓名" width="80">
-              <template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template>
-            </el-table-column>
-            <el-table-column prop="phone" label="电话" width="118" />
-            <el-table-column prop="district" label="片区" width="92" />
-            <el-table-column prop="machineId" label="绑定农机" width="90" />
-            <el-table-column label="评分" width="72">
-              <template #default="{ row }"><span class="num strong">{{ row.rating }}</span></template>
-            </el-table-column>
-            <el-table-column label="累计作业量" min-width="102" align="right">
-              <template #default="{ row }"><span class="num">{{ row.workload }} 亩</span></template>
-            </el-table-column>
-            <el-table-column label="证书" width="70">
-              <template #default="{ row }"><span class="tag blue no-dot">{{ row.cert }} 级</span></template>
-            </el-table-column>
-            <el-table-column label="今日工时" width="86" align="right">
-              <template #default="{ row }"><span class="num">{{ row.todayHours }} h</span></template>
-            </el-table-column>
-            <el-table-column label="状态" width="76">
-              <template #default="{ row }"><StatusTag :status="row.status" /></template>
-            </el-table-column>
-          </el-table>
-        </PanelCard>
-      </el-tab-pane>
-
       <el-tab-pane label="地图分布" name="map">
-        <PanelCard title="农机实时分布" :sub="`${allMachines.length} 台农机 · 点击图标查看档案`">
-          <template #extra><span class="tag green">已上架 {{ stats.listed }} 台（非在线）</span></template>
-          <FarmMap :machines="allMachines" :lands="lands" :height="480" @select-machine="openDetail" />
+        <!-- S14.44C：标题不再称"实时分布"。农机位置来自发布账号的作业轨迹终点，
+             按操作人轨迹估算，不是农机 GPS 实时定位。 -->
+        <PanelCard title="农机分布 · 最近作业位置（按操作人轨迹估算）" :sub="`${allMachines.length} 台农机 · 点击图标查看档案`">
+          <template #extra>
+            <span class="tag green">已上架 {{ stats.listed }} 台（非在线）</span>
+            <el-button v-if="mapError" size="small" type="primary" link @click="loadMapLands">重试地块加载</el-button>
+            <el-button v-if="locationSummary.failed > 0" size="small" type="primary" link @click="loadMachineWorkLocations">
+              重试位置查询（{{ locationSummary.failed }}）
+            </el-button>
+          </template>
+          <el-alert v-if="mapError" type="warning" :closable="false" show-icon class="mb-2"
+            :title="mapError" description="地块边界加载失败不影响农机图标展示；农机位置无后端经纬度时不会生成示意点位。" />
+          <!-- S14.44C 超管专属：按发布账号关联真实轨迹终点。非管理员不发起轨迹查询，不展示估算位置。 -->
+          <el-alert v-if="isAdmin" type="info" :closable="false" show-icon class="mb-2"
+            title="农机位置为最近作业位置（按操作人轨迹估算），不是实时定位"
+            :description="`以农机发布账号（${locationAccountCount} 个去重账号，最多并发 ${WORK_LOCATION_CONCURRENCY}）查询其真实作业轨迹，取轨迹点时间最新的有效点。`" />
+          <el-alert v-else type="info" :closable="false" show-icon class="mb-2"
+            title="当前账号无轨迹代查权限，地图仅展示地块边界"
+            description="农机位置依赖 /effectiveTrajectory/conditions 的管理员权限，普通账号不展示估算位置。" />
+          <div v-loading="mapLoading">
+            <FarmMap :machines="mapMachines" :lands="mapLands" :height="480" @select-machine="openDetail" />
+          </div>
+          <!-- S14.44C：五态逐台状态列表（最近作业位置 / 暂无轨迹 / 查询失败 / 坐标转换失败 / 位置已过期） -->
+          <div v-if="isAdmin && machineLocationRows.length" class="mt-2">
+            <p class="filter-hint" style="margin-bottom: 4px">
+              位置状态：正常 {{ locationSummary.ok }} · 已过期 {{ locationSummary.stale }} · 暂无轨迹 {{ locationSummary.empty }} · 查询失败 {{ locationSummary.failed }} · 坐标转换失败 {{ locationSummary.convertFailed }}
+              <template v-if="locationLoading">（位置查询中…）</template>
+            </p>
+            <el-table :data="machineLocationRows" size="small" max-height="220">
+              <el-table-column prop="machineName" label="农机" min-width="140" show-overflow-tooltip />
+              <el-table-column label="位置状态" min-width="240">
+                <template #default="{ row }">
+                  <span :style="row.statusTone === 'bad' ? 'color:#c53030' : (row.statusTone === 'warn' ? 'color:#b7791f' : '')">{{ row.statusText }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="accountText" label="发布账号" min-width="120" show-overflow-tooltip />
+            </el-table>
+          </div>
+          <p class="filter-hint mt-2">
+            地块边界来自共享地图数据入口，仅加载前 {{ LAND_MAP_LIMIT }} 条（地块总量远大于此，以地块管理页台账 total 为准），仅作背景参考。<br />
+            位置口径：按发布账号去重后逐账号查询最近 {{ WORK_LOCATION_PAGE_SIZE }} 条轨迹（后端按轨迹生成时间倒序，不保证覆盖全局最新一次作业），
+            取轨迹点自身时间最新的有效点，仅展示 {{ WORK_LOCATION_STALE_HOURS }} 小时内视为当前有效、超期单独标注「位置已过期」。<br />
+            已知限制：同一账号发布多台农机会显示相同位置；发布人不等于实际操作人时位置会错位；S14.45B 起农机点与地块边界、轨迹图层统一按原始 WGS84 直绘/投影，
+            图层间相对位置一致，但相对高德真实底图整体可能存在数百米级偏移（全站地图既有口径）。
+          </p>
         </PanelCard>
       </el-tab-pane>
 
@@ -257,11 +257,11 @@
     </el-dialog>
 
     <el-drawer v-model="drawer" title="农机详情" :size="620" destroy-on-close>
-      <div v-if="detail" v-loading="detailLoading">
+      <div v-if="detail">
         <div class="detail-head">
           <div style="min-width: 0">
-            <div class="detail-title">{{ detail.code }} · {{ detail.model }}</div>
-            <div class="detail-sub">{{ detail.type }} · {{ detail.district }} · 关联机手 {{ detail.operatorName }}</div>
+            <div class="detail-title">{{ detail.name }} · {{ detail.type }}</div>
+            <div class="detail-sub">{{ detail.address || '地址未填写' }}</div>
           </div>
           <StatusTag v-if="detail.hasOnlineStatus" :status="detail.online ? 'online' : 'offline'" />
           <StatusTag v-else label="在线状态暂无" status="" />
@@ -270,31 +270,17 @@
         </div>
 
         <div class="detail-grid">
-          <div class="detail-field"><div class="detail-label">农机编号</div><div class="detail-value mono">{{ detail.id }}</div></div>
-          <div class="detail-field"><div class="detail-label">当前地块</div><div class="detail-value">{{ detail.landName }}</div></div>
-          <div class="detail-field"><div class="detail-label">今日作业面积</div><div class="detail-value">{{ detail.todayArea }} 亩</div></div>
-          <div class="detail-field"><div class="detail-label">作业效率</div><div class="detail-value">{{ detail.efficiency }} 亩/小时</div></div>
-          <div class="detail-field"><div class="detail-label">累计作业面积</div><div class="detail-value">{{ detail.totalArea }} 亩</div></div>
-          <div class="detail-field"><div class="detail-label">最后上报</div><div class="detail-value">{{ detail.lastActive }}</div></div>
-        </div>
-
-        <div class="operator-card mt-3">
-          <div class="operator-avatar">{{ (operator?.name || detail.operatorName || detail.phone || '机').slice(0, 1) }}</div>
-          <div style="min-width: 0">
-            <div v-if="operator || detail.operatorName" class="strong" style="font-size: 12.5px">{{ operator?.name || detail.operatorName }}</div>
-            <div v-else class="strong" style="font-size: 12.5px">农机手档案待补充</div>
-            <div class="hint" style="font-size: 11px">
-              <template v-if="operator">{{ operator.phone }} · {{ operator.district }} · 评分 {{ operator.rating }} · {{ operator.cert }} 级证书</template>
-              <template v-else>后端未提供农机手档案接口{{ detail.phone ? ` · 发布联系方式 ${detail.phone}` : '' }}</template>
-            </div>
-          </div>
-          <el-button v-if="operator" text size="small" style="margin-left: auto" @click="viewOperator">机手档案</el-button>
+          <div class="detail-field"><div class="detail-label">记录ID</div><div class="detail-value mono">{{ detail.id }}</div></div>
+          <div class="detail-field"><div class="detail-label">今日作业面积</div><div class="detail-value">{{ detail.todayArea === null ? '暂无数据' : `${detail.todayArea} 亩` }}</div></div>
+          <div class="detail-field"><div class="detail-label">作业效率</div><div class="detail-value">{{ detail.efficiency === null ? '暂无数据' : `${detail.efficiency} 亩/小时` }}</div></div>
+          <div class="detail-field"><div class="detail-label">累计作业面积</div><div class="detail-value">{{ detail.totalArea === null ? '暂无数据' : `${detail.totalArea} 亩` }}</div></div>
+          <div class="detail-field"><div class="detail-label">有效期至</div><div class="detail-value">{{ formatTime(detail.endTime) || '未设置' }}</div></div>
         </div>
 
         <div v-if="detail.image" class="machine-photo mt-3">
           <el-image
             :src="detail.image"
-            :preview-src-list="[detail.image]"
+            :preview-src-list="detail.images && detail.images.length ? detail.images : [detail.image]"
             fit="cover"
             style="width: 100%; height: 150px; border-radius: 10px"
           >
@@ -332,14 +318,10 @@
           </el-tab-pane>
           <el-tab-pane label="维保信息" name="maint">
             <div class="detail-grid">
-              <div class="detail-field"><div class="detail-label">购置日期</div><div class="detail-value">{{ detail.purchase }}</div></div>
-              <div class="detail-field"><div class="detail-label">下次维保</div><div class="detail-value">{{ detail.maintainAt }}</div></div>
-              <div class="detail-field"><div class="detail-label">燃油余量</div><div class="detail-value">{{ detail.fuel }}%</div></div>
+              <div class="detail-field"><div class="detail-label">购置日期</div><div class="detail-value">{{ detail.purchase || '暂无数据' }}</div></div>
+              <div class="detail-field"><div class="detail-label">下次维保</div><div class="detail-value">{{ detail.maintainAt || '暂无数据' }}</div></div>
+              <div class="detail-field"><div class="detail-label">燃油余量</div><div class="detail-value">{{ detail.fuel === null ? '暂无数据' : `${detail.fuel}%` }}</div></div>
               <div class="detail-field"><div class="detail-label">当前位置</div><div class="detail-value mono">{{ posText(detail.pos) }}</div></div>
-            </div>
-            <div class="hint-line mt-2">
-              <el-icon :size="13"><Tools /></el-icon>
-              <span>维保到期前 7 天将推送提醒至机手与片区队长，逾期未保养自动限制派单。</span>
             </div>
           </el-tab-pane>
         </el-tabs>
@@ -357,8 +339,9 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Picture, Plus, Refresh } from '@element-plus/icons-vue'
-import { listMachines, listOperators, listLands, getMachine, listMachineTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
+import { listMachines, listLandsForMap, listRecentTrajectoriesByPhone, listMachineTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
 import { listCrops } from '@/api/crop'
+import { isAdminUser } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -367,16 +350,56 @@ import FarmMap from '@/components/FarmMap.vue'
 
 const router = useRouter()
 const loading = ref(false)
+/* S14.43B：本页关键请求逐个超时保护，任一接口挂起不再导致整页永久 Loading */
+const DATA_REQUEST_TIMEOUT = 20000
+/* 地图地块数据上限：与 Dashboard 共享入口一致（不是地块总量，总量以地块管理页台账为准） */
+const LAND_MAP_LIMIT = 200
+
+/* ===== S14.44C 农机最近作业位置（按操作人轨迹估算）展示策略常量 =====
+ * 全部是展示口径参数，独立成常量便于后续调整；不改变后端接口语义。 */
+/* 每个发布账号抓取的轨迹条数：后端固定按轨迹“生成时间”倒序，只能覆盖生成时间最新的 N 条，
+ * 不保证是“全局最新一次作业”，界面披露文案与此一致。 */
+const WORK_LOCATION_PAGE_SIZE = 3
+/* 账号级轨迹查询最大并发数 */
+const WORK_LOCATION_CONCURRENCY = 5
+/* 单账号轨迹请求超时（毫秒） */
+const WORK_LOCATION_TIMEOUT = 20000
+/* 过期阈值（小时）：轨迹点时间早于该阈值的位置标注「位置已过期」，不得当作当前有效位置展示 */
+const WORK_LOCATION_STALE_HOURS = 48
+/* 单账号失败后的重试次数（不含首次） */
+const WORK_LOCATION_RETRY = 1
+
 const tab = ref('machines')
 
 const allMachines = ref([])
-const tableMachines = ref([])
 const baseError = ref('')
-const tableError = ref('')
 const machineTotal = ref(0)
 const machineTruncated = ref(false)
-const operators = ref([])
-const lands = ref([])
+/* 地块数据仅服务地图页签，改为首次切入地图时按需加载（S14.43B），不阻塞农机档案首屏 */
+const mapLands = ref([])
+const mapLoading = ref(false)
+const mapError = ref('')
+let mapLoaded = false
+
+/* ===== S14.44C 最近作业位置状态（仅超管发起查询） =====
+ * accountLocations[账号] = {
+ *   status: 'ok' | 'empty' | 'failed' | 'convert_failed',
+ *   point: [lng, lat] | null,        // 最终供地图使用的坐标（S14.45B：统一为 WGS84 原始轨迹点，与地块/轨迹图层口径一致）
+ *   pointTimeMs: number | null,      // 轨迹点自身 time（毫秒），唯一的新旧判断依据
+ *   stale: boolean,                  // 是否超过 WORK_LOCATION_STALE_HOURS
+ *   error: string
+ * }
+ * 关联键是农机 raw.createBy（后端 VO 返回的发布账号 user_name，S14.44A/B-1 结论），
+ * 禁止使用自填联系人 phoneNumber。 */
+const accountLocations = ref({})
+const locationLoading = ref(false)
+/* 已成功查询的账号集合：重试只补查失败/未查询账号，不重复请求已成功账号 */
+const resolvedAccounts = new Set()
+/* S14.45B：撤销本页独立 WGS84→GCJ-02 转换。农机点统一按 WGS84 原始坐标注入，
+ * 与地块边界、轨迹图层（均 WGS84 直绘/投影）保持同一坐标基准，消除图间混用。
+ * convert_failed 为保留态（本页已无转换来源，正常不会出现，仅防御性展示）。 */
+
+const isAdmin = computed(() => isAdminUser())
 const machineTypes = ref([])
 const typeRows = computed(() => machineTypes.value)
 const typeLoading = ref(false)
@@ -386,23 +409,20 @@ const typeDialog = ref(false)
 const typeSubmitting = ref(false)
 const typeForm = reactive({ id: '', name: '', isActive: true })
 const crops = ref([])
+/* 作物字典为空/失败时明确提示：农机 DTO 的 cropId 为必填，字典为空会直接阻塞新增与编辑 */
+const cropError = ref('')
 /* 机型筛选使用后端 /agriculturalMachineryType/list 的真实字典；请求失败时不回退虚构选项 */
 const typeOptions = computed(() => ['全部', ...machineTypes.value.map((t) => t.name).filter(Boolean)])
 const type = ref('全部')
-const district = ref('全部')
 const listing = ref('全部')
 const listingOptions = ['全部', '已上架', '已下架']
 const keyword = ref('')
 const page = ref(1)
 const pageSize = ref(6)
 
-const operatorKeyword = ref('')
-const operatorUnavailable = ref('')
 const drawer = ref(false)
 const detail = ref(null)
-const detailLoading = ref(false)
 const detailTab = ref('records')
-const COLLAB = ['NJ-004', 'NJ-008']
 
 const stats = computed(() => {
   const total = allMachines.value.length
@@ -411,8 +431,10 @@ const stats = computed(() => {
     listed: allMachines.value.filter((m) => m.available).length
   }
 })
-const districtOptions = computed(() => ['全部', ...new Set(allMachines.value.map((m) => m.district))])
-const districtChoices = computed(() => [...new Set(allMachines.value.map((m) => m.district).filter((d) => d && d !== '全部'))])
+/* 作业区域预设来自后端真实 location 字段（List<String>），不再用地址推断的片区值 */
+const locationChoices = computed(() => [
+  ...new Set(allMachines.value.flatMap((m) => (Array.isArray(m.location) ? m.location : [])).filter(Boolean))
+])
 
 /* ---------- 农机档案维护（S13.5）----------
  * 新增 POST /agriculturalMachinery/add（home:agriculturalMachinery:add）
@@ -426,6 +448,8 @@ const formError = ref('')
 const formImageInput = ref(null)
 const formImages = ref([])
 const imageNames = ref('')
+/* 后端 AgriculturalMachineryVO.image 是 URL 列表：编辑时必须回传，否则后端会删除全部影像记录 */
+const existingImages = ref([])
 const editingId = ref('')
 const machineForm = reactive({
   name: '', typeId: null, cropId: [], location: [], havingGrainCarrier: false,
@@ -438,6 +462,7 @@ function resetMachineForm() {
   })
   formImages.value = []
   imageNames.value = ''
+  existingImages.value = []
   formError.value = ''
   editingId.value = ''
 }
@@ -524,12 +549,19 @@ async function handleDeleteType(row) {
 }
 
 async function loadCrops() {
+  cropError.value = ''
   try {
     const res = await listCrops()
-    crops.value = (res?.data || []).map((c) => ({ id: String(c.id), name: c.name || c.cropName || '' }))
+    crops.value = (res?.data || [])
+      .map((c) => ({ id: String(c.id), name: c.name || c.cropName || '' }))
+      .filter((c) => c.id && c.name)
+    if (!crops.value.length) {
+      cropError.value = '后端作物字典 /crop/getCrop 返回 0 条，适配作物无可选项，提交会被 DTO 校验阻塞；需后端修复作物字典后重试。'
+    }
   } catch (e) {
     crops.value = []
-    ElMessage.warning(`作物字典加载失败，新增农机时无法选择作物：${e?.message || '未知错误'}`)
+    cropError.value = `作物字典加载失败，新增/编辑农机时无法选择作物：${e?.message || '未知错误'}`
+    ElMessage.warning(cropError.value)
   }
 }
 function openCreate() {
@@ -547,6 +579,7 @@ function openEdit(row) {
   if (!crops.value.length) loadCrops()
   if (!machineTypes.value.length) loadTypes()
   const raw = row?.raw || row || {}
+  existingImages.value = Array.isArray(raw.image) ? raw.image.filter(Boolean) : []
   const toLocal = (v) => (typeof v === 'string' && v.includes('T') ? v.replace('T', ' ').slice(0, 19) : (v || ''))
   Object.assign(machineForm, {
     name: raw.name || row?.name || '',
@@ -566,10 +599,14 @@ function onPickImages(e) {
 function validateMachineForm() {
   if (!machineForm.name.trim()) return '请填写农机名称'
   if (!machineForm.typeId) return '请选择农机类型（来自后端机型字典）'
-  if (!machineForm.cropId.length) return '请至少选择一个适配作物'
+  if (!machineForm.cropId.length) {
+    return crops.value.length ? '请至少选择一个适配作物' : '后端作物字典为空，无法选择适配作物，暂不能提交'
+  }
   if (!machineForm.location.length) return '请至少选择一个作业区域'
-  if (!machineForm.phoneNumber.trim()) return '请填写联系电话'
+  if (!machineForm.phoneNumber.trim()) return '请填写联系方式'
   if (!machineForm.endTime) return '请选择有效期'
+  // POST /agriculturalMachinery/add 的 Service 强制校验图片不得为空（Controller 的 required=false 不代表可空）
+  if (formMode.value === 'create' && !formImages.value.length) return '请至少上传一张农机图片（后端校验图片不得为空）'
   return ''
 }
 async function submitMachineForm() {
@@ -587,7 +624,11 @@ async function submitMachineForm() {
     phoneNumber: machineForm.phoneNumber.trim(),
     endTime: machineForm.endTime
   }
-  if (formMode.value === 'edit') dto.id = editingId.value
+  if (formMode.value === 'edit') {
+    dto.id = editingId.value
+    // 后端 PUT 会先删除该农机全部影像再按 image 列表重建：不回传已有 URL 会导致图片被清空
+    if (existingImages.value.length) dto.image = existingImages.value
+  }
   try {
     const msg = formMode.value === 'create'
       ? await createMachine(dto, formImages.value)
@@ -595,7 +636,6 @@ async function submitMachineForm() {
     ElMessage.success(msg)
     formVisible.value = false
     await loadBase()
-    await loadTable()
   } catch (e) {
     const m = e?.payload?.msg || e?.message || '未知错误'
     const perm = formMode.value === 'create' ? 'home:agriculturalMachinery:add' : 'home:agriculturalMachinery:update'
@@ -616,145 +656,299 @@ async function takeDown(row) {
     const msg = await takeDownMachine(row.id)
     ElMessage.success(msg)
     await loadBase()
-    await loadTable()
   } catch (e) {
     const m = e?.payload?.msg || e?.message || '未知错误'
     ElMessage.error(/403|无权限|Forbidden|权限/i.test(m) ? `无权限（home:agriculturalMachinery:remove）：${m}` : `下架失败：${m}`)
   }
 }
 const pagedMachines = computed(() => tableMachines.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
-const filteredOperators = computed(() => {
-  const k = operatorKeyword.value.trim()
-  if (!k) return operators.value
-  return operators.value.filter((o) => o.name.includes(k) || o.phone.includes(k))
-})
-const operator = computed(() => operators.value.find((o) => o.id === detail.value?.operatorId))
 
-const isCollab = (id) => COLLAB.includes(id)
 const posText = (pos) => (Array.isArray(pos) && pos.length >= 2 ? `${pos[0]}, ${pos[1]}` : '暂无定位数据')
+/* 后端 LocalDateTime 以 ISO 字符串返回（2026-12-31T18:00:00），详情按可读格式展示，不改动提交值 */
+const formatTime = (v) => (typeof v === 'string' && v.includes('T') ? v.replace('T', ' ').slice(0, 16) : (v || ''))
 
+/* ---------- 数据加载（S14.43B 重构）----------
+ * 农机列表是本页唯一数据来源：loadBase 只发一次 POST /agriculturalMachinery/list（带 20s 超时），
+ * 搜索/类型/上架筛选与详情全部在已加载数据上本地完成，不再重复全量请求。
+ * 地块边界仅服务地图页签，首次切入地图时经 listLandsForMap() 按需加载 1 次请求（≤200 条）。
+ */
 async function loadBase() {
   loading.value = true
   baseError.value = ''
-  // 三个数据源互不依赖：用 allSettled，避免机手/地块接口不可用时拖垮整页农机档案
-  const [ms, ops, ls] = await Promise.allSettled([listMachines(), listOperators(), listLands()])
-  if (ms.status === 'fulfilled') {
-    allMachines.value = ms.value || []
-    machineTotal.value = ms.value?.__total ?? allMachines.value.length
-    machineTruncated.value = !!ms.value?.__truncated
-  } else {
+  try {
+    const ms = await listMachines({}, { timeout: DATA_REQUEST_TIMEOUT })
+    allMachines.value = ms || []
+    machineTotal.value = ms?.__total ?? allMachines.value.length
+    machineTruncated.value = !!ms?.__truncated
+  } catch (e) {
     allMachines.value = []
     machineTotal.value = 0
     machineTruncated.value = false
-    baseError.value = `农机列表加载失败：${ms.reason?.message || '未知错误'}`
+    baseError.value = `农机列表加载失败：${e?.message || '未知错误'}`
+  } finally {
+    loading.value = false
   }
-  if (ops.status === 'fulfilled') {
-    operators.value = ops.value || []
-    operatorUnavailable.value = ''
-  } else {
-    operators.value = []
-    operatorUnavailable.value = ops.reason?.message || '农机手档案不可用'
-  }
-  if (ls.status === 'fulfilled') lands.value = ls.value || []
-  else lands.value = []
-  loading.value = false
 }
-async function loadTable() {
-  tableError.value = ''
+
+/* 地图页签按需加载：失败有独立提示与重试，不影响农机档案 */
+async function loadMapLands() {
+  if (mapLoading.value) return
+  mapLoading.value = true
+  mapError.value = ''
   try {
-    const rows = await listMachines({
-      type: type.value,
-      district: district.value,
-      keyword: keyword.value.trim()
-    })
-    // 上架/下架是真实业务状态；在线/作业状态后端未提供，不参与筛选
-    tableMachines.value = listing.value === '全部'
-      ? rows
-      : rows.filter((m) => (listing.value === '已上架' ? m.available : !m.available))
+    mapLands.value = await listLandsForMap({ timeout: DATA_REQUEST_TIMEOUT })
+    mapLoaded = true
   } catch (e) {
-    tableMachines.value = []
-    tableError.value = `农机档案加载失败：${e.message}`
+    mapLands.value = []
+    mapLoaded = false
+    mapError.value = `地块边界加载失败：${e?.message || '未知错误'}`
+  } finally {
+    mapLoading.value = false
   }
+  // S14.44C：最近作业位置与地块加载相互独立，地块失败不阻塞轨迹查询，反之亦然
+  if (isAdminUser()) await loadMachineWorkLocations()
+}
+
+/* ===== S14.44C 轨迹点时间解析：只信轨迹点自身的 time =====
+ * 后端轨迹的 startTime/endTime 是生成轨迹时的查询窗口、createdTime 是生成时刻
+ * （S14.44A），均不得用于判断作业位置新旧。 */
+function parsePointTimeMs(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return null
+  // 兼容 ISO（含 T）与 "yyyy-MM-dd HH:mm:ss"（Safari 需把 - 换成 /）两种序列化格式
+  const ms = new Date(text.includes('T') ? text : text.replace(/-/g, '/')).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
+/* 从最多 WORK_LOCATION_PAGE_SIZE 条候选轨迹中选出“轨迹点时间最新”的有效点。
+ * 过滤无效经纬度与无效时间；不使用 createdTime/startTime/endTime 做新旧判断。
+ * 无有效点时返回 null（对应「暂无轨迹」）。 */
+function pickLatestWorkPoint(records) {
+  let best = null
+  for (const rec of Array.isArray(records) ? records : []) {
+    const track = Array.isArray(rec?.track) ? rec.track : []
+    const times = Array.isArray(rec?.trackTimes) ? rec.trackTimes : []
+    for (let i = 0; i < track.length; i++) {
+      const point = track[i]
+      if (!Array.isArray(point) || point.length < 2) continue
+      const [lng, lat] = point
+      if (!Number.isFinite(lng) || !Number.isFinite(lat) ||
+          Math.abs(lng) > 180 || Math.abs(lat) > 90 ||
+          (lng === 0 && lat === 0)) continue
+      const timeMs = parsePointTimeMs(times[i])
+      if (timeMs === null) continue
+      if (!best || timeMs > best.timeMs) {
+        best = { point: [lng, lat], timeMs, trajectoryInfoId: rec.trajectoryInfoId || '' }
+      }
+    }
+  }
+  return best
+}
+
+/* 简易并发池：逐个领取任务，最多 limit 个 worker 同时执行 */
+async function runWithConcurrency(items, limit, worker) {
+  let cursor = 0
+  const size = Math.max(1, Math.min(limit, items.length))
+  const runners = Array.from({ length: size }, async () => {
+    while (cursor < items.length) {
+      const item = items[cursor++]
+      await worker(item)
+    }
+  })
+  await Promise.all(runners)
+}
+
+/* 单账号：查轨迹 → 选最新有效点（S14.45B：不再做坐标转换，直接使用 WGS84 原始轨迹点）。
+ * 失败重试 WORK_LOCATION_RETRY 次，仍失败则标记 failed，不加入 resolvedAccounts，重试按钮可补查。 */
+async function fetchAccountWorkLocation(account) {
+  const setResult = (patch) => { accountLocations.value[account] = { ...(accountLocations.value[account] || {}), ...patch } }
+  let lastError = ''
+  for (let attempt = 0; attempt <= WORK_LOCATION_RETRY; attempt++) {
+    try {
+      const records = await listRecentTrajectoriesByPhone(account, {
+        pageSize: WORK_LOCATION_PAGE_SIZE,
+        timeout: WORK_LOCATION_TIMEOUT
+      })
+      const latest = pickLatestWorkPoint(records)
+      if (!latest) {
+        resolvedAccounts.add(account)
+        setResult({ status: 'empty', point: null, pointTimeMs: null, stale: false, error: '' })
+        return
+      }
+      const stale = Date.now() - latest.timeMs > WORK_LOCATION_STALE_HOURS * 3600 * 1000
+      // 统一 WGS84 原始轨迹点：AMap 模式由 AmapMap 与其他图层同口径直绘，SVG 模式由 FarmMap 统一投影
+      resolvedAccounts.add(account)
+      setResult({ status: 'ok', point: latest.point, pointTimeMs: latest.timeMs, stale, error: '', rawPoint: latest.point })
+      return
+    } catch (e) {
+      lastError = e?.message || '未知错误'
+    }
+  }
+  setResult({ status: 'failed', point: null, pointTimeMs: null, stale: false, error: lastError })
+}
+
+/* 超管入口：发布账号去重 → 并发查询。已成功账号不再请求；
+ * 单账号失败不影响其他账号（runWithConcurrency + 各自 try/catch）。 */
+async function loadMachineWorkLocations() {
+  if (!isAdminUser() || locationLoading.value) return
+  // 农机列表尚未加载完成时先补一次基础加载，避免拿到空账号集
+  if (!allMachines.value.length) await loadBase()
+  const accounts = [...new Set(allMachines.value
+    .map((m) => String(m?.raw?.createBy ?? '').trim())
+    .filter(Boolean))]
+  const pending = accounts.filter((a) => !resolvedAccounts.has(a))
+  if (!pending.length) return
+  locationLoading.value = true
+  pending.forEach((a) => {
+    accountLocations.value[a] = { status: 'loading', point: null, pointTimeMs: null, stale: false, error: '' }
+  })
+  try {
+    await runWithConcurrency(pending, WORK_LOCATION_CONCURRENCY, fetchAccountWorkLocation)
+  } finally {
+    locationLoading.value = false
+  }
+}
+
+/* 地图用农机数据：仅给「查询成功」的账号附带真实轨迹终点坐标。
+ * S14.45B：统一填 pos（WGS84 原始点）——FarmMap SVG 投影读 pos；AMap 模式下 AmapMap
+ * 对所有图层（地块/轨迹/农机）同口径直绘，不再出现本页独享 GCJ-02 的混用。
+ * 暂无轨迹 / 查询失败 / 已过期 的农机不注入任何坐标 —— 绝不生成模拟坐标。 */
+const mapMachines = computed(() => allMachines.value.map((m) => {
+  const account = String(m?.raw?.createBy ?? '').trim()
+  const result = account ? accountLocations.value[account] : null
+  if (!result || result.status !== 'ok' || !Array.isArray(result.point)) return m
+  return { ...m, pos: result.point }
+}))
+
+/* 逐台状态行（五态展示），供地图下方状态表 */
+const machineLocationRows = computed(() => allMachines.value.map((m) => {
+  const account = String(m?.raw?.createBy ?? '').trim()
+  const result = account ? accountLocations.value[account] : null
+  let statusText = '暂无轨迹数据'
+  let statusTone = 'muted'
+  if (!account) {
+    statusText = '缺少发布账号，无法关联轨迹'
+    statusTone = 'warn'
+  } else if (!result || result.status === 'loading') {
+    statusText = '位置查询中…'
+  } else if (result.status === 'ok') {
+    const time = formatPointTime(result.pointTimeMs)
+    statusText = result.stale
+      ? `位置已过期（轨迹点时间 ${time}，超过 ${WORK_LOCATION_STALE_HOURS} 小时）`
+      : `最近作业位置（按操作人轨迹估算）· 轨迹点时间 ${time}`
+    statusTone = result.stale ? 'warn' : 'ok'
+  } else if (result.status === 'empty') {
+    statusText = '暂无轨迹（该账号无有效轨迹记录）'
+  } else if (result.status === 'failed') {
+    statusText = `查询失败：${result.error || '未知错误'}`
+    statusTone = 'bad'
+  } else if (result.status === 'convert_failed') {
+    statusText = `坐标转换失败：${result.error || '未知错误'}`
+    statusTone = 'bad'
+  }
+  return {
+    id: m.id,
+    machineName: `${m.name}（记录ID ${m.id}）`,
+    statusText,
+    statusTone,
+    accountText: account || '—'
+  }
+}))
+
+const locationSummary = computed(() => {
+  const summary = { ok: 0, stale: 0, empty: 0, failed: 0, convertFailed: 0 }
+  for (const row of machineLocationRows.value) {
+    if (row.statusTone === 'ok') summary.ok += 1
+    else if (row.statusTone === 'warn' && row.statusText.startsWith('位置已过期')) summary.stale += 1
+    else if (row.statusText.startsWith('暂无轨迹')) summary.empty += 1
+    else if (row.statusText.startsWith('查询失败')) summary.failed += 1
+    else if (row.statusText.startsWith('坐标转换失败')) summary.convertFailed += 1
+  }
+  return summary
+})
+
+const locationAccountCount = computed(() => new Set(allMachines.value
+  .map((m) => String(m?.raw?.createBy ?? '').trim())
+  .filter(Boolean)).size)
+
+function formatPointTime(ms) {
+  if (!Number.isFinite(ms)) return '未知时间'
+  const d = new Date(ms)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/* 首次切入地图页签时才加载地块数据；再次切换不重复请求 */
+watch(tab, (v) => {
+  if (v === 'map' && !mapLoaded && !mapLoading.value && !mapError.value) loadMapLands()
+})
+
+/* 搜索/筛选全部复用 allMachines 本地过滤（与 api.js listMachines 原有本地过滤语义一致）：
+ * 关键字匹配 id/name（后端仅支持下推 name，此处本地可同时命中记录ID）；
+ * 类型按后端返回的机型文案精确匹配；上架状态按真实业务状态 available。 */
+const appliedKeyword = ref('')
+function applyKeyword() {
+  appliedKeyword.value = keyword.value.trim()
   page.value = 1
 }
+const tableMachines = computed(() => {
+  let rows = allMachines.value
+  const k = appliedKeyword.value
+  if (k) rows = rows.filter((m) => String(m.id).includes(k) || String(m.name || '').includes(k))
+  if (type.value !== '全部') rows = rows.filter((m) => m.type === type.value)
+  if (listing.value !== '全部') rows = rows.filter((m) => (listing.value === '已上架' ? m.available : !m.available))
+  return rows
+})
+watch([type, listing, appliedKeyword], () => { page.value = 1 })
+
 async function retryBase() {
   await loadBase()
-  await loadTable()
 }
-onMounted(async () => {
-  await Promise.allSettled([loadTypes(), loadCrops()])
-  await loadBase()
-  await loadTable()
-})
-watch([type, district, listing], loadTable)
 
-async function openDetail(row) {
+onMounted(() => {
+  // 类型字典 / 作物字典 / 农机列表三者互不依赖，并行加载缩短首屏；地块不在首屏加载
+  Promise.allSettled([loadTypes(), loadCrops(), loadBase()])
+})
+
+function openDetail(row) {
   if (!row) return
   detailTab.value = 'records'
   drawer.value = true
-  detailLoading.value = true
-  try {
-    detail.value = await getMachine(row.id)
-    if (!detail.value) ElMessage.warning('未查询到该农机档案')
-  } catch (e) {
+  // S14.43B：详情复用已加载的农机数据（后端无 GET 详情接口，原实现每次全量抓取列表再按 id 匹配）
+  const machine = allMachines.value.find((m) => String(m.id) === String(row.id))
+  if (machine) {
+    // 后端无 machineId 关联字段（TrajectoryInfo 只存 phoneNumber），历史作业无真实来源
+    detail.value = { ...machine, records: [] }
+  } else if (row && row.name) {
+    // 行数据本身即列表数据（表格/地图点击来源），直接使用，不回退全量请求
+    detail.value = { ...row, records: [] }
+  } else {
     detail.value = null
-    ElMessage.error(`农机详情加载失败：${e.message}`)
-  } finally {
-    detailLoading.value = false
+    ElMessage.warning('未查询到该农机档案：数据可能尚未加载完成，请刷新后重试')
   }
 }
 
 function locate(row) {
   tab.value = 'map'
-  ElMessage.success(`已在分布地图定位 ${row.code}（${row.district}）`)
-}
-
-function viewOperator() {
-  if (!detail.value) return
-  drawer.value = false
-  tab.value = 'operators'
-  operatorKeyword.value = detail.value.operatorName || ''
-  ElMessage.info(`已筛选机手 ${detail.value.operatorName}`)
+  if (Array.isArray(row.pos)) {
+    ElMessage.success(`已在分布地图定位 ${row.name}（${row.address || '地址未填写'}）`)
+  } else {
+    ElMessage.warning(`${row.name} 暂无定位数据：后端未提供经纬度，地图不会生成示意位置`)
+  }
 }
 
 function goTracks() {
   if (!detail.value) return
-  ElMessage.info(`正在打开 ${detail.value.code} 的作业轨迹`)
+  // 后端轨迹只按手机号关联，没有 machineId 字段，无法按当前农机过滤
+  ElMessage.info('已跳转「轨迹与面积核算」；后端轨迹仅按手机号关联，暂不支持按农机 ID 过滤')
   router.push('/workorders')
 }
 </script>
 
 <style scoped>
-.collab {
-  height: 17px;
-  padding: 0 5px;
-  margin-left: 4px;
-  font-size: 9.5px;
-}
 :deep(.el-table .el-button.is-link) {
   font-size: 11.5px;
   padding: 0;
-}
-.operator-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 12px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-}
-.operator-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  font-weight: 700;
-  color: #0a2e21;
-  background: linear-gradient(145deg, #d8f5e6, #8be0b4);
-  flex: none;
 }
 .photo-fallback {
   width: 100%;

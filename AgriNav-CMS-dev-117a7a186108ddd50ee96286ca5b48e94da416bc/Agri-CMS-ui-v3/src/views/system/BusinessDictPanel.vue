@@ -1,5 +1,7 @@
 <template>
   <div class="dict-panel">
+    <el-alert class="mb-2" type="info" :closable="false" show-icon title="业务字典 · 属于 field 模块"
+      description="本页签只展示作物（/crop/getCrop）与作业项（/fieldWork/list）两类业务字典，与「系统字典」页签的 /system/dict/type、/system/dict/data 不是同一数据源，两者互不替代。" />
     <el-alert class="mb-2" type="warning" :closable="false" show-icon title="字典写操作已按后端风险收口"
       description="后端 is_deleted 语义与建表默认值/演示数据存在冲突，且作业项编辑会停用该作业项的全部作物关联。当前仅开放真实列表查询与删除，新增/编辑暂不开放，待后端确认契约后恢复。" />
 
