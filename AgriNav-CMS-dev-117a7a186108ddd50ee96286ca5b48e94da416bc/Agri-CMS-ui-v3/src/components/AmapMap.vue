@@ -31,7 +31,8 @@ const props = defineProps({
   showLegend: { type: Boolean, default: true },
   live: { type: String, default: '' }
 })
-const emit = defineEmits(['select-land', 'select-machine'])
+// error：高德 API 加载/初始化失败时上报给父组件，由父组件回退到内置 SVG 示意图
+const emit = defineEmits(['select-land', 'select-machine', 'error'])
 
 const mapEl = ref(null)
 const error = ref('')
@@ -195,6 +196,8 @@ onMounted(async () => {
     draw()
   } catch (e) {
     error.value = e.message
+    // 交给父组件决定是否回退到 SVG（Key 缺失、域名白名单未配、网络不通都会走到这里）
+    emit('error', e)
   }
 })
 

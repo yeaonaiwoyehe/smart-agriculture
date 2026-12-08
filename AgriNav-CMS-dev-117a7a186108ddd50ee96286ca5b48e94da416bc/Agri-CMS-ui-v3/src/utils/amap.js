@@ -6,9 +6,18 @@
 import AMapLoader from '@amap/amap-jsapi-loader'
 
 // 高德 Web 端（JS API）Key
-export const AMAP_KEY = import.meta.env.VITE_APP_AMAP_KEY || ''
+// 模板里的占位符（your_amap_js_key / 你的高德JS_API_Key）与空值统一视为「未配置」，
+// 交给调用方回退内置 SVG，避免拿占位符去请求高德换回一个 INVALID_USER_KEY。
+const isPlaceholder = (v) => {
+  const s = String(v ?? '').trim()
+  return !s || /^your_|^你的|^change_?me/i.test(s)
+}
+const rawKey = import.meta.env.VITE_APP_AMAP_KEY || ''
+const rawSecurityCode = import.meta.env.VITE_APP_AMAP_SECURITY_CODE || ''
+
+export const AMAP_KEY = isPlaceholder(rawKey) ? '' : rawKey
 // 配套安全密钥（2021-12-02 之后申请的 key 必须配置）
-export const AMAP_SECURITY_CODE = import.meta.env.VITE_APP_AMAP_SECURITY_CODE || ''
+export const AMAP_SECURITY_CODE = isPlaceholder(rawSecurityCode) ? '' : rawSecurityCode
 
 /**
  * 加载高德 JS API 并返回 AMap 命名空间

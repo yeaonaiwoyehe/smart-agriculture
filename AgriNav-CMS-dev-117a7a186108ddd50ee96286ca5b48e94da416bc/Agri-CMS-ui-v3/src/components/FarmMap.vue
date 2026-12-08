@@ -4,6 +4,7 @@
     v-bind="{ ...$props, height, lands, machines, heat, tracks, activeTrack, playIndex, anomalies, selectedLand, showLabels, showLegend, live }"
     @select-land="$emit('select-land', $event)"
     @select-machine="$emit('select-machine', $event)"
+    @error="onAmapError"
   />
   <div v-else class="farm-map" :style="{ height: height + 'px' }">
     <div class="map-toolbar">
@@ -169,6 +170,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import AmapMap from './AmapMap.vue'
+import { AMAP_KEY } from '@/utils/amap'
 
 const props = defineProps({
   lands: { type: Array, default: () => [] },
@@ -188,11 +190,23 @@ const props = defineProps({
 })
 defineEmits(['select-land', 'select-machine'])
 
-// 有真实经纬度（后端 WKT 解析结果）且开关打开时，自动切换到老版本的高德地图；
+// 有真实经纬度（后端 WKT 解析结果）时优先用真实高德底图；
 // 否则（mock 的像素坐标 / 离线演示）继续使用内置 SVG 示意图。
+//
+// 开关策略：默认开启（opt-out）。入库的 .env.development.example 已内置团队共用的
+// 开发 Key，队友复制模板即可看到真实地图；只有显式写 VITE_APP_USE_AMAP = false 才关闭。
+// 另外 Key 缺失或高德加载失败时自动回退 SVG，避免整块地图变成报错白屏。
+const amapSwitchOn = String(import.meta.env.VITE_APP_USE_AMAP ?? 'true') !== 'false'
+const amapFailed = ref(false)
+const onAmapError = (e) => {
+  amapFailed.value = true
+  console.warn('[FarmMap] 高德地图加载失败，已回退内置 SVG 示意图：', e?.message || e)
+}
+
 const useAmap = computed(() => {
-  const enabled = String(import.meta.env.VITE_APP_USE_AMAP ?? 'false') === 'true'
-  if (!enabled) return false
+  if (!amapSwitchOn || amapFailed.value) return false
+  // 没有 Key 时直接走 SVG：loadAMap 会抛错，没必要让页面先闪一下报错层
+  if (!AMAP_KEY) return false
   const isLngLat = (p) => Array.isArray(p) && p.length >= 2 &&
     Number(p[0]) >= -180 && Number(p[0]) <= 180 &&
     Number(p[1]) >= -90 && Number(p[1]) <= 90
