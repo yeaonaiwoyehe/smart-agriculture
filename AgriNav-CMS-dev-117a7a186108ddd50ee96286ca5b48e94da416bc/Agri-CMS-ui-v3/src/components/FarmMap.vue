@@ -1,6 +1,7 @@
 <template>
   <AmapMap
     v-if="useAmap"
+    :fit-track="fitTrack"
     v-bind="{ lands, machines, heat, tracks, activeTrack, breakBefore, playIndex, anomalies, selectedLand, height, showLabels, showLegend, live }"
     @select-land="$emit('select-land', $event)"
     @select-machine="$emit('select-machine', $event)"
@@ -12,7 +13,7 @@
       <button class="map-btn" title="缩小" @click="zoom(-0.2)"><el-icon><Minus /></el-icon></button>
       <button class="map-btn" title="复位" @click="scale = 1"><el-icon><Aim /></el-icon></button>
     </div>
-    <div v-if="live" class="map-live"><span class="live-dot" />实时数据 · {{ live }}</div>
+    <div v-if="live" class="map-live"><span class="live-dot" />{{ fitTrack ? '轨迹示意' : '实时数据' }} · {{ live }}</div>
 
     <svg viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet">
       <defs>
@@ -39,7 +40,7 @@
         </g>
 
         <!-- 河流 / 道路 -->
-        <g v-if="!fitLands">
+        <g v-if="!fitLands && !fitTrack">
           <path d="M -20 470 C 180 430, 260 520, 430 505 S 760 540, 1030 470" fill="none" stroke="#d6e9f4" stroke-width="26" opacity="0.85" />
           <path d="M -20 470 C 180 430, 260 520, 430 505 S 760 540, 1030 470" fill="none" stroke="#bcdff0" stroke-width="1.4" stroke-dasharray="6 5" />
           <path d="M 40 300 C 240 270, 420 300, 560 250 S 840 180, 980 200" fill="none" stroke="#e6ded1" stroke-width="9" />
@@ -164,7 +165,11 @@
     </div>
     <div v-if="!useAmap" class="map-schematic">地理位置示意图 · 非真实地图</div>
 
-    <div v-if="showLegend" class="map-legend">
+    <div v-if="showLegend && fitTrack" class="map-legend">
+      <span><i style="background: #b7e6cb; border: 1px solid #0f5537" />地块边界</span>
+      <span><i style="background: #79998a" />作业轨迹</span>
+    </div>
+    <div v-else-if="showLegend" class="map-legend">
       <span><i style="background: #b7e6cb" />作业中</span>
       <span><i style="background: #e9f1ec" />待作业</span>
       <span><i style="background: #dcecdc" />已完成</span>
@@ -183,6 +188,7 @@ import { AMAP_KEY } from '@/utils/amap'
 const props = defineProps({
   lands: { type: Array, default: () => [] },
   fitLands: { type: Boolean, default: false },
+  fitTrack: { type: Boolean, default: false },
   machines: { type: Array, default: () => [] },
   heat: { type: Array, default: () => [] },
   tracks: { type: Array, default: () => [] },

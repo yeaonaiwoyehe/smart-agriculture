@@ -47,13 +47,18 @@
     </div>
 
     <div v-if="!blocked" class="monitor-grid mt-3">
-      <PanelCard title="地块与归档轨迹" :sub="`地块边界独立加载最多 200 条 · 轨迹按作业单回放 · ${nowText}`">
+      <PanelCard title="地块与归档轨迹" :sub="activeWorkorder ? currentLand : `地块概览 · ${nowText}`">
         <template #extra>
-          <span class="tag green">{{ mapLands.length }} 块 · {{ trackModeLabel }} {{ activeTrack.length }} 点 · {{ segmentCount }} 段</span>
+          <span v-if="isDemoOrder" class="tag no-dot gray">模拟轨迹</span>
+          <span class="tag green">{{ visibleMapLands.length }} 块 · {{ trackModeLabel }} {{ activeTrack.length }} 点 · {{ segmentCount }} 段</span>
         </template>
-        <div v-loading="mapLoading || playbackState.loading">
+        <div v-if="currentAddress" class="map-address">
+          <el-icon><Location /></el-icon>
+          {{ currentAddress }}
+        </div>
+        <div v-loading="(!activeWorkorder && mapLoading) || selectedPlotLoading || playbackState.loading">
           <!-- S14.61D：地图错误、回放错误各自独立提示，互不遮蔽，地图容器本身始终保留 -->
-          <el-alert v-if="mapError" type="error" :closable="false" show-icon class="mb-2" :title="mapError">
+          <el-alert v-if="!activeWorkorder && mapError" type="error" :closable="false" show-icon class="mb-2" :title="mapError">
             <el-button size="small" @click="loadMapLands">重新加载</el-button>
           </el-alert>
           <el-alert v-if="playbackState.error" type="error" :closable="false" show-icon class="mb-2"
@@ -61,18 +66,21 @@
             <el-button size="small" @click="reloadPlayback">重试</el-button>
           </el-alert>
           <FarmMap
-            v-if="mapLands.length"
-            :lands="mapLands"
-            :machines="monitoredMachines"
+            v-if="visibleMapLands.length || activeTrack.length"
+            :lands="visibleMapLands"
+            :machines="activeWorkorder ? [] : monitoredMachines"
             :active-track="activeTrack"
             :break-before="breakBefore"
+            :selected-land="currentPlot?.id || ''"
+            :fit-track="Boolean(activeWorkorder)"
             :play-index="playIndex"
             :anomalies="mapAnomalies"
             :height="560"
-            show-labels
+            :show-labels="!activeWorkorder"
+            :live="nowText"
             @select-machine="selectMachine"
           />
-          <el-empty v-else-if="!mapLoading && !mapError" description="暂无可展示的地块边界数据" />
+          <el-empty v-else-if="!mapLoading && !mapError && !selectedPlotLoading && !playbackState.loading" description="暂无可展示的地块边界或轨迹" />
         </div>
       </PanelCard>
 
@@ -226,11 +234,12 @@
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { Location, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import {
   listMachines,
   listLands,
   listLandsForMap,
+  getLand,
   listWorkorders,
   getTrajectoryPlayback,
   getTrajectoryAnomalies
@@ -271,6 +280,8 @@ const machines = ref([])
 // S14.40B：地块拆成两份 —— 地图展示用 Dashboard 共享 200 条；关联索引用于作业单 landName/landArea/landPoints
 const lands = ref([])
 const mapLands = ref([])
+const selectedPlot = ref(null)
+const selectedPlotLoading = ref(false)
 const mapLoading = ref(false)
 const mapError = ref('')
 const landIndexLoading = ref(false)
@@ -430,6 +441,15 @@ const activeWorkorder = computed(() => {
   }
   return selected.value?.latestOrder || null
 })
+const currentPlot = computed(() => {
+  const id = String(activeWorkorder.value?.landId || '')
+  return selectedPlot.value?.id === id ? selectedPlot.value : landIndexById.value.get(id)
+})
+const visibleMapLands = computed(() => {
+  if (!activeWorkorder.value) return mapLands.value
+  return hasRenderableBoundary(currentPlot.value) ? [currentPlot.value] : []
+})
+const isDemoOrder = computed(() => activeWorkorder.value?.id?.startsWith('DEMO-TRAJ-') || currentPlot.value?.demo)
 
 /* ---------- 分段展开：后端 segments → 一维点序列 + 断点下标 ----------
  * FarmMap/AmapMap 用 breakBefore 表示「第 i 个点起开新段，不与 i-1 相连」，
@@ -467,14 +487,15 @@ const anomalyWarnings = computed(() => (anomaliesState.value.data?.warnings || [
 const sliderMax = computed(() => Math.max(0, activeTrack.value.length - 1))
 const areaCompletion = computed(() => {
   const wo = activeWorkorder.value
-  if (!wo || wo.landArea === null || wo.effectiveArea === null) return null
-  const landArea = Number(wo.landArea)
+  if (!wo || wo.effectiveArea === null) return null
+  const landArea = Number(currentPlot.value?.area ?? wo.landArea)
   const effectiveArea = Number(wo.effectiveArea)
   if (!Number.isFinite(landArea) || landArea <= 0 || !Number.isFinite(effectiveArea)) return null
   return Math.min(100, Math.max(0, Math.round((effectiveArea / landArea) * 100)))
 })
-const currentLand = computed(() => activeWorkorder.value?.landName || activeWorkorder.value?.location
+const currentLand = computed(() => currentPlot.value?.name || activeWorkorder.value?.landName || activeWorkorder.value?.location
   || selected.value?.landName || selected.value?.location || '暂无作业地点')
+const currentAddress = computed(() => currentPlot.value?.raw?.address || activeWorkorder.value?.location || '')
 const workHours = computed(() => {
   const duration = activeWorkorder.value?.duration
   return duration === null || duration === undefined || !Number.isFinite(Number(duration))
@@ -863,6 +884,22 @@ watch(sliderMax, (max) => {
   else if (playIndex.value > max) playIndex.value = max
 })
 
+watch([blocked, () => activeWorkorder.value?.landId], async ([denied, id], previous, onCleanup) => {
+  selectedPlot.value = null
+  selectedPlotLoading.value = !denied && Boolean(id)
+  if (!selectedPlotLoading.value) return
+  let active = true
+  onCleanup(() => { active = false })
+  try {
+    const plot = await getLand(id)
+    if (active) selectedPlot.value = plot
+  } catch (error) {
+    if (active) console.warn('作业地块详情加载失败：', reqErrorText(error))
+  } finally {
+    if (active) selectedPlotLoading.value = false
+  }
+})
+
 function startRealtime() {
   if (blocked.value) return // S14.53C-6D：非管理员不启动轮询
   if (tickTimer) return // 已在运行，不重复注册
@@ -916,6 +953,14 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.map-address {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--text-2);
+  font-size: 12px;
+}
 .sync-badge {
   display: inline-flex;
   align-items: center;
