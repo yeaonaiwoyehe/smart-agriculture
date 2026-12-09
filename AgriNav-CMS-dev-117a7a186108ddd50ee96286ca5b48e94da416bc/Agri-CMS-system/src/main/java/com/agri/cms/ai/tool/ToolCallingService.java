@@ -100,6 +100,22 @@ public class ToolCallingService {
         if (effectivePrompt != null && !effectivePrompt.isBlank()) {
             messages.add(ChatMessage.system(effectivePrompt));
         }
+        // 明确告知当前端：提示词里同时写了 App 与管理端两套规则，模型需要知道该套用哪一条，
+        // 否则管理端问「某机手的任务」时会被误判成 App 端而拒绝（实测踩过）。
+        String currentSide = AiSideContext.get();
+        if (AiSideContext.APP.equals(currentSide)) {
+            messages.add(ChatMessage.system(
+                    "当前会话所属端：App 机手端（ag）。只能查询当前登录用户本人的数据；"
+                            + "用户问到其他机手的任务、作业单、结算或轨迹时，回答"
+                            + "「我只能查询你本人的数据，其他人的数据请登录管理端查看」，不要调用查询工具。"));
+        } else {
+            messages.add(ChatMessage.system(
+                    "当前会话所属端：管理端 Web（ma）。可以在权限范围内查询**其他机手**的数据："
+                            + "用户问「某机手/编号/手机号后四位 的任务」时，必须调用 query_operator_tasks，"
+                            + "operator_name 传用户给出的姓名或编号（如「2387」「智航2387」「张三」），"
+                            + "工具会做模糊匹配并在查不到时明确返回未找到。"
+                            + "禁止回答「只能查询你本人的数据」这类 App 端话术。"));
+        }
         // 业务上下文（确定性数据）放在用户消息前，降低模型臆造概率
         if (extraContext != null && !extraContext.isBlank()) {
             messages.add(ChatMessage.system(extraContext));

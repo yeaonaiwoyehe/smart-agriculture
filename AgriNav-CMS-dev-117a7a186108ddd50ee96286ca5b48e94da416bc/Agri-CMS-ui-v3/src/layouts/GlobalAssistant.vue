@@ -14,7 +14,21 @@
     </transition>
 
     <transition name="ga-panel">
-      <section v-if="open" class="ga-panel" role="dialog" aria-label="农机智能助手">
+      <section
+        v-if="open"
+        class="ga-panel"
+        :style="{ width: panelWidth, height: panelHeight }"
+        role="dialog"
+        aria-label="农机智能助手"
+      >
+        <!-- 左上角拖拽手柄：面板锚在右下角，向左上拖即为放大 -->
+        <div
+          v-if="!maximized"
+          class="ga-resizer"
+          title="拖拽调整窗口大小"
+          @mousedown.prevent="startResize"
+        />
+
         <header class="ga-head">
           <div class="ga-head-icon">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -29,8 +43,45 @@
             <div class="ga-sub">AI Agent 智能服务</div>
           </div>
           <div class="ga-head-actions">
+            <el-popover placement="bottom-end" :width="320" trigger="click" @show="loadSessions(true)">
+              <template #reference>
+                <button title="历史会话" aria-label="历史会话">
+                  <el-icon :size="15"><Clock /></el-icon>
+                </button>
+              </template>
+              <div class="ga-hist">
+                <div class="ga-hist-head">历史会话</div>
+                <div v-if="sessions.loading" class="ga-hist-empty">加载中…</div>
+                <div v-else-if="sessions.error" class="ga-hist-empty" style="color: #a33a2c">
+                  {{ sessions.error }}
+                  <el-button link size="small" @click="loadSessions(true)">重试</el-button>
+                </div>
+                <div v-else-if="!sessions.rows.length" class="ga-hist-empty">暂无历史会话</div>
+                <template v-else>
+                  <div class="ga-hist-list">
+                    <div v-for="s in sessions.rows" :key="s.id" class="ga-hist-row" @click="openSession(s)">
+                      <div class="ga-hist-title">{{ s.title || '未命名会话' }}</div>
+                      <div class="ga-hist-meta">
+                        {{ s.messageCount === null || s.messageCount === undefined ? '—' : s.messageCount }} 条 ·
+                        {{ (s.lastMessageTime || s.createTime || '').slice(5, 16) }}
+                      </div>
+                    </div>
+                  </div>
+                  <div v-if="sessions.rows.length < sessions.total" class="ga-hist-more" @click="loadMore">
+                    加载更多（{{ sessions.rows.length }}/{{ sessions.total }}）
+                  </div>
+                </template>
+              </div>
+            </el-popover>
             <button title="新建对话" aria-label="新建对话" @click="newChat">
               <el-icon :size="15"><Plus /></el-icon>
+            </button>
+            <button
+              :title="maximized ? '还原窗口' : '放大窗口'"
+              :aria-label="maximized ? '还原窗口' : '放大窗口'"
+              @click="toggleMaximize"
+            >
+              <el-icon :size="15"><component :is="maximized ? CopyDocument : FullScreen" /></el-icon>
             </button>
             <button title="最小化" aria-label="最小化" @click="open = false">
               <el-icon :size="15"><Minus /></el-icon>
@@ -46,6 +97,7 @@
             <el-icon :size="12"><Location /></el-icon>
             当前页面 · {{ pageContext.title }}
           </span>
+          <span class="ga-size-hint">{{ Math.round(currentWidth) }} × {{ Math.round(currentHeight) }}</span>
         </div>
 
         <div class="ga-chat">
@@ -67,11 +119,14 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute } from 'vue-router'
+import { Clock, Close, CopyDocument, FullScreen, Location, Minus, Plus } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores/app'
 import AgentChat from '@/components/AgentChat.vue'
+import { classifyApiError, getAgentConversation, listAgentConversations } from '@/services/api'
 
 const store = useAppStore()
 const route = useRoute()
@@ -95,6 +150,103 @@ const pageContext = computed(() => ({
   path: route.path,
   queryId: route.query?.id || ''
 }))
+
+/* ---------------- 窗口尺寸：可拖拽 + 可放大 + 记忆 ---------------- */
+const SIZE_KEY = 'ga-panel-size'
+const MIN_W = 340
+const MIN_H = 420
+const size = reactive({ w: 400, h: 580 })
+const maximized = ref(false)
+
+// 读取上次尺寸
+try {
+  const saved = JSON.parse(localStorage.getItem(SIZE_KEY) || 'null')
+  if (saved && saved.w >= MIN_W && saved.h >= MIN_H) {
+    size.w = saved.w
+    size.h = saved.h
+  }
+} catch (e) {
+  /* 忽略损坏的本地存储 */
+}
+
+const panelWidth = computed(() => (maximized.value ? '94vw' : size.w + 'px'))
+const panelHeight = computed(() => (maximized.value ? '90vh' : size.h + 'px'))
+const currentWidth = computed(() => (maximized.value ? window.innerWidth * 0.94 : size.w))
+const currentHeight = computed(() => (maximized.value ? window.innerHeight * 0.9 : size.h))
+
+function persistSize() {
+  try {
+    localStorage.setItem(SIZE_KEY, JSON.stringify({ w: size.w, h: size.h }))
+  } catch (e) {
+    /* 忽略写入失败 */
+  }
+}
+
+/**
+ * 面板锚定在右下角，因此向左/向上拖动左上角就是放大。
+ */
+function startResize(e) {
+  if (maximized.value) return
+  const startX = e.clientX
+  const startY = e.clientY
+  const w0 = size.w
+  const h0 = size.h
+  const onMove = (ev) => {
+    size.w = Math.round(Math.min(Math.max(MIN_W, w0 + (startX - ev.clientX)), window.innerWidth - 40))
+    size.h = Math.round(Math.min(Math.max(MIN_H, h0 + (startY - ev.clientY)), window.innerHeight - 60))
+  }
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+    persistSize()
+  }
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
+}
+
+function toggleMaximize() {
+  maximized.value = !maximized.value
+}
+
+/* ---------------- 历史会话 ---------------- */
+const sessions = reactive({ rows: [], total: 0, loading: false, error: '', pageNum: 1, pageSize: 10 })
+
+async function loadSessions(reset = true) {
+  if (reset) {
+    sessions.pageNum = 1
+    sessions.rows = []
+  }
+  sessions.loading = true
+  sessions.error = ''
+  try {
+    const res = await listAgentConversations({ pageNum: sessions.pageNum, pageSize: sessions.pageSize, side: 'ma' })
+    sessions.rows = reset ? res.rows : [...sessions.rows, ...res.rows]
+    sessions.total = res.total
+  } catch (err) {
+    sessions.error = classifyApiError(err).message || '会话列表加载失败'
+    if (reset) sessions.rows = []
+  } finally {
+    sessions.loading = false
+  }
+}
+
+function loadMore() {
+  sessions.pageNum += 1
+  loadSessions(false)
+}
+
+async function openSession(s) {
+  try {
+    const detail = await getAgentConversation(s.id)
+    chatRef.value?.loadConversation({
+      id: String(detail.conversation?.id ?? s.id),
+      messages: detail.messages || []
+    })
+    ElMessage.success('已载入历史会话，后续提问将续接该会话')
+  } catch (err) {
+    ElMessage.error(classifyApiError(err).message || '会话载入失败')
+  }
+}
 
 watch(
   () => store.assistantAgent,
@@ -192,10 +344,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   position: fixed;
   right: 26px;
   bottom: 26px;
-  width: 400px;
-  height: 580px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 96px);
   display: flex;
   flex-direction: column;
   background: #f7faf8;
@@ -204,6 +352,40 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   overflow: hidden;
   box-shadow: 0 24px 60px rgba(18, 52, 36, 0.24), 0 6px 18px rgba(18, 52, 36, 0.12);
   z-index: 1600;
+  transition: width 0.16s ease, height 0.16s ease;
+}
+
+/* 左上角拖拽手柄 */
+.ga-resizer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 3;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0%, transparent 60%);
+}
+.ga-resizer::before,
+.ga-resizer::after {
+  content: '';
+  position: absolute;
+  background: rgba(255, 255, 255, 0.75);
+  border-radius: 1px;
+}
+.ga-resizer::before {
+  left: 4px;
+  top: 4px;
+  width: 9px;
+  height: 1.5px;
+  transform: rotate(-45deg);
+}
+.ga-resizer::after {
+  left: 4px;
+  top: 8px;
+  width: 6px;
+  height: 1.5px;
+  transform: rotate(-45deg);
 }
 
 .ga-head {
@@ -243,23 +425,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   display: flex;
   align-items: center;
   gap: 7px;
-}
-.ga-online {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  font-weight: 500;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-}
-.ga-online i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #b7f07a;
-  box-shadow: 0 0 0 2px rgba(183, 240, 122, 0.25);
 }
 .ga-sub {
   margin-top: 2px;
@@ -307,15 +472,62 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ga-agent {
-  width: 138px;
+.ga-size-hint {
   margin-left: auto;
+  font-size: 10px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 .ga-chat {
   flex: 1;
   min-height: 0;
   display: flex;
   padding: 10px 12px 0;
+}
+
+/* 历史会话弹层 */
+.ga-hist-head {
+  font-size: 12px;
+  font-weight: 650;
+  margin-bottom: 8px;
+  color: var(--text-1);
+}
+.ga-hist-empty {
+  font-size: 11px;
+  padding: 6px 0;
+}
+.ga-hist-list {
+  max-height: 300px;
+  overflow: auto;
+}
+.ga-hist-row {
+  padding: 7px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.ga-hist-row:hover {
+  background: #f2f9f5;
+  border-color: #d8e9e0;
+}
+.ga-hist-title {
+  font-size: 12px;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ga-hist-meta {
+  font-size: 10.5px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+.ga-hist-more {
+  margin-top: 6px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--brand-700);
+  cursor: pointer;
 }
 
 .ga-fab-enter-active,
@@ -346,10 +558,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   .ga-panel {
     right: 8px;
     bottom: 8px;
-    width: calc(100vw - 16px);
-    height: calc(100vh - 16px);
-    max-height: calc(100vh - 16px);
+    width: calc(100vw - 16px) !important;
+    height: calc(100vh - 16px) !important;
     border-radius: 14px;
+  }
+  .ga-resizer {
+    display: none;
   }
 }
 </style>

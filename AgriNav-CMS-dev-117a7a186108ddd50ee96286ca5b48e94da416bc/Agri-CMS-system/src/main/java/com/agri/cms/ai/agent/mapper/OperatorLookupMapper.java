@@ -23,11 +23,15 @@ public interface OperatorLookupMapper {
             + "where del_flag = '0' and status = '0' and (nick_name = #{name} or user_name = #{name})")
     List<Map<String, Object>> findExact(@Param("name") String name);
 
-    /** 模糊匹配，用于姓名只记得一部分的情况 */
+    /**
+     * 模糊匹配：昵称、登录名、手机号都参与，便于用户只记得「2387」这类编号片段。
+     */
     @Select("select user_id, user_name, nick_name, phonenumber, dept_id "
             + "from sys_user "
             + "where del_flag = '0' and status = '0' "
-            + "  and (nick_name like '%' || #{name} || '%' or user_name like '%' || #{name} || '%') "
+            + "  and (nick_name like '%' || #{name} || '%' "
+            + "       or user_name like '%' || #{name} || '%' "
+            + "       or phonenumber like '%' || #{name} || '%') "
             + "order by user_id limit 6")
     List<Map<String, Object>> findLike(@Param("name") String name);
 }
