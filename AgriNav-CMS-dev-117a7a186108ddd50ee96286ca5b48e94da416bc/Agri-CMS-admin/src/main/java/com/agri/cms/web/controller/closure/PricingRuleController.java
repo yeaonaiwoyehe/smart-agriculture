@@ -28,7 +28,7 @@ public class PricingRuleController extends BaseController {
 
     @Operation(summary = "查询单价规则列表")
     @GetMapping("/list")
-    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,finance')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,finance,operator')")
     public TableDataInfo list(PricingRule query) {
         startPage();
         List<PricingRule> list = pricingRuleService.selectList(query);
@@ -37,7 +37,7 @@ public class PricingRuleController extends BaseController {
 
     @Operation(summary = "查询单价规则详情")
     @GetMapping("/{id}")
-    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,finance')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,finance,operator')")
     public AjaxResult getInfo(@PathVariable Long id) {
         return success(pricingRuleService.selectById(id));
     }

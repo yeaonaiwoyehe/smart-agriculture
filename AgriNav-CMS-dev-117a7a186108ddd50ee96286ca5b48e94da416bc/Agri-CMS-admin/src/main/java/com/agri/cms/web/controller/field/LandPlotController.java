@@ -44,7 +44,7 @@ import java.util.stream.Collectors;
 @Tag(name = "地块管理")
 @RestController
 @RequestMapping("/landPlot")
-@PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
+@PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,operator')")
 public class LandPlotController extends BaseController {
 
     @Autowired
