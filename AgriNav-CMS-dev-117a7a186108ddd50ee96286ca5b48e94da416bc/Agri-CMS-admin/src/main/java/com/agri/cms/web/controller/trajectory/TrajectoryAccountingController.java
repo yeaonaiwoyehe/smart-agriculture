@@ -33,6 +33,13 @@ public class TrajectoryAccountingController extends BaseController {
     @Operation(summary = "按作业单已记录的幅宽及归档轨迹只读重算，不回填历史面积")
     public AjaxResult archived(@RequestParam String trajectoryId) { return success(service.archived(trajectoryId, actor())); }
 
+    @GetMapping("/live")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "读取本人作业单最近收到的有效暂存轨迹点")
+    public AjaxResult live(@RequestParam String trajectoryId) {
+        return success(archives.liveTrack(trajectoryId, actor()));
+    }
+
     @PostMapping("/archive")
     @PreAuthorize("@ss.hasPermi('trajectory:effective:generate')")
     @Operation(summary = "按已完成的 WO 作业单归档有效暂存点并回填面积")

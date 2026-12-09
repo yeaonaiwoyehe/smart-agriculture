@@ -44,6 +44,7 @@ export type TaskStatus = 'pending' | 'claimed' | 'working' | 'done' | 'timeout'
 
 /** 任务（后端暂无对应表，字段为拟接入契约） */
 export interface Task {
+  farmWorkId?: string
   id: string
   taskNo: string
   plot: Plot

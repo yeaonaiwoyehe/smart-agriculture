@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { onHide, onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
-import { WORK_SESSION_SUPPORTED_IN_REAL } from '@/api/work'
+import { fetchLiveWorkTrack, WORK_SESSION_SUPPORTED_IN_REAL } from '@/api/work'
+import type { LiveWorkTrack } from '@/api/work'
 import type { Plot, WorkOrder } from '@/types'
 import type { TrackPoint } from '@/mock/trajectory'
 import { pointsBefore } from '@/mock/trajectory'
@@ -25,10 +26,28 @@ const showTrack = ref(true)
 const loading = ref(false)
 const ending = ref(false)
 const result = ref<WorkOrder | null>(null)
+const pageVisible = ref(false)
+const liveTrack = ref<LiveWorkTrack | null>(null)
+const liveError = ref('')
+let fetchingTrackFor: string | null = null
 let timer: ReturnType<typeof setInterval> | null = null
 
 const order = computed(() => store.current)
 const paused = computed(() => !!order.value && order.value.status === 2)
+const liveOrderId = computed(() => {
+  const current = order.value
+  return pageVisible.value && !app.mockEnabled && !ending.value &&
+    current?.status === 1 && current.trajectoryInfoId.startsWith('WO-')
+    ? current.trajectoryInfoId
+    : null
+})
+const visibleTrack = computed(() => liveTrack.value?.points ?? order.value?.trajectory ?? [])
+const pointCount = computed(() => liveTrack.value?.points.length ?? order.value?.totalPoints ?? 0)
+const receptionStatus = computed(() => {
+  if (liveError.value) return '轨迹刷新失败'
+  if (liveTrack.value?.truncated) return '显示最近 500 点'
+  return pointCount.value ? '已收到轨迹' : '等待终端上报'
+})
 
 const currentPlot = computed<Plot | null>(() => {
   if (!order.value) return null
@@ -45,17 +64,47 @@ const elapsedSeconds = computed(() => {
 
 const executedPoints = computed<TrackPoint[]>(() => {
   if (!order.value) return []
+  if (!app.mockEnabled) return visibleTrack.value
   if (order.value.status !== 1) return order.value.trajectory || []
   return pointsBefore(order.value.trajectory || [], nowTs.value)
 })
 
 onShow(() => {
+  pageVisible.value = true
   void load()
+})
+
+onHide(() => {
+  pageVisible.value = false
 })
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
 })
+
+watch(liveOrderId, (id, _, onCleanup) => {
+  liveTrack.value = null
+  liveError.value = ''
+  if (!id) return
+  void refreshLiveTrack(id)
+  const interval = setInterval(() => void refreshLiveTrack(id), 3000)
+  onCleanup(() => clearInterval(interval))
+})
+
+async function refreshLiveTrack(id: string) {
+  if (fetchingTrackFor || liveOrderId.value !== id) return
+  fetchingTrackFor = id
+  try {
+    const track = await fetchLiveWorkTrack(id)
+    if (liveOrderId.value !== id) return
+    liveTrack.value = track
+    liveError.value = ''
+  } catch (error) {
+    if (liveOrderId.value === id) liveError.value = errorMessage(error, '轨迹刷新失败')
+  } finally {
+    if (fetchingTrackFor === id) fetchingTrackFor = null
+  }
+}
 
 function parseTime(value: string): number {
   if (!value) return Date.now()
@@ -116,6 +165,11 @@ function navigateToPlot() {
 
 async function syncTrajectory() {
   if (!order.value) return
+  if (!app.mockEnabled) {
+    if (liveOrderId.value) await refreshLiveTrack(liveOrderId.value)
+    else await load()
+    return
+  }
   showLoading('同步中')
   try {
     const count = await store.sync(order.value.trajectoryInfoId)
@@ -131,7 +185,7 @@ async function endWork() {
   if (!order.value || order.value.status !== 1) return
   const ok = await confirmAction({
     title: '确认结束本次作业？',
-    content: `地块：${order.value.plotName}\n已作业：${formatDuration(elapsedSeconds.value)}\n轨迹点：${order.value.totalPoints} 个\n\n结束后由平台核算面积。`,
+    content: `地块：${order.value.plotName}\n已作业：${formatDuration(elapsedSeconds.value)}\n已显示轨迹点：${pointCount.value} 个\n\n结束后由平台核算面积。`,
     confirmText: '确认结束',
     danger: true
   })
@@ -225,7 +279,7 @@ function openResultDetail() {
               class="sync-dot"
               style="width: 12rpx; height: 12rpx; box-shadow: none; background: currentColor"
             />
-            <text>{{ paused ? '待核算' : app.online ? 'GPS 采集中' : '离线采集' }}</text>
+            <text>{{ paused ? '待核算' : app.online ? '作业中' : '网络离线' }}</text>
           </view>
           <text class="tiny" style="color: rgba(255, 255, 255, 0.55)">
             {{ order.trajectoryInfoId }}
@@ -250,14 +304,14 @@ function openResultDetail() {
             <text>核算面积 / 亩</text>
           </view>
           <view class="work-metric">
-            <text style="display: block">{{ order.totalPoints }}</text>
+            <text style="display: block">{{ pointCount }}</text>
             <text>轨迹定位点</text>
           </view>
           <view class="work-metric">
             <text style="display: block; font-size: 30rpx; padding-top: 6rpx">
-              {{ order.pendingPoints ? '待同步' : '已同步' }}
+              {{ app.mockEnabled ? (order.pendingPoints ? '待同步' : '已同步') : receptionStatus }}
             </text>
-            <text>数据上传</text>
+            <text>{{ app.mockEnabled ? '数据上传' : '轨迹接收' }}</text>
           </view>
         </view>
       </view>
@@ -266,8 +320,9 @@ function openResultDetail() {
         <view class="map-box" style="height: 572rpx">
           <PlotMap
             :plot="currentPlot"
-            :trajectory="showTrack ? order.trajectory : []"
+            :trajectory="showTrack ? visibleTrack : []"
             :executed="showTrack ? executedPoints : []"
+            :current="!app.mockEnabled && showTrack ? visibleTrack[visibleTrack.length - 1] ?? null : null"
             :width-rpx="686"
             :height-rpx="572"
           />
@@ -284,11 +339,11 @@ function openResultDetail() {
           </view>
           <view class="tool-chip" @tap="syncTrajectory">
             <SfIcon name="sync" :size="32" color="#2c3f35" />
-            <text>同步数据</text>
+            <text>{{ app.mockEnabled ? '同步数据' : '刷新轨迹' }}</text>
           </view>
         </view>
         <view class="tiny muted" style="text-align: center; margin-top: 12rpx">
-          当前为机具定位模拟；接入真实 GPS 后按同样接口写入轨迹
+          {{ app.mockEnabled ? '演示轨迹' : liveError || (paused ? '完工后等待平台核算面积' : '每 3 秒读取终端已上报的轨迹') }}
         </view>
       </view>
 
@@ -301,12 +356,12 @@ function openResultDetail() {
           </view>
           <view class="info-row">
             <text>轨迹采集</text>
-            <text>{{ paused ? '已暂停' : '持续采集中' }} · {{ order.totalPoints }} 点</text>
+            <text>{{ paused ? '待核算' : '作业中' }} · {{ pointCount }} 点</text>
           </view>
           <view class="info-row">
-            <text>数据上传</text>
+            <text>{{ app.mockEnabled ? '数据上传' : '轨迹接收' }}</text>
             <text :style="{ color: order.pendingPoints ? '#b8730a' : '#16794a' }">
-              {{ order.pendingPoints ? `${order.pendingPoints} 条待上传` : '已同步' }}
+              {{ app.mockEnabled ? (order.pendingPoints ? `${order.pendingPoints} 条待上传` : '已同步') : receptionStatus }}
             </text>
           </view>
           <view class="info-row">

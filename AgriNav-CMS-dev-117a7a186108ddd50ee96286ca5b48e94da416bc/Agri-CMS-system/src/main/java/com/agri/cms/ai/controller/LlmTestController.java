@@ -18,10 +18,13 @@ import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
@@ -190,6 +193,15 @@ public class LlmTestController extends BaseController {
                             @RequestParam(required = false) Long conversationId) {
         RoutedAnswer answer = questionRoutingService.route(message, side, conversationId);
         return AjaxResult.success("操作成功", answer);
+    }
+
+    public record WorkStartRequest(String farmWorkId, int widthCm, BigDecimal reportedAreaMu) { }
+
+    @PostMapping("/work/start/prepare")
+    @PreAuthorize("isAuthenticated()")
+    public AjaxResult prepareWorkStart(@RequestBody WorkStartRequest request) {
+        return AjaxResult.success(questionRoutingService.prepareWorkStart(
+                request.farmWorkId(), request.widthCm(), request.reportedAreaMu()));
     }
 
     /**

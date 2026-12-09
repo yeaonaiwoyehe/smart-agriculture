@@ -119,6 +119,7 @@ export const remoteMachineryTakeDown = (id) => del(`/agriculturalMachinery/${enc
  */
 export const remoteAccountingPreview = (body) => post('/trajectory/accounting/preview', body)
 export const remoteAccountingArchived = (trajectoryId) => get('/trajectory/accounting', { trajectoryId })
+export const remoteArchiveWorkorder = (trajectoryId) => post('/trajectory/accounting/archive', undefined, { trajectoryId })
 export const remoteTrajectoryPlayback = (params) => get('/trajectory/playback', params)
 export const remoteTrajectoryAnomalies = (params) => get('/trajectory/playback/anomalies', params)
 /* S14.27E：轨迹人工修正只读查询（B-12，仅 GET） */

@@ -29,7 +29,10 @@ export async function fetchWorkDetail(trajectoryInfoId: string): Promise<WorkOrd
   return { ...order }
 }
 
-export async function startWork(taskId: string): Promise<WorkOrder> {
+export async function startWork(
+  taskId: string,
+  options: { widthCm?: number; reportedAreaMu?: number } = {}
+): Promise<WorkOrder> {
   await delay(420, 760)
   maybeFail('startWork')
   const db = getDb()
@@ -54,7 +57,8 @@ export async function startWork(taskId: string): Promise<WorkOrder> {
     phoneNumber,
     status: 1,
     startTime,
-    width: 3.2,
+    width: options.widthCm == null ? 3.2 : options.widthCm / 100,
+    reportedArea: options.reportedAreaMu,
     totalPoints: 0,
     pendingPoints: 0,
     trajectory: [],

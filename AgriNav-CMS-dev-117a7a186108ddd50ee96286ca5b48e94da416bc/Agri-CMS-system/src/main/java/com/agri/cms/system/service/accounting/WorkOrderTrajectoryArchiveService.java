@@ -10,17 +10,25 @@ import com.agri.cms.system.mapper.TrajectoryInfoMapper;
 import com.agri.cms.system.service.TrajectoryPointsService;
 import com.agri.cms.system.service.boundary.BoundaryCoordinates;
 import com.agri.cms.system.service.boundary.BoundaryQueryService.Actor;
-import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.dynamic.datasource.annotation.DSTransactional;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 @Service
 public class WorkOrderTrajectoryArchiveService {
     public record Result(String trajectoryId, BigDecimal areaMu, boolean alreadyArchived) { }
+    public record LivePoint(double longitude, double latitude, long timestamp) { }
+    public record LiveTrack(List<LivePoint> points, boolean truncated) { }
+
+    private static final int LIVE_POINT_LIMIT = 500;
+    private static final ZoneOffset WORK_OFFSET = ZoneOffset.ofHours(8);
 
     private final TrajectoryInfoMapper orders;
     private final EffectivePointBufferMapper buffer;
@@ -35,14 +43,34 @@ public class WorkOrderTrajectoryArchiveService {
         this.accounting = accounting;
     }
 
+    public LiveTrack liveTrack(String trajectoryId, Actor actor) {
+        validateRequest(trajectoryId, actor);
+        var order = orders.selectById(trajectoryId);
+        if (order == null || !String.valueOf(actor.userId()).equals(order.getCreatedBy())
+                || Short.valueOf((short) 2).equals(order.getStatus())) {
+            throw new ServiceException("作业单不存在或无权访问", 403);
+        }
+        var start = order.getStartTime();
+        var end = order.getEndTime() == null ? LocalDateTime.now(WORK_OFFSET) : order.getEndTime();
+        if (order.getArea() != null || start == null || !start.isBefore(end)) {
+            return new LiveTrack(List.of(), false);
+        }
+        int workType = workTypeForBuffer(order);
+        var rows = buffer.recentWorkOrderPoints(order.getPhoneNumber(), order.getPlotId(), workType,
+                order.getWidth(), start, end, LIVE_POINT_LIMIT + 1);
+        boolean truncated = rows.size() > LIVE_POINT_LIMIT;
+        var recent = new ArrayList<>(rows.subList(0, Math.min(rows.size(), LIVE_POINT_LIMIT)));
+        Collections.reverse(recent);
+        var track = recent.stream().map(this::toPoint)
+                .map(point -> new LivePoint(point.getLongitude(), point.getLatitude(),
+                        point.getTime().toInstant(WORK_OFFSET).toEpochMilli()))
+                .toList();
+        return new LiveTrack(track, truncated);
+    }
+
     @DSTransactional(rollbackFor = Exception.class)
     public Result archive(String trajectoryId, Actor actor) {
-        if (actor == null || actor.userId() <= 0) {
-            throw new ServiceException("请先登录", 401);
-        }
-        if (trajectoryId == null || !trajectoryId.startsWith("WO-") || trajectoryId.length() > 64) {
-            throw new ServiceException("请填写 WO 开头的作业单号");
-        }
+        validateRequest(trajectoryId, actor);
         TrajectoryInfo order = orders.lockForArchive(trajectoryId);
         if (order == null || Short.valueOf((short) 2).equals(order.getStatus())
                 || (!actor.admin() && !String.valueOf(actor.userId()).equals(order.getCreatedBy())
@@ -88,6 +116,15 @@ public class WorkOrderTrajectoryArchiveService {
         return new Result(trajectoryId, areaMu, false);
     }
 
+    private void validateRequest(String trajectoryId, Actor actor) {
+        if (actor == null || actor.userId() <= 0) {
+            throw new ServiceException("请先登录", 401);
+        }
+        if (trajectoryId == null || !trajectoryId.startsWith("WO-") || trajectoryId.length() > 64) {
+            throw new ServiceException("请填写 WO 开头的作业单号");
+        }
+    }
+
     private List<EffectivePointBuffer> lockPoints(TrajectoryInfo order) {
         var start = order.getStartTime();
         var end = order.getEndTime();
@@ -95,20 +132,22 @@ public class WorkOrderTrajectoryArchiveService {
                 || Duration.between(start, end).compareTo(Duration.ofHours(24)) > 0) {
             throw new ServiceException("作业单须有有效且不超过24小时的作业时段");
         }
+        return buffer.lockWorkOrderPoints(order.getPhoneNumber(), order.getPlotId(), workTypeForBuffer(order),
+                order.getWidth(), start, end, TrajectoryAccountingService.MAX_POINTS + 1);
+    }
+
+    private int workTypeForBuffer(TrajectoryInfo order) {
         Integer width = order.getWidth();
         if (order.getPhoneNumber() == null || !order.getPhoneNumber().matches("[0-9]{5,20}")
                 || order.getPlotId() == null || width == null || width < 1
                 || width > TrajectoryAccountingService.MAX_WIDTH_CM) {
             throw new ServiceException("作业单缺少有效的终端、地块或厘米幅宽");
         }
-        int workType;
         try {
-            workType = Integer.parseInt(order.getWorkType());
+            return Integer.parseInt(order.getWorkType());
         } catch (NumberFormatException invalid) {
             throw new ServiceException("作业单缺少有效的作业类型");
         }
-        return buffer.lockWorkOrderPoints(order.getPhoneNumber(), order.getPlotId(), workType,
-                width, start, end, TrajectoryAccountingService.MAX_POINTS + 1);
     }
 
     private Point toPoint(EffectivePointBuffer row) {

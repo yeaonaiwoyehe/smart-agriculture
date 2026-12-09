@@ -2,6 +2,7 @@ import type { AjaxResult, WorkOrder, WorkStatus } from '@/types'
 import { isMockEnabled } from '@/config'
 import request from './request'
 import * as mockWork from '@/mock/work'
+import type { TrackPoint } from '@/mock/trajectory'
 
 export type WorkStats = mockWork.WorkStats
 
@@ -177,6 +178,21 @@ export async function fetchTrajectoryPlayback(
     endTime: fmtTime(data.endTime),
     plotId: Number(tracks[0]?.plotId ?? 0)
   }
+}
+
+export interface LiveWorkTrack {
+  points: TrackPoint[]
+  truncated: boolean
+}
+
+export async function fetchLiveWorkTrack(trajectoryId: string): Promise<LiveWorkTrack> {
+  const response = await request<AjaxResult<LiveWorkTrack>>({
+    url: '/trajectory/accounting/live',
+    query: { trajectoryId },
+    timeout: 8000
+  })
+  if (!response.data || Array.isArray(response.data)) throw new Error('服务端未返回作业轨迹')
+  return response.data
 }
 
 /**
@@ -415,6 +431,10 @@ export async function fetchWorkDetail(
     : status === 1
       ? ''
       : playback.endTime
+  const buffered = !accounting && !playback.points.length && trajectoryInfoId.startsWith('WO-')
+    ? await fetchLiveWorkTrack(trajectoryInfoId)
+    : null
+  const trajectory = buffered?.points ?? playback.points
 
   return {
     trajectoryInfoId,
@@ -437,15 +457,16 @@ export async function fetchWorkDetail(
     width: Number(
       (((accounting?.widthCm || Number(orderRow?.width || 0)) || 0) / 100).toFixed(2)
     ),
-    totalPoints: playback.pointCount || playback.points.length,
+    totalPoints: buffered ? trajectory.length : playback.pointCount || trajectory.length,
     pendingPoints: 0,
-    trajectory: playback.points
+    trajectory
   }
 }
 
 /* =========================== 开工 / 完工 / 结算 =========================== */
 
 export interface StartWorkInput {
+  farmWorkId?: string
   /** 任务/农活编号（可选，仅用于页面上下文） */
   taskId?: string
   plotId: number
@@ -560,7 +581,7 @@ export async function startWork(
   const input: StartWorkInput =
     typeof taskIdOrInput === 'string' ? { taskId: taskIdOrInput, plotId: 0 } : taskIdOrInput
 
-  if (isMockEnabled()) return mockWork.startWork(input.taskId || '')
+  if (isMockEnabled()) return mockWork.startWork(input.taskId || '', input)
 
   if (!input.plotId) {
     throw new Error(REAL_UNSUPPORTED)
@@ -581,13 +602,27 @@ export async function startWork(
     ? `在地块编号 ${input.plotId} 开始${typeName}${widthPart}${areaPart}`
     : `在地块编号 ${input.plotId} 开始作业，作业类型编号 ${workTypeId}${widthPart}${areaPart}`
 
-  let route = await routeMessage(message)
-  if (route.status !== 'NEED_CONFIRM' || !route.confirmToken) {
+  let route
+  if (input.farmWorkId) {
+    const response = await request<any>({
+      url: '/llm/work/start/prepare',
+      method: 'POST',
+      data: {
+        farmWorkId: input.farmWorkId,
+        widthCm: input.widthCm ?? 200,
+        reportedAreaMu: input.reportedAreaMu
+      }
+    })
+    route = response.data
+  } else {
+    route = await routeMessage(message)
+  }
+  if (!input.farmWorkId && (route.status !== 'NEED_CONFIRM' || !route.confirmToken)) {
     // 后端追问（参数不合规/需要确认）时，带同一会话再确认一次
     const conversationId = route.conversationId ? String(route.conversationId) : undefined
     const retryMessage = typeName
-      ? `确认，就按${typeName}在地块 ${input.plotId} 开始作业${widthPart}`
-      : `确认在地块 ${input.plotId} 开始作业${widthPart}`
+      ? `确认，就按${typeName}在地块 ${input.plotId} 开始作业${widthPart}${areaPart}`
+      : `确认在地块 ${input.plotId} 开始作业，作业类型编号 ${workTypeId}${widthPart}${areaPart}`
     const retry = await routeMessage(retryMessage, conversationId)
     if (retry.status === 'NEED_CONFIRM' && retry.confirmToken) {
       route = retry
@@ -599,6 +634,12 @@ export async function startWork(
     }
   }
 
+  if (route?.status !== 'NEED_CONFIRM' || !route.confirmToken) {
+    throw new Error(route?.answer || '开工未成功，请检查任务状态后重试')
+  }
+  if (areaPart && Number(route.confirmDetail?.reportedArea) !== input.reportedAreaMu) {
+    throw new Error('开工确认未保留上报面积，请确认已连接新版后端后重试')
+  }
   const data = await confirmByToken(String(route.confirmToken))
   const replyText = String(data.reply || '')
   const workOrderNo = pickWorkOrderNo(replyText)

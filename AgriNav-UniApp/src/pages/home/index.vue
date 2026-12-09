@@ -18,7 +18,7 @@ import { useUserStore } from '@/stores/user'
 import { useWorkStore } from '@/stores/work'
 import { formatArea, formatMoney, formatDuration, formatTime } from '@/utils/format'
 import SfDialog from '@/components/SfDialog.vue'
-import { confirmAction, askWorkWidth, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import { confirmAction, askWorkStartOptions, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import { showDialog } from '@/utils/dialog'
 import { goAgent, go } from '@/utils/nav'
 
@@ -167,19 +167,20 @@ async function handleStart() {
   })
   if (!ok) return
 
-  const widthCm = await askWorkWidth(200)
-  if (widthCm === null) return
+  const workOptions = await askWorkStartOptions()
+  if (!workOptions) return
 
   showLoading('开工中')
   try {
     await app.requestGps()
     const order = await work.start({
       taskId: task.id,
+      farmWorkId: task.farmWorkId,
       plotId: task.plot.plotId,
       plotName: task.plot.plotName,
       workTypeId: task.workTypeId,
       workTypeName: task.workTypeName,
-      widthCm
+      ...workOptions
     })
     hideLoading()
     toast('开工成功')

@@ -19,7 +19,9 @@ import org.junit.Test;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
@@ -119,6 +121,36 @@ public class WorkOrderTrajectoryArchiveServiceTest {
         var other = new BoundaryQueryService.Actor(99, "13900000000", false);
         assertEquals(Integer.valueOf(403),
                 assertThrows(ServiceException.class, () -> service.archive(ID, other)).getCode());
+        verifyNoInteractions(buffer, points);
+    }
+
+    @Test
+    public void liveTrackReturnsTheLatestMatchingPointsInTimeOrderWithoutArchiving() {
+        when(orders.selectById(ID)).thenReturn(order);
+        var newestFirst = IntStream.iterate(500, i -> i >= 0, i -> i - 1)
+                .mapToObj(i -> sample(i, i, START.plusNanos(i * 500_000_000L)))
+                .toList();
+        when(buffer.recentWorkOrderPoints(PHONE, 1L, 4002, 300, START, END, 501)).thenReturn(newestFirst);
+
+        var result = service.liveTrack(ID, actor);
+
+        assertTrue(result.truncated());
+        assertEquals(500, result.points().size());
+        long firstTimestamp = START.toInstant(ZoneOffset.ofHours(8)).toEpochMilli();
+        assertEquals(firstTimestamp + 500, result.points().get(0).timestamp());
+        assertEquals(firstTimestamp + 250_000, result.points().get(499).timestamp());
+        verify(buffer).recentWorkOrderPoints(PHONE, 1L, 4002, 300, START, END, 501);
+        verifyNoMoreInteractions(buffer);
+        verifyNoInteractions(points);
+    }
+
+    @Test
+    public void liveTrackDeniesOtherUsersEvenWhenThePhoneMatches() {
+        when(orders.selectById(ID)).thenReturn(order);
+        var other = new BoundaryQueryService.Actor(99, PHONE, false);
+
+        assertEquals(Integer.valueOf(403),
+                assertThrows(ServiceException.class, () -> service.liveTrack(ID, other)).getCode());
         verifyNoInteractions(buffer, points);
     }
 

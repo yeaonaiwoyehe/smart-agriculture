@@ -9,7 +9,7 @@ import { useTaskStore } from '@/stores/task'
 import { useWorkStore } from '@/stores/work'
 import { TASK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatMoney, formatTime, relativeTime } from '@/utils/format'
-import { confirmAction, askWorkWidth, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
+import { confirmAction, askWorkStartOptions, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import { showDialog } from '@/utils/dialog'
 import SfDialog from '@/components/SfDialog.vue'
 import { go, goAgent, goBack } from '@/utils/nav'
@@ -88,6 +88,13 @@ async function handleClaim() {
 async function handleStart() {
   if (!task.value) return
   const selected = task.value
+  if (selected.status === 'working') {
+    await workStore.refresh()
+    if (workStore.isWorking) {
+      go('/pages/work/index')
+      return
+    }
+  }
   const ok = await confirmAction({
     title: '确认开始作业',
     content: `任务：${selected.taskNo}\n地块：${selected.plot.plotName}\n作业：${selected.workTypeName}\n\n开工后开始记录时长与轨迹。`,
@@ -95,18 +102,19 @@ async function handleStart() {
   })
   if (!ok) return
 
-  const widthCm = await askWorkWidth(200)
-  if (widthCm === null) return
+  const workOptions = await askWorkStartOptions()
+  if (!workOptions) return
 
   showLoading('开工中')
   try {
     const order = await workStore.start({
       taskId: selected.id,
+      farmWorkId: selected.farmWorkId,
       plotId: selected.plot.plotId,
       plotName: selected.plot.plotName,
       workTypeId: selected.workTypeId,
       workTypeName: selected.workTypeName,
-      widthCm
+      ...workOptions
     })
     hideLoading()
     showDialog({
@@ -207,15 +215,12 @@ function askAgent() {
               接收任务
             </view>
             <view
-              v-else-if="task.status === 'claimed'"
+              v-else-if="task.status === 'claimed' || task.status === 'working'"
               class="btn btn--primary grow"
               @tap="handleStart"
             >
               <SfIcon name="play" :size="34" color="#ffffff" />
-              <text>开始作业</text>
-            </view>
-            <view v-else-if="task.status === 'working'" class="btn btn--primary grow" @tap="go('/pages/work/index')">
-              进入作业控制台
+              <text>{{ task.status === 'working' ? '开始或继续作业' : '开始作业' }}</text>
             </view>
             <view v-else-if="task.status === 'done'" class="btn btn--soft grow" @tap="go('/pages/settlement/index')">
               查看核算与结算

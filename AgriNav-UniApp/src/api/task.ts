@@ -210,6 +210,7 @@ function farmWorkToTask(
   const unitPrice = pricingType && units[pricingType] ? units[pricingType] : 0
   return {
     id: work.id,
+    farmWorkId: work.id,
     taskNo: work.id,
     plot: buildPlot(plotMap, plotId, {
       name: work.landPlotName?.[0],
@@ -250,6 +251,7 @@ function dispatchToTask(
   const unitPrice = pricingType && units[pricingType] ? units[pricingType] : 0
   return {
     id: String(dispatch.id),
+    farmWorkId: dispatch.farmWorkId,
     taskNo: dispatch.dispatchNo || String(dispatch.id),
     plot: buildPlot(plotMap, dispatch.plotId, {
       name: work?.landPlotName?.[0],

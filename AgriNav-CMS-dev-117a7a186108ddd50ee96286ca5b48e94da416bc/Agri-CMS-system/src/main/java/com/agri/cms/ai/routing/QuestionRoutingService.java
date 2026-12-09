@@ -22,6 +22,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -197,6 +198,9 @@ public class QuestionRoutingService {
 
     /** 默认作业幅宽（厘米），与 StartWorkTool 保持一致 */
     private static final int DEFAULT_WIDTH = 200;
+    private static final BigDecimal MAX_REPORTED_AREA = new BigDecimal("9999999999.99");
+    private static final Pattern REPORTED_AREA = Pattern.compile(
+            "上报(?:作业)?面积\\s*(?:为\\s*)?([+-]?\\d+(?:\\.\\d+)?)\\s*亩");
 
     /** 从用户原话里识别作业幅宽，如「幅宽 300」「300厘米」「3米」 */
     private static final Pattern WIDTH_CM = Pattern.compile("(\\d{2,3})\\s*(?:厘米|cm|CM|公分)");
@@ -259,13 +263,45 @@ public class QuestionRoutingService {
             return RoutedAnswer.fromTool(toolCallingService.handle(null, message, history));
         }
 
-        int width = resolveWidthFromMessage(message);
+        Matcher reported = REPORTED_AREA.matcher(message);
+        BigDecimal area = reported.find() ? new BigDecimal(reported.group(1)) : null;
+        return proposeWorkStart(card, workType, resolveWidthFromMessage(message), area);
+    }
 
+    public RoutedAnswer prepareWorkStart(String farmWorkId, int widthCm, BigDecimal reportedArea) {
+        if (farmWorkId == null || farmWorkId.isBlank() || widthCm < 1 || widthCm > 10000) {
+            return RoutedAnswer.businessReply("请选择已接收的任务并填写有效幅宽。");
+        }
+        if (reportedArea != null && (reportedArea.signum() <= 0 || reportedArea.scale() > 2
+                || reportedArea.compareTo(MAX_REPORTED_AREA) > 0)) {
+            return RoutedAnswer.businessReply("请填写有效的上报亩数，最多两位小数。");
+        }
+        String userId = String.valueOf(SecurityUtils.getUserId());
+        if (workOrderService.findActiveWorkOrder(userId) != null) {
+            return RoutedAnswer.businessReply("你已有一张进行中的作业单，请先完成当前作业。");
+        }
+        TaskCard card = taskQueryService.queryTasks(userId, null, null).myTasks().stream()
+                .filter(task -> farmWorkId.equals(task.farmWorkId()))
+                .findFirst().orElse(null);
+        if (card == null || card.landPlotId() == null) {
+            return RoutedAnswer.businessReply("任务不属于当前账号、尚未接收或缺少作业地块。");
+        }
+        Long workType = taskQueryService.pricingTypeOf(card.workTypeId());
+        if (workType == null) {
+            return RoutedAnswer.businessReply("这张任务缺少有效的作业类型，请联系派单人员。");
+        }
+        return proposeWorkStart(card, workType, widthCm, reportedArea);
+    }
+
+    private RoutedAnswer proposeWorkStart(TaskCard card, Long workType, int width, BigDecimal reportedArea) {
         Map<String, Object> args = new LinkedHashMap<>();
         args.put("plot_id", card.landPlotId());
         args.put("work_no", card.farmWorkId());
         args.put("work_type", workType);
         args.put("width", width);
+        if (reportedArea != null) {
+            args.put("reported_area", reportedArea);
+        }
 
         ToolConversation conv = toolCallingService.proposeWrite("start_work", args);
 

@@ -31,15 +31,18 @@ export function confirmAction(opt: ConfirmOptions): Promise<boolean> {
   }).then((v) => v === true)
 }
 
-/** 开工前确认实际幅宽，返回厘米；取消或输入无效时返回 null */
-export async function askWorkWidth(defaultValue = 200): Promise<number | null> {
+/** 开工参数，取消时不创建作业单。 */
+export async function askWorkStartOptions(defaultWidth = 200): Promise<{
+  widthCm: number
+  reportedAreaMu?: number
+} | null> {
   const input = await showDialog({
     title: '确认作业幅宽（厘米）',
     editable: true,
     inputType: 'number',
-    defaultValue: String(defaultValue),
+    defaultValue: String(defaultWidth),
     placeholder: '请输入幅宽，如 200',
-    confirmText: '确认开工'
+    confirmText: '下一步'
   })
   if (typeof input !== 'string' || !input) return null
   const width = Number(input)
@@ -47,7 +50,21 @@ export async function askWorkWidth(defaultValue = 200): Promise<number | null> {
     toast('幅宽须为 1 至 10000 厘米的整数')
     return null
   }
-  return width
+  const area = await showDialog({
+    title: '上报作业面积（亩）',
+    content: '填写本次作业的上报面积，供完工后与 GPS 实际面积比较。留空也可以开工。',
+    editable: true,
+    inputType: 'digit',
+    placeholder: '选填，例如 12.50',
+    confirmText: '确认开工'
+  })
+  if (typeof area !== 'string') return null
+  if (!area) return { widthCm: width }
+  if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(area) || Number(area) <= 0) {
+    toast('请输入大于 0 的亩数，最多两位小数')
+    return null
+  }
+  return { widthCm: width, reportedAreaMu: Number(area) }
 }
 
 export function errorMessage(err: unknown, fallback = '操作失败，请稍后重试'): string {

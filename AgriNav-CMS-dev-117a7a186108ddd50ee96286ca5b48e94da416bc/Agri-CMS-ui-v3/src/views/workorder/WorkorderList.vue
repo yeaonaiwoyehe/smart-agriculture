@@ -68,7 +68,7 @@
         <el-table-column label="类型" width="58"><template #default="{ row }">{{ row.type }}</template></el-table-column>
         <el-table-column label="开始时间" width="118"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.startAt }}</span></template></el-table-column>
         <el-table-column label="时长" width="70" align="right"><template #default="{ row }"><span class="num">{{ durationText(row) }}</span></template></el-table-column>
-        <el-table-column label="上报面积" width="80" align="right"><template #default="{ row }"><span class="num">{{ fmtArea(row.reportedArea) }}</span></template></el-table-column>
+        <el-table-column label="上报面积" width="80" align="right"><template #default="{ row }"><span class="num">{{ row.reportedArea == null ? '未上报' : fmtArea(row.reportedArea) }}</span></template></el-table-column>
         <el-table-column label="有效面积" width="82" align="right"><template #default="{ row }"><span class="num strong">{{ fmtArea(row.effectiveArea) }}</span></template></el-table-column>
         <el-table-column label="差异率" width="78" align="right"><template #default="{ row }"><span class="num strong">{{ fmtDiffRate(row.diffRate) }}</span></template></el-table-column>
         <el-table-column label="异常" width="60" align="center"><template #default="{ row }"><span v-if="(row.anomalies || []).length" class="abn-chip"><el-icon :size="11"><Warning /></el-icon>{{ row.anomalies.length }}</span><span v-else class="hint">—</span></template></el-table-column>
@@ -76,7 +76,7 @@
         <el-table-column label="操作" width="104" align="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" class="op-btn" @click="openDetail(row)">详情</el-button>
-            <el-button link size="small" class="op-btn" :disabled="!['待核算', '待初核', '初核通过', '初核驳回'].includes(webStatus(row))" @click="openDetail(row, 'calc')">复核</el-button>
+            <el-button link size="small" class="op-btn" :disabled="!['待核算', '已核算', '待初核', '初核通过', '初核驳回'].includes(webStatus(row))" @click="openDetail(row, 'calc')">复核</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -97,7 +97,7 @@
         </div>
 
         <div class="top-metrics">
-          <div class="mini-metric"><div class="v num">{{ fmtMu(detail.reportedArea) }}</div><div class="l">上报面积</div></div>
+          <div class="mini-metric"><div class="v num">{{ detail.reportedArea == null ? '未上报' : fmtMu(detail.reportedArea) }}</div><div class="l">上报面积</div></div>
           <div class="mini-metric"><div class="v num">{{ fmtMu(detail.effectiveArea) }}</div><div class="l">GPS 实际面积</div></div>
           <div class="mini-metric"><div class="v num">{{ fmtDiffRate(detail.diffRate) }}</div><div class="l">面积差异率</div></div>
           <div class="mini-metric"><div class="v num">{{ durationText(detail) }}</div><div class="l">作业时长</div></div>
@@ -129,8 +129,9 @@
                 </div>
                 <div class="formula">
                   <div class="formula-title">面积关系说明</div>
-                  <div class="mono">上报面积 {{ fmtMu(detail.reportedArea) }} · 地块面积 {{ fmtMu(detail.landArea) }} · GPS 实际面积 {{ fmtMu(detail.effectiveArea) }}</div>
-                  <div class="hint">“—”表示接口未提供该字段，0 表示接口返回的实际记录值。</div>
+                  <div class="mono">上报面积 {{ detail.reportedArea == null ? '未上报' : fmtMu(detail.reportedArea) }} · 地块面积 {{ fmtMu(detail.landArea) }} · GPS 实际面积 {{ fmtMu(detail.effectiveArea) }}</div>
+                  <div v-if="detail.reportedArea == null" class="hint">本次作业未填写上报面积，差异率暂无法计算。</div>
+                  <div v-else class="hint">差异率按上报面积与 GPS 实际面积计算。</div>
                 </div>
                 <div class="formula" style="margin-top: 10px">
                   <div class="formula-title">幅宽核算（只读）</div>
@@ -262,6 +263,8 @@
 
         <div class="wo-actions">
           <span class="hint" style="margin-right: auto">复核结果将写入作业单并进入结算候选，操作全程留痕。</span>
+          <el-button v-if="canArchive" type="primary" :loading="archiveLoading" @click="runArchive">归档并核算</el-button>
+          <el-tag v-else-if="hasArchivedWorkorder(detail)" type="success">已归档</el-tag>
           <el-button v-if="canFinalReview" type="danger" plain :disabled="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
           <el-button v-else-if="canInitialReview" type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">驳回</el-button>
           <el-button :disabled="reviewLocked" @click="openCorrect">人工修正</el-button>
@@ -374,8 +377,9 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, MagicStick, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
 import { isAdminRole, isAdminUser, isSuperAdmin, isTeamLeader } from '@/stores/permission'
+import { useUserStore } from '@/stores/user'
 import { optionalNum } from '@/utils/adapter'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -458,6 +462,10 @@ onMounted(() => {
 function reviewFor(trajectoryInfoId) {
   return reviewRequests.value.find((r) => r.trajectoryInfoId === trajectoryInfoId) || null
 }
+function hasArchivedWorkorder(w) {
+  return w?.id?.startsWith('WO-') && w.effectiveArea != null && w.track?.length > 0
+}
+
 function webStatus(w) {
   const r = reviewFor(w.id)
   if (r) {
@@ -468,7 +476,7 @@ function webStatus(w) {
     if (r.status === 1) return '初核通过'
     if (r.status === 0) return '待初核'
   }
-  // 无复核 → 轨迹原始状态（后端通常为空）
+  if (hasArchivedWorkorder(w)) return '已核算'
   if (w.status) return w.status
   return '待核算'
 }
@@ -641,6 +649,15 @@ const acctWidth = ref(300)
 const acctLoading = ref(false)
 const acctError = ref('')
 const acctResult = ref(null)
+const archiveLoading = ref(false)
+const userStore = useUserStore()
+const canArchive = computed(() => {
+  const d = detail.value
+  return canLoadWorkorders.value &&
+    (isSuperAdmin() || userStore.permissions?.includes('trajectory:effective:generate')) &&
+    d?.id?.startsWith('WO-') && Number.isFinite(Date.parse(d.endAt)) &&
+    d.effectiveArea == null
+})
 const anomalyLoading = ref(false)
 const anomalyError = ref('')
 const anomalyData = ref(null)
@@ -1238,6 +1255,42 @@ async function runArchived() {
     acctLoading.value = false
   }
 }
+
+async function runArchive() {
+  const d = detail.value
+  if (!canArchive.value || archiveLoading.value) return
+  archiveLoading.value = true
+  try {
+    try {
+      await ElMessageBox.confirm(`归档作业单 ${d.id} 的有效轨迹并回填核算面积？`, '归档并核算', {
+        type: 'warning',
+        confirmButtonText: '确认归档',
+        cancelButtonText: '取消'
+      })
+    } catch {
+      return
+    }
+    if (detail.value !== d || !detailVisible.value || !canArchive.value) return
+    const result = await archiveWorkorder(d.id)
+    ElMessage.success(result.alreadyArchived ? '该作业单已归档' : `归档成功，有效面积 ${fmtArea(result.areaMu)} 亩`)
+    const updated = await listWorkorders().catch(() => null)
+    if (updated) allRows.value = updated
+    const refreshed = updated?.find((row) => row.id === d.id)
+    if (detail.value === d && detailVisible.value) {
+      if (refreshed) {
+        Object.assign(d, refreshed)
+        void loadDetailLand(d)
+      } else {
+        d.effectiveArea = result.areaMu
+      }
+      await loadEffectiveReplay()
+    }
+  } catch (error) {
+    ElMessage.error(error?.message || '轨迹归档失败')
+  } finally {
+    archiveLoading.value = false
+  }
+}
 async function loadAnomalies() {
   // S14.53C-7A（FE-2）：受限角色零请求（异常判定数据源为有效轨迹）
   if (roleBlocked.value) return
@@ -1368,7 +1421,7 @@ const calcRows = computed(() => {
     { label: '轨迹点数', value: pointCount == null ? '—' : `${pointCount} 点`, tone: '' },
     { label: '地块面积', value: fmtMu(d.landArea), tone: '' },
     { label: '边界裁剪', value: boundaryCut == null ? '—' : `− ${fmtMu(boundaryCut)}`, tone: boundaryCut > 0 ? 'neg' : '' },
-    { label: '上报面积', value: fmtArea(d.reportedArea), tone: '' },
+    { label: '上报面积', value: d.reportedArea == null ? '未上报' : fmtArea(d.reportedArea), tone: '' },
     { label: 'GPS 实际面积', value: fmtArea(d.effectiveArea), tone: '' }
   ]
 })

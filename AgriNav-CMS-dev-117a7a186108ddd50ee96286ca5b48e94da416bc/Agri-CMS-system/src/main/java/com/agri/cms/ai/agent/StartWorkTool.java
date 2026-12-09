@@ -140,6 +140,10 @@ public class StartWorkTool implements AgentTool {
         StringBuilder sb = new StringBuilder("确认开始作业？地块：").append(plotName)
                 .append("，类型：").append(workTypeName(workType))
                 .append("，幅宽：").append(width).append(" 厘米");
+        Double reportedArea = ToolArgs.toDouble(ToolArgs.get(arguments, REPORTED_AREA));
+        if (reportedArea != null) {
+            sb.append("，上报面积：").append(reportedArea).append(" 亩");
+        }
         sb.append("。如需调整幅宽，直接告诉我即可。");
         return sb.toString();
     }
@@ -182,6 +186,10 @@ public class StartWorkTool implements AgentTool {
         detail.put("workTypeName", workTypeName(workType));
         detail.put("width", width);
         detail.put("widthDefault", DEFAULT_WIDTH);
+        Double reportedArea = ToolArgs.toDouble(ToolArgs.get(arguments, REPORTED_AREA));
+        if (reportedArea != null) {
+            detail.put("reportedArea", reportedArea);
+        }
         return detail;
     }
 

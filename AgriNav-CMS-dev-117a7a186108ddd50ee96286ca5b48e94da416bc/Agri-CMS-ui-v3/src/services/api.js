@@ -1815,6 +1815,11 @@ export async function archivedAccounting(trajectoryId) {
   return accountingResultFromBackend(payload?.data || {}, false)
 }
 
+export async function archiveWorkorder(trajectoryId) {
+  const payload = await remote.remoteArchiveWorkorder(trajectoryId)
+  return payload.data
+}
+
 /**
  * 轨迹回放：type = ORIGINAL | EFFECTIVE（GET /trajectory/playback）
  *
