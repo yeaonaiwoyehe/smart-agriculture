@@ -14,7 +14,7 @@
                 <path d="M9 21v-6h6v6" />
               </svg>
             </span>
-            <span class="brand-name">田界智航</span>
+            <span class="brand-name">田野通</span>
           </div>
           <h1 class="title">农机作业管控智能管理平台</h1>
           <p class="subtitle">AgriNav · 基于轨迹数据与 AI 智能体的作业全流程管理</p>
@@ -99,7 +99,7 @@
         </el-form>
 
         <div class="login-footer">
-          <span>© {{ year }} 田界智航 · 智慧农业作业管控平台</span>
+          <span>© {{ year }} 田野通 · 智慧农业作业管控平台</span>
         </div>
       </div>
     </div>

@@ -56,6 +56,8 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     @Transactional(rollbackFor = Exception.class)
     public void insert(FarmWorkDTO farmWorkDTO, String userId) {
         UUID uuid = UUID.fastUUID();
+        // 同一地块同一时间只允许一个未结束任务（防重复派活、重复核算、重复结算）
+        assertPlotsAvailable(farmWorkDTO.getLandPlotId(), null);
         //获取FarmWork对象
         FarmWork farmWork = farmWorkDTO.toFarmWork(uuid);
         //设置状态
@@ -76,6 +78,57 @@ public class FarmWorkServiceImpl implements FarmWorkService {
         farmWorkTypeService.saveBatch(farmWorkType);
     }
 
+    /**
+     * 地块占用校验：同一地块同一时间只允许存在一个未结束的任务，
+     * 避免同一块地被重复派活，进而重复作业、重复核算面积、重复结算。
+     *
+     * 判定口径与地块边界编辑使用的 hasOpenWork 保持一致：
+     * 该地块关联的任务中，存在 status=0（可认领）且未过期（end_time 为空或晚于当前时间）的记录即视为占用。
+     *
+     * @param landPlotIds        本次任务关联的地块，可为空
+     * @param excludeFarmWorkId  编辑场景传入自身 ID，避免把自己算成占用
+     */
+    private void assertPlotsAvailable(List<String> landPlotIds, String excludeFarmWorkId) {
+        if (landPlotIds == null || landPlotIds.isEmpty()) {
+            return;
+        }
+        for (String raw : landPlotIds) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            Long plotId;
+            try {
+                plotId = Long.parseLong(raw.trim());
+            } catch (NumberFormatException ignore) {
+                continue;
+            }
+            List<String> workIds = farmWorkLandPlotService.list(
+                            new LambdaQueryWrapper<FarmWorkLandPlot>()
+                                    .eq(FarmWorkLandPlot::getLandPlotId, plotId))
+                    .stream()
+                    .map(FarmWorkLandPlot::getFarmWorkId)
+                    .filter(Objects::nonNull)
+                    .toList();
+            if (workIds.isEmpty()) {
+                continue;
+            }
+            List<FarmWork> active = farmWorkInfoService.list(new LambdaQueryWrapper<FarmWork>()
+                    .in(FarmWork::getId, workIds)
+                    .eq(FarmWork::getStatus, Constants.AVAILABLE)
+                    .and(w -> w.isNull(FarmWork::getEndTime).or().gt(FarmWork::getEndTime, LocalDateTime.now())));
+            FarmWork conflict = active.stream()
+                    .filter(w -> excludeFarmWorkId == null || !excludeFarmWorkId.equals(w.getId()))
+                    .findFirst()
+                    .orElse(null);
+            if (conflict != null) {
+                LandPlot plot = landPlotService.getById(plotId);
+                String plotName = plot == null || plot.getLandName() == null ? String.valueOf(plotId) : plot.getLandName();
+                throw new ServiceException("地块「" + plotName + "」已有未结束的任务「" + conflict.getName()
+                        + "」，请先完成并下架后再发布新任务");
+            }
+        }
+    }
+
     @Override
     public void deleteById(String id) {
         // 写操作所有权校验，防止越权下架他人农活
@@ -92,6 +145,8 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     public void update(FarmWorkDTO farmWorkDTO, String userId) {
         // 写操作所有权校验，防止越权修改他人农活
         assertCanManage(farmWorkDTO.getId());
+        // 编辑同样校验地块占用，排除自身这条任务
+        assertPlotsAvailable(farmWorkDTO.getLandPlotId(), farmWorkDTO.getId());
         //将FarmWorkDTO转换为FarmWork对象
         FarmWork farmWork = farmWorkDTO.toFarmWork();
         //将FarmWorkDTO转为FarmWorkCrop集合
@@ -184,8 +239,13 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     }
 
     /**
-     * 数据范围：全量角色（admin/company_admin）不加条件；队长限本片区成员创建的数据；
-     * 其余角色（finance、operator）仅本人创建的数据。归属字段 createBy 存 user_id。
+     * 数据范围：全量角色（admin/company_admin/finance）不加条件；队长限本片区发布的数据；
+     * 其余角色（operator）可见"平台可认领任务 + 自己发布的任务"。
+     * 归属字段 createBy 存 user_id。
+     *
+     * 注意：farm_work 是"任务"而不是"个人资产"。机手本职是接单、没有发单权限
+     * （Controller 的 hasPermi('home:farmWork:add') 只对管理员放行，sys_menu 也没有该按钮），
+     * 若仍按 create_by = 本人 过滤，机手将永远看到空列表——这是 2026-12-09 修正的缺陷。
      */
     private void applyDataScope(LambdaQueryWrapper<FarmWork> wrapper, String userId) {
         LoginScope scope = LoginScope.current();
@@ -201,7 +261,10 @@ public class FarmWorkServiceImpl implements FarmWorkService {
             }
             return;
         }
-        wrapper.eq(FarmWork::getCreateBy, userId);
+        // 机手：平台发布的可认领任务（status=0）+ 自己发布的任务（若有权限发布）
+        wrapper.and(w -> w.eq(FarmWork::getStatus, Constants.AVAILABLE)
+                .or()
+                .eq(FarmWork::getCreateBy, userId));
     }
 
     /**

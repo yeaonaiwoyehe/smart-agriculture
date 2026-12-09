@@ -1,17 +1,22 @@
 package com.agri.cms.ai.agent;
 
+import com.agri.cms.ai.agent.mapper.AgentTaskClaimMapper;
 import com.agri.cms.ai.agent.mapper.WorkOrderGeoMapper;
 import com.agri.cms.ai.tool.ReceiptGenerator;
+import com.agri.cms.common.constant.Constants;
+import com.agri.cms.system.domain.FarmWork;
 import com.agri.cms.system.domain.FieldWork;
 import com.agri.cms.system.domain.FarmWorkLandPlot;
 import com.agri.cms.system.domain.LandPlot;
 import com.agri.cms.system.domain.TrajectoryInfo;
+import com.agri.cms.system.mapper.FarmWorkInfoMapper;
 import com.agri.cms.system.mapper.FarmWorkLandPlotMapper;
 import com.agri.cms.system.mapper.FieldWorkMapper;
 import com.agri.cms.system.mapper.LandPlotMapper;
 import com.agri.cms.system.mapper.TrajectoryInfoMapper;
 import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -59,19 +64,27 @@ public class WorkOrderService {
     private final FieldWorkMapper fieldWorkMapper;
     private final FarmWorkLandPlotMapper farmWorkLandPlotMapper;
     private final ReceiptGenerator receiptGenerator;
+    /** 认领记录：开工时用于把作业单与农活任务绑定 */
+    private final AgentTaskClaimMapper claimMapper;
+    /** 农活任务：完工时把对应任务置为已完成，自动释放地块 */
+    private final FarmWorkInfoMapper farmWorkMapper;
 
     public WorkOrderService(TrajectoryInfoMapper trajectoryInfoMapper,
                             WorkOrderGeoMapper geoMapper,
                             LandPlotMapper landPlotMapper,
                             FieldWorkMapper fieldWorkMapper,
                             FarmWorkLandPlotMapper farmWorkLandPlotMapper,
-                            ReceiptGenerator receiptGenerator) {
+                            ReceiptGenerator receiptGenerator,
+                            AgentTaskClaimMapper claimMapper,
+                            FarmWorkInfoMapper farmWorkMapper) {
         this.trajectoryInfoMapper = trajectoryInfoMapper;
         this.geoMapper = geoMapper;
         this.landPlotMapper = landPlotMapper;
         this.fieldWorkMapper = fieldWorkMapper;
         this.farmWorkLandPlotMapper = farmWorkLandPlotMapper;
         this.receiptGenerator = receiptGenerator;
+        this.claimMapper = claimMapper;
+        this.farmWorkMapper = farmWorkMapper;
     }
 
     /**
@@ -87,11 +100,23 @@ public class WorkOrderService {
      * @param userName     当前登录账号（手机号）
      * @return 作业单结果
      */
-    @Transactional(rollbackFor = Exception.class)
     public WorkOrderResult startWork(Long plotId, Long workTypeId, Integer width,
                                      BigDecimal reportedAreaMu,
                                      Double longitude, Double latitude,
                                      String userId, String userName) {
+        return startWork(plotId, workTypeId, width, reportedAreaMu, longitude, latitude, userId, userName, null);
+    }
+
+    /**
+     * 开始作业（可关联农活任务）：作业单绑定任务后，完工时任务自动置为已完成，地块随之释放。
+     *
+     * @param farmWorkId 农活任务 ID，可空；为空时按"该机手已认领且落在同一地块"的唯一任务推断
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WorkOrderResult startWork(Long plotId, Long workTypeId, Integer width,
+                                     BigDecimal reportedAreaMu,
+                                     Double longitude, Double latitude,
+                                     String userId, String userName, String farmWorkId) {
         String invalidPosition=validatePosition(longitude,latitude);
         if(invalidPosition!=null)return fail(null,invalidPosition);
         if (plotId == null) {
@@ -141,6 +166,8 @@ public class WorkOrderService {
         info.setStatus(STATUS_IN_PROGRESS);
         info.setStartTime(now);
         info.setPlotId(plotId);
+        // 绑定农活任务：显式传入优先，否则按认领记录唯一推断；绑定失败不阻断开工
+        info.setFarmWorkId(resolveFarmWorkId(farmWorkId, userId, plotId));
         info.setArea(null); // 面积待轨迹核算，不估算
         info.setReportedArea(reportedAreaMu == null ? null : reportedAreaMu.stripTrailingZeros());
         trajectoryInfoMapper.insert(info);
@@ -195,6 +222,8 @@ public class WorkOrderService {
         info.setStatus(STATUS_FINISHED);
         // area 保持待核算，由后续轨迹核算流程回填，不在此估算
         trajectoryInfoMapper.updateById(info);
+        // 完工即释放地块：把绑定的农活任务置为已完成
+        completeBoundFarmWork(info.getFarmWorkId());
 
         String receiptNo = receiptGenerator.next();
         log.info("[A-12] 用户 {} 结束作业单 {}，回执 {}，超界提醒={}",
@@ -364,8 +393,96 @@ public class WorkOrderService {
         return "WO-" + date + "-" + random;
     }
 
+    /**
+     * 管理员强制结束作业单：机手失联、设备损坏等无法自行完工时使用。
+     *
+     * 与机手自己完工的区别：多记录一个强制原因（force_end_reason），便于事后追溯；
+     * 其余处理一致——置结束时间与完成状态，并把绑定的农活置为已完成以释放地块。
+     * 作业面积仍留空，等轨迹核算流程回填，不在强制结束时估算。
+     */
+    public WorkOrderResult forceEnd(String workOrderId, String reason, String operatorId) {
+        if (workOrderId == null || workOrderId.isBlank()) {
+            return fail(null, "缺少作业单号，无法强制结束。");
+        }
+        TrajectoryInfo info = trajectoryInfoMapper.selectById(workOrderId);
+        if (info == null) {
+            return fail(workOrderId, "未找到作业单 " + workOrderId + "，请核对单号。");
+        }
+        if (info.getStatus() == null || info.getStatus() != STATUS_IN_PROGRESS) {
+            return fail(workOrderId, "该作业单已结束，无需重复操作。");
+        }
+        info.setEndTime(LocalDateTime.now(WORK_ZONE));
+        info.setStatus(STATUS_FINISHED);
+        info.setForceEndReason(reason == null || reason.isBlank() ? "管理员强制结束" : reason.trim());
+        trajectoryInfoMapper.updateById(info);
+        // 释放地块：把绑定的农活置为已完成（与原完工逻辑一致）
+        completeBoundFarmWork(info.getFarmWorkId());
+
+        String receiptNo = receiptGenerator.next();
+        log.info("[A-12] 管理员 {} 强制结束作业单 {}，原因={}", operatorId, workOrderId, info.getForceEndReason());
+        return new WorkOrderResult(true,
+                "已强制结束作业单 " + workOrderId + "。作业面积仍待轨迹核算，任务已置为已完成并释放地块。",
+                workOrderId, workOrderId, STATUS_FINISHED, "已结束", receiptNo, null);
+    }
+
     private WorkOrderResult fail(String workOrderId, String message) {
         log.info("[A-12] 作业单操作失败 workOrderId={} 原因={}", workOrderId, message);
         return new WorkOrderResult(false, message, workOrderId, null, null, null, null, null);
+    }
+
+    /**
+     * 解析作业单要绑定的农活任务。
+     * 1. 显式传入（从任务卡片开工，或用户说了工单号）直接采用；
+     * 2. 否则在"该机手已认领且未完成"的任务里，按同一地块唯一定位——命中多条时宁可不绑定，
+     *    避免把作业记到错误的农活上。
+     */
+    private String resolveFarmWorkId(String farmWorkId, String userId, Long plotId) {
+        if (farmWorkId != null && !farmWorkId.isBlank()) {
+            return farmWorkId.trim();
+        }
+        try {
+            List<String> claimedIds = claimMapper.selectList(new LambdaQueryWrapper<AgentTaskClaim>()
+                            .eq(AgentTaskClaim::getUserId, userId)
+                            .eq(AgentTaskClaim::getStatus, "CLAIMED"))
+                    .stream()
+                    .map(AgentTaskClaim::getFarmWorkId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+            if (claimedIds.isEmpty()) {
+                return null;
+            }
+            List<String> matched = farmWorkMapper.selectBatchIds(claimedIds).stream()
+                    .filter(work -> work.getStatus() != null && work.getStatus() == Constants.AVAILABLE)
+                    .filter(work -> farmWorkLandPlotMapper.selectCount(new LambdaQueryWrapper<FarmWorkLandPlot>()
+                            .eq(FarmWorkLandPlot::getFarmWorkId, work.getId())
+                            .eq(FarmWorkLandPlot::getLandPlotId, plotId)) > 0)
+                    .map(FarmWork::getId)
+                    .toList();
+            return matched.size() == 1 ? matched.get(0) : null;
+        } catch (RuntimeException ignored) {
+            // 绑定属于增强信息，失败不能拖累开工
+            log.warn("[A-12] 作业单绑定农活任务失败，本次不绑定，plotId={}", plotId, ignored);
+            return null;
+        }
+    }
+
+    /**
+     * 完工后把绑定的农活任务置为已完成，地块由此自动释放（不再需要手动下架）。
+     * 只更新仍处于"可认领"状态的任务，避免覆盖下架等人工操作。
+     */
+    private void completeBoundFarmWork(String farmWorkId) {
+        if (farmWorkId == null || farmWorkId.isBlank()) {
+            return;
+        }
+        try {
+            int updated = farmWorkMapper.update(null, new LambdaUpdateWrapper<FarmWork>()
+                    .set(FarmWork::getStatus, Constants.COMPLETED)
+                    .eq(FarmWork::getId, farmWorkId)
+                    .eq(FarmWork::getStatus, Constants.AVAILABLE));
+            log.info("[A-12] 作业单完工，农活 {} 状态更新 {} 行", farmWorkId, updated);
+        } catch (RuntimeException failure) {
+            log.warn("[A-12] 农活 {} 置为已完成失败，地块需手动释放", farmWorkId, failure);
+        }
     }
 }

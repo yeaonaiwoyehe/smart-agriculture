@@ -71,6 +71,7 @@
           highlight-current-row
           style="width: 100%"
           @row-click="onRowClick"
+          @selection-change="onSelectionChange"
         >
           <el-table-column type="selection" width="30" />
           <el-table-column label="编码" width="94" show-overflow-tooltip>
@@ -435,6 +436,11 @@ const blocked = computed(() => !adminUser.value && !tlUser.value)
 
 // 地块拆分/合并（develop 新增功能）
 const selectedRows = ref([])
+// 表格勾选结果：拆分要求选中 1 块、合并要求选中 2 块，
+// 缺了这条绑定 selectedRows 永远是空数组，两个按钮会一直置灰（2026-12-09 修复）
+function onSelectionChange(rows) {
+  selectedRows.value = Array.isArray(rows) ? rows : []
+}
 const splitTarget = ref(null)
 const mergeTargets = ref(null)
 const boundaryTarget = ref(null)

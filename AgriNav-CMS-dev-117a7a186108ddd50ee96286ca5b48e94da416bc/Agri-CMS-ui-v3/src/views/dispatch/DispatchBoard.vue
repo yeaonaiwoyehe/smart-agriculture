@@ -2,7 +2,6 @@
   <div class="page" v-loading="loading">
     <PageHeader title="作业调度管理" desc="作业派单与调度跟踪">
       <template #actions>
-        <el-button v-if="canLoadTasks" :icon="Plus" @click="openCreate">发布作业需求</el-button>
         <el-button v-if="canLoadTasks" :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
       </template>
     </PageHeader>
@@ -13,7 +12,10 @@
       description="当前账号的角色未覆盖作业需求模块。" />
 
     <el-tabs v-model="activeTab" class="mt-3" @tab-change="handleTabChange">
-      <el-tab-pane label="作业需求" name="tasks">
+      <!-- 2026-12-09：作业需求的发布/编辑与「农田作业管理」完全重复（同一张 farm_work），
+           这里不再展示该页签，任务统一在「农田作业管理」维护；本页专注派单与追踪。
+           页签内容暂时保留仅用于内部数据加载（tasks 仍供派单弹窗选择作业需求）。 -->
+      <el-tab-pane v-if="false" label="作业需求" name="tasks">
     <!-- S14.55B-1：按要求移除顶部常驻说明，仅保留 PageHeader 标题与副标题。 -->
     <div class="grid cols-4 mt-3">
       <StatCard label="可接单" :value="stat.available" unit="条" icon="Promotion" tone="amber" foot="当前页" />
@@ -467,6 +469,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, InfoFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import {
@@ -500,6 +503,8 @@ const KANBAN_COLUMNS = [
 
 const loading = ref(false)
 const loadError = ref('')
+// 支持从「农田作业管理」行内“派单”跳转：/dispatch?farmWorkId=xxx
+const route = useRoute()
 const tasks = ref([])
 const total = ref(null)
 const lands = ref([])
@@ -735,8 +740,18 @@ function handleSizeChange(size) {
   loadTasks()
 }
 
-onMounted(load)
-
+onMounted(async () => {
+  await load()
+  // 页签默认就是「派单调度」，不会触发 tab-change，这里显式初始化一次，
+  // 否则统计卡片全是「—」、派单记录显示 0 条（2026-12-09 默认页签改动引入）
+  if (canLoadTasks.value && !dispatchLoaded.value) {
+    dispatchLoaded.value = true
+    await loadDispatchTab()
+  }
+  // 从「农田作业管理」行内“派单”跳转：预选该条作业需求并直接打开派单弹窗
+  const presetFarmWorkId = route.query?.farmWorkId
+  if (presetFarmWorkId) openAssign('single', presetFarmWorkId)
+})
 /* ---------------- 行操作 ---------------- */
 function onRowCommand(cmd, row) {
   if (cmd === 'detail') openDetail(row)
@@ -925,7 +940,8 @@ function writeErrorText(action, error, perm) {
 const canDispatch = computed(() => isSuperAdmin() || hasAnyRole(['admin', 'team_leader']))
 const currentUserId = computed(() => toStringId(userStore.userId ?? userStore.user?.userId))
 
-const activeTab = ref('tasks')
+// 作业需求页签已隐藏（任务统一在「农田作业管理」维护），默认直接进派单调度
+const activeTab = ref('dispatch')
 const dispatchLoaded = ref(false)
 const dispatches = ref([])
 const dispatchRows = ref([])
@@ -1200,9 +1216,11 @@ const assignTaskOptions = computed(() => {
     .map((t) => ({ id: t.id, name: t.name || t.id }))
 })
 
-function openAssign(mode) {
+function openAssign(mode, presetFarmWorkId) {
   assignMode.value = mode
   Object.assign(assignForm, { farmWorkId: '', farmWorkIds: [], assigneeId: '', deadline: '', remark: '' })
+  // 从「农田作业管理」行内“派单”跳转过来时，直接预选该条作业需求
+  if (presetFarmWorkId) assignForm.farmWorkId = String(presetFarmWorkId)
   assignVisible.value = true
   if (canDispatch.value && !suggestions.value && !suggestionsLoading.value) loadSuggestions()
 }

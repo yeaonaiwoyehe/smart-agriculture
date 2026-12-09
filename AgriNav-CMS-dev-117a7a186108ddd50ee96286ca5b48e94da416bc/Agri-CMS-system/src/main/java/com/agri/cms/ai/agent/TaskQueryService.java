@@ -76,11 +76,20 @@ public class TaskQueryService {
     }
 
     /**
-     * 农活类型（2001-2008）映射为作业/单价类型（4001-4006）。
+     * 农活类型映射为作业/单价类型（4001-4006）。
+     * 任务表单直接存 work 表 ID（4001~4006）时原样返回；work_type（2001~2006）走映射表。
      * 2007 无人机飞防、2008 粮食转运暂无映射，返回 null。
      */
     public Long pricingTypeOf(Long workTypeId) {
-        return workTypeId == null ? null : WORK_TYPE_TO_PRICING_TYPE.get(workTypeId);
+        if (workTypeId == null) {
+            return null;
+        }
+        Long mapped = WORK_TYPE_TO_PRICING_TYPE.get(workTypeId);
+        if (mapped != null) {
+            return mapped;
+        }
+        // 已经是 work 表 ID（任务表单来源），本身就是计价 ID
+        return workTypeId >= 4001 && workTypeId <= 4006 ? workTypeId : null;
     }
 
     /**

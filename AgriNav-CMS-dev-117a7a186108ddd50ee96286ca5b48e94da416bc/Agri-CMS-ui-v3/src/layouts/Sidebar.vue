@@ -5,7 +5,7 @@
         <el-icon :size="19"><Sunny /></el-icon>
       </div>
       <div class="brand-text">
-        <div class="brand-name">田界智航</div>
+        <div class="brand-name">田野通</div>
         <div class="brand-sub">农机作业智能管理平台</div>
       </div>
     </div>

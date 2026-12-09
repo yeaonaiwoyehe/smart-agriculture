@@ -26,6 +26,10 @@ public class TrajectoryInfo {
     private LocalDateTime endTime;
     private String trajectoryImg;
     private Long plotId;
+    /** 关联的农活任务 ID：开工时按工单号或机手认领记录绑定，完工时据此把任务置为已完成 */
+    private String farmWorkId;
+    /** 管理员强制结束的原因（机手失联、设备异常等），普通完工为空 */
+    private String forceEndReason;
     /** 平台按轨迹核算的 GPS 实际有效覆盖面积（亩），归档时回填 */
     private BigDecimal area;
     /** 农户/终端开工时登记（或自算后上报）的作业面积（亩），用于和 GPS 实际面积算差异率 */
@@ -142,5 +146,21 @@ public class TrajectoryInfo {
 
     public void setReportedArea(BigDecimal reportedArea) {
         this.reportedArea = reportedArea;
+    }
+
+    public String getFarmWorkId() {
+        return farmWorkId;
+    }
+
+    public void setFarmWorkId(String farmWorkId) {
+        this.farmWorkId = farmWorkId;
+    }
+
+    public String getForceEndReason() {
+        return forceEndReason;
+    }
+
+    public void setForceEndReason(String forceEndReason) {
+        this.forceEndReason = forceEndReason;
     }
 }

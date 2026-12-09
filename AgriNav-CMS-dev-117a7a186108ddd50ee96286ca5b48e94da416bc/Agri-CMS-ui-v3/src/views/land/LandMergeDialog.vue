@@ -40,7 +40,14 @@ const emit = defineEmits(['close', 'saved'])
 const preview = ref(null)
 const loading = ref(false)
 const saving = ref(false)
-const name = ref('合并地块')
+// 合并后的地块名：沿用来源地块名，去掉拆分产生的 -1/-2 后缀。
+// 原来固定写死"合并地块"，拆分再合并后原名就丢了（2026-12-09 修正）。
+function defaultMergedName(lands) {
+  const first = Array.isArray(lands) && lands.length ? String(lands[0]?.landName || '').trim() : ''
+  if (!first) return ''
+  return first.replace(/-\d+$/, '')
+}
+const name = ref(defaultMergedName(props.lands))
 const error = ref('')
 const colors = ['#a15b35', '#356b9c']
 const ids = computed(() => props.lands.map(land => land.id))

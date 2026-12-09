@@ -36,14 +36,14 @@ public class FieldWorkController {
     CropWorkServiceImpl cropWorkService;
 
     @GetMapping("/getWork")
-    @PreAuthorize("@ss.hasPermi('field:work:check')")
     @Operation(summary = "查看数据库中可用的工作类型列表")
     public AjaxResult getFieldWorks(@RequestParam @NotNull Long cropId) {
+        // 只读字典接口，登录即可读取：field:work:check 在 sys_menu 中无对应按钮，
+        // 非 admin 角色会被 403 拦掉，导致作物选定后"作业类型"下拉为空。
         return fieldWorkService.getAvailableFieldWorks(cropId);
     }
 
     @GetMapping("/list")
-    @PreAuthorize("@ss.hasPermi('field:work:check')")
     @Operation(summary = "获取全部可用工作类型")
     public AjaxResult getWorkByCropId() {
         return AjaxResult.success(fieldWorkService.list());
