@@ -114,8 +114,6 @@ services:
     container_name: agrinav-cms
     restart: unless-stopped
     depends_on:
-      mysql:
-        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -124,11 +122,7 @@ services:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: pro
-      MYSQL_HOST: mysql
-      MYSQL_PORT: ${MYSQL_PORT}
-      MYSQL_DB: ${MYSQL_DB}
-      MYSQL_USER: ${MYSQL_USER}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      # 单库架构：若依系统表已并入 PostgreSQL，不再需要 MySQL 连接参数
       PG_HOST: postgres
       PG_PORT: ${PG_PORT}
       PG_DB: ${PG_DB}
