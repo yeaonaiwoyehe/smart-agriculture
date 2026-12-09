@@ -45,6 +45,14 @@ const WORK_TYPE_TO_PRICING: Record<number, number> = {
   2006: 4006
 }
 
+/** 农活类型可能是 2001-2006，也可能直接存计价类型 4001-4006，统一归一到计价类型 */
+function toPricingType(typeId: number): number {
+  if (!typeId) return 0
+  const mapped = WORK_TYPE_TO_PRICING[typeId]
+  if (mapped) return mapped
+  return typeId >= 4001 && typeId <= 4006 ? typeId : 0
+}
+
 interface FarmWorkVO {
   id: string
   name: string
@@ -82,6 +90,23 @@ interface DispatchVO {
 function toTime(value?: string | null): string {
   if (!value) return ''
   return String(value).replace('T', ' ')
+}
+
+/**
+ * 后端容器时区为 UTC，派单/接收等瞬时时间会以 UTC 字符串返回，
+ * 这里按 UTC 解析后转成手机本地时间（如 07:37 UTC → 15:37）。
+ * 注意：作业截止时间是管理员填写的日期时刻，不做时区换算。
+ */
+function toLocalText(value?: string | null): string {
+  if (!value) return ''
+  const raw = String(value).trim()
+  const iso = /([zZ]|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw.replace(' ', 'T')}Z`
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return raw.replace('T', ' ')
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(
+    d.getMinutes()
+  )}`
 }
 
 function buildPlot(
@@ -177,7 +202,7 @@ async function fetchMyClaims(): Promise<Map<string, ClaimInfo>> {
       farmWorkId = ''
     }
     if (farmWorkId && !map.has(farmWorkId)) {
-      map.set(farmWorkId, { receiptNo: row.receiptNo, claimedAt: toTime(row.createTime) })
+      map.set(farmWorkId, { receiptNo: row.receiptNo, claimedAt: toLocalText(row.createTime) })
     }
   })
   return map
@@ -209,7 +234,7 @@ function farmWorkToTask(
 ): Task {
   const plotId = work.landPlotId?.[0]
   const typeId = Number(work.workTypeId?.[0] || 0)
-  const pricingType = WORK_TYPE_TO_PRICING[typeId]
+  const pricingType = toPricingType(typeId)
   const unitPrice = pricingType && units[pricingType] ? units[pricingType] : 0
   return {
     id: work.id,
@@ -228,7 +253,7 @@ function farmWorkToTask(
     unitPrice,
     status: claim ? 'claimed' : 'pending',
     deadline: toTime(work.endTime),
-    publishTime: toTime(work.createTime),
+    publishTime: toLocalText(work.createTime),
     requirement: work.cropName?.[0] ? `${work.cropName[0]}地块，${work.workTypeName?.[0] || ''}` : '',
     publisher: work.createBy || '',
     contactPhone: work.phoneNumber || '',
@@ -250,7 +275,7 @@ function dispatchToTask(
   if (!status) return null
   const work = dispatch.farmWorkId ? workMap.get(dispatch.farmWorkId) : undefined
   const typeId = Number(work?.workTypeId?.[0] || 0)
-  const pricingType = WORK_TYPE_TO_PRICING[typeId]
+  const pricingType = toPricingType(typeId)
   const unitPrice = pricingType && units[pricingType] ? units[pricingType] : 0
   return {
     id: String(dispatch.id),
@@ -269,11 +294,11 @@ function dispatchToTask(
     unitPrice,
     status,
     deadline: toTime(dispatch.deadline),
-    publishTime: toTime(dispatch.dispatchTime),
+    publishTime: toLocalText(dispatch.dispatchTime),
     requirement: dispatch.remark || '',
     publisher: dispatch.assigneeNick || dispatch.assigneeName || '',
     contactPhone: work?.phoneNumber || '',
-    claimedAt: toTime(dispatch.acceptTime) || claim?.claimedAt,
+    claimedAt: toLocalText(dispatch.acceptTime) || claim?.claimedAt,
     receiptNo: claim?.receiptNo,
     finishedAt: toTime(dispatch.completeTime) || undefined,
     // 待接收的派单可以直接自己接收（PUT /dispatch/{id}/accept），不走助手
@@ -352,7 +377,8 @@ export async function fetchTodayTasks(): Promise<Task[]> {
 export async function fetchTaskDetail(id: string): Promise<Task> {
   if (isMockEnabled()) return mockTask.fetchTaskDetail(id)
   const all = await buildAllTasks()
-  const hit = all.find((t) => t.id === id || t.taskNo === id)
+  // 助手卡片可能用农活 UUID 作为编号，这里同时按农活 ID 匹配
+  const hit = all.find((t) => t.id === id || t.taskNo === id || t.farmWorkId === id)
   if (hit) return hit
   throw new NotSupportedError('任务不存在、已下架，或不属于当前账号')
 }

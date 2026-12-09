@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import SfIcon from '@/components/SfIcon.vue'
 import type { Task } from '@/types'
 import { TASK_STATUS_TEXT } from '@/utils/constants'
-import { formatArea, formatTime } from '@/utils/format'
+import { formatArea, formatDate } from '@/utils/format'
 
 const props = defineProps<{ task: Task }>()
 const emit = defineEmits<{
@@ -28,7 +28,7 @@ const statusClass = computed(() => {
 })
 
 const statusText = computed(() => TASK_STATUS_TEXT[props.task.status])
-const deadlineLabel = computed(() => `截止 ${formatTime(props.task.deadline)}`)
+const deadlineLabel = computed(() => `截止 ${formatDate(props.task.deadline)}`)
 </script>
 
 <template>
@@ -84,5 +84,24 @@ const deadlineLabel = computed(() => `截止 ${formatTime(props.task.deadline)}`
 
 .task-price {
   color: var(--ink-2);
+}
+
+/* 底部左侧信息可收缩，右侧按钮固定宽度，避免“导航/查看”被挤成竖排 */
+.task-foot > .small {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-foot > .row {
+  flex: none;
+}
+
+.task-foot .btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+.task-foot .btn text {
+  white-space: nowrap;
 }
 </style>

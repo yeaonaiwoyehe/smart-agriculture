@@ -2,15 +2,15 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
-import type { AgentMessage } from '@/types'
-import { AGENT_SUGGESTIONS } from '@/api/agent'
+import type { AgentMessage, WorkPickOption } from '@/types'
+import { AGENT_SUGGESTIONS, prepareAgentStartWork } from '@/api/agent'
 import { createAsrSession } from '@/api/asr'
 import { useAgentStore } from '@/stores/agent'
 import { useAppStore } from '@/stores/app'
 import { go, goBack } from '@/utils/nav'
 import { parseAnswerBlocks } from '@/utils/markdown'
 import type { AnswerBlock, TaskFieldKind } from '@/utils/markdown'
-import { confirmAction, toast } from '@/utils/ui'
+import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import SfDialog from '@/components/SfDialog.vue'
 
 const store = useAgentStore()
@@ -105,6 +105,42 @@ async function handleSend(preset?: string) {
   if (!text || store.busy) return
   if (preset === undefined) input.value = ''
   await store.send(text)
+}
+
+/** 多任务开工：点选候选任务后生成开工确认卡片，由用户核对幅宽再开工 */
+async function chooseWork(msg: AgentMessage, option: WorkPickOption) {
+  if (store.busy || !option.farmWorkId) return
+  showLoading('准备中')
+  try {
+    const reply = await prepareAgentStartWork(option.farmWorkId, 200)
+    hideLoading()
+    if (!reply.confirm?.token) {
+      toast(reply.text || '开工准备失败，请稍后再试')
+      return
+    }
+    // 选中后收起候选卡片，避免重复点击
+    msg.pick = undefined
+    store.push({
+      role: 'user',
+      text: `开始「${option.workName || option.plotName || '该任务'}」`
+    })
+    store.push({
+      role: 'agent',
+      text: '',
+      pendingConfirm: {
+        action: 'start_work',
+        label: '确认开工',
+        summary: '',
+        token: reply.confirm.token,
+        detail: reply.confirm.detail,
+        width: reply.confirm.detail?.width ?? 200
+      }
+    })
+    scrollToBottom()
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '开工准备失败'))
+  }
 }
 
 async function handleConfirm(msg: AgentMessage) {
@@ -483,7 +519,7 @@ function toolStatusColor(status: string) {
                   <view v-else class="task-card" @tap="openTaskDetail(b.taskId)">
                     <view class="tc-head">
                       <view class="tc-left">
-                        <text class="tc-code">{{ b.taskCode || b.taskId }}</text>
+                        <text v-if="b.taskCode" class="tc-code">{{ b.taskCode }}</text>
                         <text
                           v-if="b.badge"
                           class="tc-badge"
@@ -536,6 +572,29 @@ function toolStatusColor(status: string) {
                   </view>
                 </template>
               </template>
+            </view>
+
+            <!-- 多任务开工：候选任务卡片，点选后进入幅宽确认 -->
+            <view v-if="msg.pick && msg.pick.length" class="pick-stack">
+              <view
+                v-for="(o, pi) in msg.pick"
+                :key="o.farmWorkId || pi"
+                class="pick-card"
+                @tap="chooseWork(msg, o)"
+              >
+                <view class="pick-main">
+                  <text class="pick-name">{{ o.workName || o.workTypeName || '作业任务' }}</text>
+                  <view class="pick-meta">
+                    <text v-if="o.plotName" class="pick-meta-item">{{ o.plotName }}</text>
+                    <text v-if="o.area" class="pick-meta-item">{{ o.area }} 亩</text>
+                    <text v-if="o.unitPrice" class="pick-meta-item">{{ o.unitPrice }} 元/亩</text>
+                  </view>
+                </view>
+                <view class="pick-go">
+                  <text>选它</text>
+                  <SfIcon name="chevron" :size="20" color="#1c6a4f" />
+                </view>
+              </view>
             </view>
 
             <view v-if="msg.card" class="acard">
@@ -1665,5 +1724,68 @@ function toolStatusColor(status: string) {
 
 .ph {
   color: #8d9c91;
+}
+
+/* ---------- 多任务开工：候选任务卡片 ---------- */
+.pick-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  margin-top: 16rpx;
+  width: 100%;
+}
+
+.pick-card {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 22rpx 24rpx;
+  border-radius: 26rpx;
+  background: #ffffff;
+  border: 2rpx solid #e4ece6;
+  box-shadow: 0 8rpx 24rpx rgba(20, 81, 61, 0.06);
+}
+
+.pick-card:active {
+  border-color: #1c6a4f;
+  background: #f3faf6;
+}
+
+.pick-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.pick-name {
+  display: block;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #14513d;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  margin-top: 8rpx;
+  font-size: 23rpx;
+  color: #7d938a;
+}
+
+.pick-go {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2rpx;
+  height: 60rpx;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  background: #e8f6ee;
+  color: #1c6a4f;
+  font-size: 25rpx;
+  font-weight: 700;
 }
 </style>

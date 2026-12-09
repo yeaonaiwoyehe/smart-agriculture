@@ -9,7 +9,7 @@ import type { Plot, Settlement, Task } from '@/types'
 import type { SettlementSummary } from '@/mock/settlement'
 import type { TaskCounts } from '@/mock/task'
 import type { WorkStats } from '@/mock/work'
-import { fetchTodayTasks, fetchTaskCounts } from '@/api/task'
+import { fetchTaskList, fetchTaskCounts, claimTask } from '@/api/task'
 import { fetchWorkStats } from '@/api/work'
 import { fetchSettlementList, fetchSettlementSummary } from '@/api/settlement'
 import { fetchPlotById, fetchPlots } from '@/api/user'
@@ -39,10 +39,23 @@ const selectedTaskId = ref('')
 let timer: ReturnType<typeof setInterval> | null = null
 
 const isWorking = computed(() => work.current?.status === 1)
-const claimedTasks = computed(() => tasks.value.filter((t) => t.status === 'claimed'))
+/** 首页可选任务：待接收 + 待作业（进行中的作业由 work.current 展示） */
+const selectableTasks = computed(() =>
+  tasks.value.filter((t) => t.status === 'pending' || t.status === 'claimed')
+)
 const currentTask = computed(() => {
-  const selected = claimedTasks.value.find((t) => t.id === selectedTaskId.value)
-  return selected || claimedTasks.value[0] || tasks.value[0] || null
+  const selected = selectableTasks.value.find((t) => t.id === selectedTaskId.value)
+  return (
+    selected ||
+    selectableTasks.value.find((t) => t.status === 'claimed') ||
+    selectableTasks.value[0] ||
+    null
+  )
+})
+const heroStatus = computed(() => {
+  if (isWorking.value) return '作业中'
+  if (!currentTask.value) return '今日空闲'
+  return currentTask.value.status === 'pending' ? '待接收' : '待作业'
 })
 const currentPlot = computed<Plot | null>(() => {
   const id = work.current?.plotId || currentTask.value?.plot.plotId
@@ -91,9 +104,9 @@ async function load() {
   try {
     const jobs: Array<Promise<any>> = [
       work.refresh(),
-      // 后端暂无任务接口，真实模式下保持空数据，不阻塞首页其他模块
-      fetchTodayTasks()
-        .then((v) => (tasks.value = v))
+      // 首页需要展示待接收 + 待作业的任务，供用户在卡片上切换当前任务
+      fetchTaskList('all')
+        .then((v) => (tasks.value = v.filter((t) => t.status === 'pending' || t.status === 'claimed')))
         .catch(() => (tasks.value = [])),
       fetchTaskCounts()
         .then((v) => (counts.value = v))
@@ -133,15 +146,39 @@ function startTick() {
   }, 1000)
 }
 
-function chooseStartTask(candidates: Task[]): Promise<Task | null> {
+const taskSheetVisible = ref(false)
+let taskSheetResolver: ((t: Task | null) => void) | null = null
+
+/** 打开「选择当前任务」底部弹层；返回用户选中的任务，取消返回 null */
+function openTaskSheet(): Promise<Task | null> {
+  if (selectableTasks.value.length <= 1) return Promise.resolve(selectableTasks.value[0] || null)
+  taskSheetVisible.value = true
   return new Promise((resolve) => {
-    uni.showActionSheet({
-      title: '选择要开始的任务',
-      itemList: candidates.map((t) => `${t.plot.plotName} · ${t.workTypeName}`),
-      success: (res) => resolve(candidates[res.tapIndex] || null),
-      fail: () => resolve(null)
-    })
+    taskSheetResolver = resolve
   })
+}
+
+function closeTaskSheet(result: Task | null = null) {
+  taskSheetVisible.value = false
+  const resolve = taskSheetResolver
+  taskSheetResolver = null
+  resolve?.(result)
+}
+
+/** 点击首页顶部卡片切换当前任务，下方「当前作业」会同步展示所选任务 */
+function pickTask() {
+  if (isWorking.value || selectableTasks.value.length <= 1) return
+  void openTaskSheet()
+}
+
+function selectTask(t: Task) {
+  selectedTaskId.value = t.id
+  closeTaskSheet(t)
+}
+
+/** 优先用地块列表里补拉到的真实地块名 */
+function plotNameOf(t: Task) {
+  return plots.value.find((p) => p.plotId === t.plot.plotId)?.plotName || t.plot.plotName
 }
 
 async function handleStart() {
@@ -155,13 +192,14 @@ async function handleStart() {
     return
   }
 
-  // 多条已接任务时，必须明确选择本次开工的任务，不能默认拿第一条
-  if (claimedTasks.value.length > 1) {
-    const selected = await chooseStartTask(claimedTasks.value)
+  // 多条任务且尚未在首页选择时，先让用户明确本次开工的任务
+  if (
+    selectableTasks.value.length > 1 &&
+    !selectableTasks.value.some((t) => t.id === selectedTaskId.value)
+  ) {
+    const selected = await openTaskSheet()
     if (!selected) return
     task = selected
-  } else if (claimedTasks.value.length === 1) {
-    task = claimedTasks.value[0]
   }
   selectedTaskId.value = task.id
 
@@ -171,6 +209,19 @@ async function handleStart() {
     confirmText: '下一步'
   })
   if (!ok) return
+
+  // 待接收的派单必须先接收（待接收 → 待作业），才能开工
+  if (task.status === 'pending') {
+    showLoading('接收任务中')
+    try {
+      await claimTask(task.id)
+    } catch (e) {
+      hideLoading()
+      toast(errorMessage(e, '接收任务失败'))
+      return
+    }
+    hideLoading()
+  }
 
   const workOptions = await askWorkStartOptions()
   if (!workOptions) return
@@ -286,34 +337,29 @@ function openSync() {
             <text>{{ user.phone }}</text>
           </view>
         </view>
-        <view class="avatar" @tap="go('/pages/mine/index')">
-          {{ (user.profile?.nickName || '农').slice(0, 1) }}
-        </view>
-      </view>
-
-      <view class="head-tools">
-        <view class="head-ai" @tap="goAgent()">
-          <SfIcon name="spark" :size="28" color="#082a21" />
-          <text>AI 助手</text>
-        </view>
-        <view class="status-pill" :class="{ 'status-pill--off': !app.online }" @tap="openSync">
-          <view class="dot" />
-          <text>{{ app.online ? '数据已同步' : '离线作业' }}</text>
+        <view class="avatar avatar--brand" @tap="go('/pages/mine/index')">
+          田野通
         </view>
       </view>
     </view>
 
     <view class="home-hero">
-      <view class="hero-card">
+      <view class="hero-card" @tap="pickTask">
         <view class="row-between">
           <view class="hero-status">
             <view
               class="sync-dot"
               :class="{ 'sync-dot--pending': !isWorking && currentTask, 'sync-dot--off': !app.online }"
             />
-            <text>{{ isWorking ? '作业中' : currentTask ? '待作业' : '今日空闲' }}</text>
+            <text>{{ heroStatus }}</text>
           </view>
-          <text class="tiny muted">{{ isWorking ? 'GPS 轨迹采集中' : '今日作业' }}</text>
+          <view class="row gap-4">
+            <view v-if="!isWorking && selectableTasks.length > 1" class="hero-switch">
+              <text>切换任务</text>
+              <SfIcon name="chevron" :size="22" color="#c8f45a" />
+            </view>
+            <text class="tiny muted">{{ isWorking ? 'GPS 轨迹采集中' : '今日作业' }}</text>
+          </view>
         </view>
 
         <view v-if="isWorking && work.current" class="hero-task">
@@ -321,8 +367,8 @@ function openSync() {
           <text class="hero-task-code">{{ work.current.trajectoryInfoId }}</text>
         </view>
         <view v-else-if="currentTask" class="hero-task">
-          {{ currentTask.plot.plotName }}
-          <text class="hero-task-code">{{ currentTask.plot.plotNo }}</text>
+          {{ (currentPlot || currentTask.plot).plotName }}
+          <text class="hero-task-code">{{ (currentPlot || currentTask.plot).plotNo }}</text>
         </view>
         <view v-else class="hero-task" style="font-size: 40rpx">今天暂时没有任务</view>
 
@@ -551,6 +597,51 @@ function openSync() {
     />
     <AppTabBar active="home" :running="isWorking" />
     <SfDialog />
+
+    <!-- 选择当前任务：底部弹层，替代原生 ActionSheet -->
+    <view v-if="taskSheetVisible" class="ts-mask" @tap="closeTaskSheet(null)">
+      <view class="ts-panel" @tap.stop>
+        <view class="ts-handle" />
+        <view class="ts-head">
+          <view class="grow">
+            <text class="ts-title">选择当前任务</text>
+            <text class="ts-sub">共 {{ selectableTasks.length }} 个任务，选中后立即切换</text>
+          </view>
+          <view class="ts-close" @tap="closeTaskSheet(null)">
+            <SfIcon name="close" :size="30" color="#7c8b81" />
+          </view>
+        </view>
+
+        <scroll-view class="ts-list" scroll-y>
+          <view
+            v-for="t in selectableTasks"
+            :key="t.id"
+            class="ts-item"
+            :class="{ 'ts-item--active': t.id === currentTask?.id }"
+            @tap="selectTask(t)"
+          >
+            <view class="grow">
+              <view class="ts-item-top">
+                <text class="ts-item-name">{{ plotNameOf(t) }}</text>
+                <text class="ts-chip" :class="t.status === 'pending' ? 'ts-chip--wait' : 'ts-chip--ok'">
+                  {{ t.status === 'pending' ? '待接收' : '待作业' }}
+                </text>
+              </view>
+              <view class="ts-item-meta">
+                <text>{{ t.workTypeName }}</text>
+                <text>{{ t.area }} 亩</text>
+                <text>{{ t.unitPrice }} 元/亩</text>
+              </view>
+            </view>
+            <view class="ts-check" :class="{ 'ts-check--on': t.id === currentTask?.id }">
+              <SfIcon v-if="t.id === currentTask?.id" name="check" :size="26" color="#ffffff" />
+            </view>
+          </view>
+        </scroll-view>
+
+        <view class="ts-cancel" @tap="closeTaskSheet(null)">取消</view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -582,7 +673,13 @@ function openSync() {
 }
 
 .head--home .head-tools {
-  margin-top: 0;
+  margin-top: -10rpx;
+}
+
+.avatar--brand {
+  font-size: 22rpx;
+  letter-spacing: 0.02em;
+  font-weight: 800;
 }
 
 .head-top {
@@ -722,6 +819,14 @@ function openSync() {
   color: var(--lime);
 }
 
+.hero-switch {
+  display: flex;
+  align-items: center;
+  gap: 2rpx;
+  font-size: 22rpx;
+  color: var(--lime);
+}
+
 .sync-title {
   display: block;
   font-size: 28rpx;
@@ -731,5 +836,185 @@ function openSync() {
 .sync-sub {
   display: block;
   margin-top: 2rpx;
+}
+
+/* ---------- 选择当前任务底部弹层 ---------- */
+.ts-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(9, 27, 20, 0.48);
+  display: flex;
+  align-items: flex-end;
+  animation: ts-fade 0.18s ease-out;
+}
+
+.ts-panel {
+  width: 100%;
+  background: var(--surface, #ffffff);
+  border-radius: 36rpx 36rpx 0 0;
+  padding: 16rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));
+  box-shadow: 0 -12rpx 40rpx rgba(10, 43, 32, 0.18);
+  animation: ts-rise 0.22s ease-out;
+}
+
+.ts-handle {
+  width: 72rpx;
+  height: 8rpx;
+  border-radius: 8rpx;
+  background: #e2e9e3;
+  margin: 4rpx auto 18rpx;
+}
+
+.ts-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+  padding-bottom: 20rpx;
+}
+
+.ts-title {
+  display: block;
+  font-size: 34rpx;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.ts-sub {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 23rpx;
+  color: var(--muted);
+}
+
+.ts-close {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 50%;
+  background: #f1f5f2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.ts-list {
+  max-height: 52vh;
+}
+
+.ts-item {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+  padding: 24rpx 26rpx;
+  margin-bottom: 18rpx;
+  border-radius: 28rpx;
+  border: 2rpx solid #e8efe9;
+  background: #f7faf7;
+  transition: all 0.15s ease;
+}
+
+.ts-item:last-child {
+  margin-bottom: 0;
+}
+
+.ts-item--active {
+  border-color: #1c6a4f;
+  background: #eef8f1;
+  box-shadow: 0 8rpx 22rpx rgba(28, 106, 79, 0.12);
+}
+
+.ts-item-top {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.ts-item-name {
+  font-size: 31rpx;
+  font-weight: 700;
+  color: var(--ink);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ts-chip {
+  flex: none;
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 21rpx;
+  font-weight: 700;
+}
+
+.ts-chip--wait {
+  color: #a4610a;
+  background: #fdf1dc;
+}
+
+.ts-chip--ok {
+  color: #16794a;
+  background: #e4f5eb;
+}
+
+.ts-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  margin-top: 10rpx;
+  font-size: 23rpx;
+  color: var(--muted);
+}
+
+.ts-check {
+  flex: none;
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 50%;
+  border: 2rpx solid #d5e0d8;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ts-check--on {
+  border-color: #1c6a4f;
+  background: #1c6a4f;
+}
+
+.ts-cancel {
+  margin-top: 24rpx;
+  height: 92rpx;
+  line-height: 92rpx;
+  text-align: center;
+  border-radius: 26rpx;
+  background: #f1f5f2;
+  color: #54655b;
+  font-size: 29rpx;
+  font-weight: 600;
+}
+
+@keyframes ts-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ts-rise {
+  from {
+    transform: translateY(40rpx);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
 }
 </style>
