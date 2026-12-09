@@ -203,15 +203,8 @@ function askAgent() {
               <SfIcon name="navigation" :size="34" color="#10231b" />
               <text>导航</text>
             </view>
-            <view
-              v-if="task.status === 'pending' && task.claimable !== false"
-              class="btn btn--lime grow"
-              @tap="handleClaim"
-            >
+            <view v-if="task.status === 'pending'" class="btn btn--lime grow" @tap="handleClaim">
               接收任务
-            </view>
-            <view v-else-if="task.status === 'pending'" class="btn btn--soft grow" @tap="askAgent">
-              在助手中认领该农活
             </view>
             <view
               v-else-if="task.status === 'claimed'"
