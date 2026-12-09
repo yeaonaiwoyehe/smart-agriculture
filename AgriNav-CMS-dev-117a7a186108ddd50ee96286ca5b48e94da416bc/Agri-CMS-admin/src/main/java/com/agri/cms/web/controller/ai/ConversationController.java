@@ -15,6 +15,9 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -107,6 +110,43 @@ public class ConversationController extends BaseController {
         return AjaxResult.success("操作成功", buildDetail(id, conversation));
     }
 
+    @Operation(summary = "重命名会话")
+    @PutMapping("/{id}")
+    public AjaxResult rename(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        AgentConversation conversation = conversationMapper.selectById(id);
+        if (conversation == null) {
+            return AjaxResult.error("会话不存在或已被清理");
+        }
+        assertCanWrite(conversation);
+        String title = body == null ? null : body.get("title");
+        title = title == null ? "" : title.trim();
+        if (title.isEmpty()) {
+            return AjaxResult.error("会话标题不能为空");
+        }
+        if (title.length() > 60) {
+            title = title.substring(0, 60);
+        }
+        AgentConversation update = new AgentConversation();
+        update.setId(id);
+        update.setTitle(title);
+        conversationMapper.updateById(update);
+        return AjaxResult.success("已重命名");
+    }
+
+    @Operation(summary = "删除会话（含全部消息）")
+    @DeleteMapping("/{id}")
+    public AjaxResult remove(@PathVariable Long id) {
+        AgentConversation conversation = conversationMapper.selectById(id);
+        if (conversation == null) {
+            return AjaxResult.error("会话不存在或已被清理");
+        }
+        assertCanWrite(conversation);
+        // 消息表按会话级联清理，避免留下孤儿记录
+        messageMapper.delete(new QueryWrapper<AgentConversationMessage>().eq("conversation_id", id));
+        conversationMapper.deleteById(id);
+        return AjaxResult.success("已删除");
+    }
+
     private Map<String, Object> buildDetail(Long id, AgentConversation conversation) {
         QueryWrapper<AgentConversationMessage> wrapper = new QueryWrapper<>();
         wrapper.eq("conversation_id", id).orderByAsc("create_time").orderByAsc("id");
@@ -137,6 +177,19 @@ public class ConversationController extends BaseController {
         }
         wrapper.eq("user_id", String.valueOf(scope.getUserId()));
     }
+
+    /**
+     * 写操作权限：超级管理员可操作任意会话；其他角色只能改自己的会话。
+     */
+    private void assertCanWrite(AgentConversation conversation) {
+        if (SecurityUtils.isAdmin(SecurityUtils.getUserId())) {
+            return;
+        }
+        if (!String.valueOf(SecurityUtils.getUserId()).equals(conversation.getUserId())) {
+            throw new ServiceException("只能操作自己的会话", 403);
+        }
+    }
+
 
     /**
      * 会话详情所有权：全量角色放行；队长限本片区；其余角色仅本人。

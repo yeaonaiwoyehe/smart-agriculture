@@ -114,10 +114,20 @@
                   :class="{ active: String(s.id) === String(activeSessionId) }"
                   @click="openSession(s)"
                 >
-                  <div class="ga-rail-t">{{ s.title || '未命名会话' }}</div>
-                  <div class="ga-rail-m">
-                    {{ s.messageCount === null || s.messageCount === undefined ? '—' : s.messageCount }} 条 ·
-                    {{ (s.lastMessageTime || s.createTime || '').slice(5, 16) }}
+                  <div class="ga-rail-item-main">
+                    <div class="ga-rail-t">{{ s.title || '未命名会话' }}</div>
+                    <div class="ga-rail-m">
+                      {{ s.messageCount === null || s.messageCount === undefined ? '—' : s.messageCount }} 条 ·
+                      {{ (s.lastMessageTime || s.createTime || '').slice(5, 16) }}
+                    </div>
+                  </div>
+                  <div class="ga-rail-ops">
+                    <button title="重命名" @click.stop="renameSession(s)">
+                      <el-icon :size="12"><EditPen /></el-icon>
+                    </button>
+                    <button title="删除" @click.stop="deleteSession(s)">
+                      <el-icon :size="12"><Delete /></el-icon>
+                    </button>
                   </div>
                 </div>
               </template>
@@ -139,6 +149,7 @@
               compact
               assistant-mode
               @conversation-change="onConversationChange"
+              @answered="onAnswered"
             />
           </div>
         </div>
@@ -154,11 +165,11 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute } from 'vue-router'
-import { Clock, Close, CopyDocument, FullScreen, Location, Minus, Plus } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { Clock, Close, CopyDocument, Delete, EditPen, FullScreen, Location, Minus, Plus } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAppStore } from '@/stores/app'
 import AgentChat from '@/components/AgentChat.vue'
-import { classifyApiError, getAgentConversation, listAgentConversations } from '@/services/api'
+import { classifyApiError, getAgentConversation, listAgentConversations, removeAgentConversation, renameAgentConversation } from '@/services/api'
 
 const store = useAppStore()
 const route = useRoute()
@@ -359,6 +370,55 @@ async function openSession(s) {
   } catch (err) {
     ElMessage.error(classifyApiError(err).message || '会话载入失败')
   }
+}
+
+/* -------- 重命名 / 删除 -------- */
+async function renameSession(s) {
+  try {
+    const { value } = await ElMessageBox.prompt('给这个会话起个名字', '重命名会话', {
+      inputValue: s.title || '',
+      inputValidator: (v) => (v && v.trim() ? true : '标题不能为空'),
+      confirmButtonText: '保存',
+      cancelButtonText: '取消'
+    })
+    await renameAgentConversation(s.id, value.trim())
+    ElMessage.success('已重命名')
+    await loadSessions(true)
+  } catch (e) {
+    /* 用户取消 */
+  }
+}
+
+async function deleteSession(s) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除会话「${s.title || '未命名会话'}」及其全部消息？删除后不可恢复。`,
+      '删除会话',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+    await removeAgentConversation(s.id)
+    ElMessage.success('已删除')
+    if (String(s.id) === String(activeSessionId.value)) {
+      chatRef.value?.reset()
+      activeSessionId.value = null
+    }
+    await loadSessions(true)
+  } catch (e) {
+    /* 用户取消 */
+  }
+}
+
+/* -------- 实时刷新：每轮问答结束后同步左侧列表 -------- */
+let refreshTimer = null
+function scheduleRefresh() {
+  if (refreshTimer) clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => {
+    if (open.value && showRail.value) loadSessions(true)
+  }, 400)
+}
+function onAnswered(id) {
+  if (id) activeSessionId.value = String(id)
+  scheduleRefresh()
 }
 
 watch(
@@ -623,11 +683,42 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 .ga-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 7px 8px;
   border-radius: 7px;
   cursor: pointer;
   border: 1px solid transparent;
   margin-bottom: 2px;
+}
+.ga-rail-item-main {
+  flex: 1;
+  min-width: 0;
+}
+.ga-rail-ops {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.ga-rail-item:hover .ga-rail-ops {
+  display: flex;
+}
+.ga-rail-ops button {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ga-rail-ops button:hover {
+  background: #e8f6ee;
+  color: var(--brand-700);
 }
 .ga-rail-item:hover {
   background: #f2f9f5;

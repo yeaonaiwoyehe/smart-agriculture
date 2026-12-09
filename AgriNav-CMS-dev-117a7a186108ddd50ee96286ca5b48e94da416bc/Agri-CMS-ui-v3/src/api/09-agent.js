@@ -14,6 +14,10 @@ export const getAgentAuditById = (id, ...rest) => get(`/agent/audit/${encodeURIC
 export const getAgentAuditList = (...args) => get('/agent/audit/list', ...args)
 export const getAgentConversationById = (id, ...rest) => get(`/agent/conversation/${encodeURIComponent(id)}`, ...rest)
 export const getAgentConversationList = (...args) => get('/agent/conversation/list', ...args)
+/** 重命名会话（仅本人或超管） */
+export const updateAgentConversation = (id, title) => put(`/agent/conversation/${encodeURIComponent(id)}`, { title })
+/** 删除会话及其消息（仅本人或超管） */
+export const deleteAgentConversation = (id) => del(`/agent/conversation/${encodeURIComponent(id)}`)
 export const getLlmAgent = (...args) => get('/llm/agent', ...args)
 export const getLlmChat = (...args) => get('/llm/chat', ...args)
 export const getLlmIntent = (...args) => get('/llm/intent', ...args)
@@ -28,6 +32,8 @@ export const agentApi = {
   getAgentAuditList,
   getAgentConversationById,
   getAgentConversationList,
+  updateAgentConversation,
+  deleteAgentConversation,
   getLlmAgent,
   getLlmChat,
   getLlmIntent,

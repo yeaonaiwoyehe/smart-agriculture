@@ -184,7 +184,7 @@ const props = defineProps({
   historyConversation: { type: Object, default: null }
 })
 
-const notifySession = defineEmits(['conversation-change'])
+const notifySession = defineEmits(['conversation-change', 'answered'])
 
 const router = useRouter()
 const store = useAppStore()
@@ -371,6 +371,8 @@ async function send(text, skipUser = false) {
   } finally {
     loading.value = false
     scrollToEnd()
+    // 通知父组件本轮完成，用于刷新左侧会话列表（标题/条数/时间）
+    notifySession('answered', conversationId.value ? String(conversationId.value) : null)
   }
 }
 

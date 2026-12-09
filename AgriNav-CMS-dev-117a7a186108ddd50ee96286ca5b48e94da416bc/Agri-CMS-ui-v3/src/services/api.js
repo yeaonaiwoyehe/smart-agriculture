@@ -16,7 +16,7 @@ import { listRole as listRoleApi } from '@/api/system/role'
 import { list as listLogininforApi } from '@/api/monitor/logininfor'
 import { list as listOperlogApi } from '@/api/monitor/operlog'
 import { getPermissionAudit } from '@/api/system/permissionAudit'
-import { getAgentAuditList, getAgentAuditById, getAgentAlertList, getAgentAlertById } from '@/api/09-agent'
+import { getAgentAuditList, getAgentAuditById, getAgentAlertList, getAgentAlertById, updateAgentConversation, deleteAgentConversation } from '@/api/09-agent'
 import { getSystemConfigList } from '@/api/10-system'
 import {
   getAnalysisTrajectoryOverview,
@@ -1610,6 +1610,17 @@ export async function getAgentConversation(id) {
   }
 }
 
+/** 重命名会话 */
+export async function renameAgentConversation(id, title) {
+  const payload = await updateAgentConversation(id, title)
+  return payload?.code === 200 || payload?.code === undefined
+}
+
+/** 删除会话（含消息） */
+export async function removeAgentConversation(id) {
+  const payload = await deleteAgentConversation(id)
+  return payload?.code === 200 || payload?.code === undefined
+}
 export async function listMachineTypes(params = {}) {
   const query = { pageNum: params.pageNum || 1, pageSize: params.pageSize || 100 }
   const payload = await remote.remoteMachineryTypeList(query)
