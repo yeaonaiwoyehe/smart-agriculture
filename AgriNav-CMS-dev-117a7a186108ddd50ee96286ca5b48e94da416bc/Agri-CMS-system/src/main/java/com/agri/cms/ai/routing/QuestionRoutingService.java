@@ -14,6 +14,7 @@ import com.agri.cms.ai.intent.IntentRecognitionService;
 import com.agri.cms.ai.intent.IntentResult;
 import com.agri.cms.ai.intent.IntentType;
 import com.agri.cms.ai.knowledge.KnowledgeQaService;
+import com.agri.cms.ai.tool.AiSideContext;
 import com.agri.cms.ai.tool.ToolCallingService;
 import com.agri.cms.ai.tool.ToolConversation;
 import com.agri.cms.common.utils.SecurityUtils;
@@ -121,31 +122,39 @@ public class QuestionRoutingService {
      * 意图识别并按路由类型分发到对应链路。
      */
     private RoutedAnswer doRoute(String message, String side, List<AgentConversationMessage> history) {
-        // 0. 违法有害、越权隐私、高危农事：直接拒绝，不调用大模型
-        String hardRefusal = scopeGuard.hardRefusal(message);
-        if (hardRefusal != null) {
-            log.info("消息命中安全边界，直接拒答");
-            return RoutedAnswer.refused(hardRefusal);
+        // 记录当前端：工具层据此剔除不适用于该端的工具
+        // （App 端只能查本人，不存在 query_operator_tasks，无法查他人数据）
+        AiSideContext.set(side);
+        try {
+            // 0. 违法有害、越权隐私、高危农事：直接拒绝，不调用大模型
+            String hardRefusal = scopeGuard.hardRefusal(message);
+            if (hardRefusal != null) {
+                log.info("消息命中安全边界，直接拒答");
+                return RoutedAnswer.refused(hardRefusal);
+            }
+
+            // 1. 服务范围判定放在意图识别之前：越界问题不再消耗意图识别与路由的模型调用
+            if (!isInServiceScope(message, history)) {
+                return RoutedAnswer.refused(scopeGuard.outOfScopeReply(message));
+            }
+
+            IntentResult intent = intentRecognitionService.recognize(message, side, history);
+            QueryRouteType routeType = QueryRouteType.fromIntent(intent.intent());
+            log.info("问答路由：端={} 意图={} 路由类型={}", AiSideContext.get(),
+                    intent.intent().getCode(), routeType.getCode());
+
+            return switch (routeType) {
+                case BUSINESS_DATA -> handleBusinessData(intent, message, history);
+                case KNOWLEDGE ->
+                        RoutedAnswer.knowledge(knowledgeQaService.answer(message));
+                case CHITCHAT ->
+                        RoutedAnswer.chitchat(llmClient.chat(CHITCHAT_SYSTEM_PROMPT, message, 0.3));
+                case UNKNOWN ->
+                        RoutedAnswer.unknown("抱歉，我暂时无法理解这个问题，你可以换个说法，或联系人工客服。");
+            };
+        } finally {
+            AiSideContext.clear();
         }
-
-        // 1. 服务范围判定放在意图识别之前：越界问题不再消耗意图识别与路由的模型调用
-        if (!isInServiceScope(message, history)) {
-            return RoutedAnswer.refused(scopeGuard.outOfScopeReply(message));
-        }
-
-        IntentResult intent = intentRecognitionService.recognize(message, side, history);
-        QueryRouteType routeType = QueryRouteType.fromIntent(intent.intent());
-        log.info("问答路由：意图={} 路由类型={}", intent.intent().getCode(), routeType.getCode());
-
-        return switch (routeType) {
-            case BUSINESS_DATA -> handleBusinessData(intent, message, history);
-            case KNOWLEDGE ->
-                    RoutedAnswer.knowledge(knowledgeQaService.answer(message));
-            case CHITCHAT ->
-                    RoutedAnswer.chitchat(llmClient.chat(CHITCHAT_SYSTEM_PROMPT, message, 0.3));
-            case UNKNOWN ->
-                    RoutedAnswer.unknown("抱歉，我暂时无法理解这个问题，你可以换个说法，或联系人工客服。");
-        };
     }
 
     /**
