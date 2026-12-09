@@ -1218,7 +1218,9 @@ async function submitForm() {
       ElMessage.error('缺少作业 ID，无法保存。请关闭弹窗后从列表重新点击「编辑」。')
       return
     }
-    if (!/^\d+$/.test(String(form.id))) {
+    // farm_work.id 是 varchar：历史数据是雪花数字，新建任务是 UUID（如 03e16eaf-4672-...）。
+    // 这里只拦截明显非法的值（空、含空格、路径字符），不能再要求纯数字，否则 UUID 任务永远存不了。
+    if (!/^(?:\d+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/.test(String(form.id).trim())) {
       ElMessage.error(`作业 ID 不合法（${form.id}），无法保存。请关闭弹窗后从列表重新点击「编辑」。`)
       return
     }
