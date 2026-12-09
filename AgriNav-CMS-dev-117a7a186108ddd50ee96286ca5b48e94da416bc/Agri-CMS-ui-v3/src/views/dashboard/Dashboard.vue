@@ -96,18 +96,6 @@
       </div>
     </div>
 
-    <!-- admin 快捷入口：保持既有行为（原路径不改动，避免改变现有交互） -->
-    <div class="quick-actions mt-3" v-else-if="!financeUser">
-      <div class="card quick-card" @click="$router.push('/land')">
-        <div class="quick-icon"><el-icon><MapLocation /></el-icon></div>
-        <div><div class="quick-title">地块管理</div><div class="quick-desc">查看地块档案与测绘边界</div></div>
-      </div>
-      <div class="card quick-card" @click="$router.push('/machinery')">
-        <div class="quick-icon blue"><el-icon><Van /></el-icon></div>
-        <div><div class="quick-title">农机管理</div><div class="quick-desc">上架状态与作业能力查询</div></div>
-      </div>
-    </div>
-
     <!-- 地图：team_leader 仅加载片区地块（农机/热力已按角色门禁）；finance 整体隐藏 -->
     <div class="mt-3" v-if="!financeUser">
       <PanelCard title="地图化作业分布" :sub="mapSub" flush>

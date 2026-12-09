@@ -2674,12 +2674,18 @@ export async function getStaticUserDauCount() {
   return unwrapData(await getStaticUserDau())
 }
 
-/** 登录次数统计：无参返回累计值，带 startTime/endTime（yyyy-MM-dd HH:mm:ss）返回区间值。 */
+/**
+ * 登录次数统计：报表页为无参调用，后端返回累计值。
+ * S15.5A 契约核对：/static/user/lc 的 startTime/endTime 是 LocalDateTime 且后端未标注
+ * @DateTimeFormat，Spring 默认按 ISO（yyyy-MM-ddTHH:mm:ss）解析；若将来要做区间查询，
+ * 必须先由后端补注解，前端不能按 yyyy-MM-dd HH:mm:ss 直接传参（会 400）。
+ * 当前无参调用不存在该问题，此处仅纠正文档，不改变请求行为。
+ */
 export async function getStaticUserLoginCount(params = {}) {
   return unwrapData(await getStaticUserLc(params))
 }
 
-/** 注册用户数统计：无参返回累计值，带 startTime/endTime 返回区间值。 */
+/** 注册用户数统计：报表页为无参调用，后端返回累计值；区间参数限制同 getStaticUserLoginCount。 */
 export async function getStaticUserRegisterCount(params = {}) {
   return unwrapData(await getStaticUserRc(params))
 }

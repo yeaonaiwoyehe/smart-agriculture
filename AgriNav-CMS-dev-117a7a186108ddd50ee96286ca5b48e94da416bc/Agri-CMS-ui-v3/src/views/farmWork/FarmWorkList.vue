@@ -131,7 +131,7 @@
       <span v-if="isAdmin" class="filter-hint">管理员默认查看全部农田作业</span>
     </div>
 
-    <PanelCard title="农田作业台账" :sub="`共 ${total} 条 · 列表数据来自 /farmWork/list`" tight v-if="!roleLimited">
+    <PanelCard title="农田作业台账" tight v-if="!roleLimited">
       <template #extra>
         <span class="tag green no-dot">{{ list.length }} / {{ total }}</span>
       </template>
@@ -382,15 +382,6 @@
             <el-icon :size="13"><Picture /></el-icon>
             <span>地块实拍影像 · 来自列表返回的 landPlotImage</span>
           </div>
-        </div>
-        <div v-else class="hint-line mt-3">
-          <el-icon :size="13"><InfoFilled /></el-icon>
-          <span>该作业未返回地块图片</span>
-        </div>
-
-        <div class="hint-line mt-3">
-          <el-icon :size="13"><Lock /></el-icon>
-          <span>详情直接使用列表行数据展示，后端未提供单条农田作业详情接口。</span>
         </div>
       </div>
       <template #footer>

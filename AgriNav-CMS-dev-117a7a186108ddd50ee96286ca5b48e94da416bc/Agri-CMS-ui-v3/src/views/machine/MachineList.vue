@@ -106,7 +106,7 @@
           <span class="filter-hint">共 {{ tableMachines.length }} 台</span>
         </div>
 
-        <PanelCard title="农机档案" sub="点击行查看详情，定位可跳转地图分布" tight>
+        <PanelCard title="农机档案" sub="点击行查看详情" tight>
           <el-table :data="pagedMachines" size="small" row-key="id" style="width: 100%" @row-click="openDetail">
             <el-table-column label="记录ID" width="132" show-overflow-tooltip>
               <template #default="{ row }">
@@ -144,7 +144,6 @@
                 <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
                 <el-button link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
                 <el-button v-if="row.available" link type="danger" size="small" @click.stop="takeDown(row)">下架</el-button>
-                <el-button link type="primary" size="small" @click.stop="locate(row)">定位</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -159,58 +158,9 @@
         </PanelCard>
       </el-tab-pane>
 
-      <el-tab-pane label="地图分布" name="map">
-        <!-- S14.44C：标题不再称"实时分布"。农机位置来自发布账号的作业轨迹终点，
-             按操作人轨迹估算，不是农机 GPS 实时定位。 -->
-        <PanelCard title="农机分布 · 最近作业位置（按操作人轨迹估算）" :sub="`${allMachines.length} 台农机 · 点击图标查看档案`">
-          <template #extra>
-            <span class="tag green">已上架 {{ stats.listed }} 台（非在线）</span>
-            <el-button v-if="mapError" size="small" type="primary" link @click="loadMapLands">重试地块加载</el-button>
-            <el-button v-if="locationSummary.failed > 0" size="small" type="primary" link @click="loadMachineWorkLocations">
-              重试位置查询（{{ locationSummary.failed }}）
-            </el-button>
-          </template>
-          <el-alert v-if="mapError" type="warning" :closable="false" show-icon class="mb-2"
-            :title="mapError" description="地块边界加载失败不影响农机图标展示；农机位置无后端经纬度时不会生成示意点位。" />
-          <!-- S14.44C 超管专属：按发布账号关联真实轨迹终点。非管理员不发起轨迹查询，不展示估算位置。 -->
-          <el-alert v-if="isAdmin" type="info" :closable="false" show-icon class="mb-2"
-            title="农机位置为最近作业位置（按操作人轨迹估算），不是实时定位"
-            :description="`以农机发布账号（${locationAccountCount} 个去重账号，最多并发 ${WORK_LOCATION_CONCURRENCY}）查询其真实作业轨迹，取轨迹点时间最新的有效点。`" />
-          <el-alert v-else type="info" :closable="false" show-icon class="mb-2"
-            title="当前账号无轨迹代查权限，地图仅展示地块边界"
-            description="农机位置依赖 /effectiveTrajectory/conditions 的管理员权限，普通账号不展示估算位置。" />
-          <div v-loading="mapLoading">
-            <FarmMap :machines="mapMachines" :lands="mapLands" :height="480" @select-machine="openDetail" />
-          </div>
-          <!-- S14.44C：五态逐台状态列表（最近作业位置 / 暂无轨迹 / 查询失败 / 坐标转换失败 / 位置已过期） -->
-          <div v-if="isAdmin && machineLocationRows.length" class="mt-2">
-            <p class="filter-hint" style="margin-bottom: 4px">
-              位置状态：正常 {{ locationSummary.ok }} · 已过期 {{ locationSummary.stale }} · 暂无轨迹 {{ locationSummary.empty }} · 查询失败 {{ locationSummary.failed }} · 坐标转换失败 {{ locationSummary.convertFailed }}
-              <template v-if="locationLoading">（位置查询中…）</template>
-            </p>
-            <el-table :data="machineLocationRows" size="small" max-height="220">
-              <el-table-column prop="machineName" label="农机" min-width="140" show-overflow-tooltip />
-              <el-table-column label="位置状态" min-width="240">
-                <template #default="{ row }">
-                  <span :style="row.statusTone === 'bad' ? 'color:#c53030' : (row.statusTone === 'warn' ? 'color:#b7791f' : '')">{{ row.statusText }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column prop="accountText" label="发布账号" min-width="120" show-overflow-tooltip />
-            </el-table>
-          </div>
-          <p class="filter-hint mt-2">
-            地块边界来自共享地图数据入口，仅加载前 {{ LAND_MAP_LIMIT }} 条（地块总量远大于此，以地块管理页台账 total 为准），仅作背景参考。<br />
-            位置口径：按发布账号去重后逐账号查询最近 {{ WORK_LOCATION_PAGE_SIZE }} 条轨迹（后端按轨迹生成时间倒序，不保证覆盖全局最新一次作业），
-            取轨迹点自身时间最新的有效点，仅展示 {{ WORK_LOCATION_STALE_HOURS }} 小时内视为当前有效、超期单独标注「位置已过期」。<br />
-            已知限制：同一账号发布多台农机会显示相同位置；发布人不等于实际操作人时位置会错位；S14.45B 起农机点与地块边界、轨迹图层统一按原始 WGS84 直绘/投影，
-            图层间相对位置一致，但相对高德真实底图整体可能存在数百米级偏移（全站地图既有口径）。
-          </p>
-        </PanelCard>
-      </el-tab-pane>
-
       <!-- S13.31 农机类型字典维护 -->
       <el-tab-pane label="农机类型字典" name="types">
-        <PanelCard title="农机类型字典" sub="后端 POST /add（仅传 name，强制 status=0）· PUT（id 在 Body，含 status）· DELETE（逻辑停用 status→1）">
+        <PanelCard title="农机类型字典">
           <template #extra>
             <el-button size="small" type="primary" :icon="Plus" @click="openCreateType">新增类型</el-button>
             <el-button size="small" :icon="Refresh" :loading="typeLoading" @click="loadTypeTable">刷新</el-button>
@@ -234,10 +184,6 @@
               </template>
             </el-table-column>
           </el-table>
-          <p class="filter-hint mt-2">
-            后端 /list 仅返回启用（status=0）记录：停用后该类型将从当前列表移除。
-            重新启用能力暂不可用，待后端提供含停用记录的查询接口后再支持。
-          </p>
         </PanelCard>
       </el-tab-pane>
     </el-tabs>
@@ -349,7 +295,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Picture, Plus, Refresh } from '@element-plus/icons-vue'
-import { listMachines, listLandsForMap, listRecentTrajectoriesByPhone, listMachineTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
+import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
 import { listCrops } from '@/api/crop'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
@@ -362,8 +308,6 @@ const router = useRouter()
 const loading = ref(false)
 /* S14.43B：本页关键请求逐个超时保护，任一接口挂起不再导致整页永久 Loading */
 const DATA_REQUEST_TIMEOUT = 20000
-/* 地图地块数据上限：与 Dashboard 共享入口一致（不是地块总量，总量以地块管理页台账为准） */
-const LAND_MAP_LIMIT = 200
 
 /* ===== S14.44C 农机最近作业位置（按操作人轨迹估算）展示策略常量 =====
  * 全部是展示口径参数，独立成常量便于后续调整；不改变后端接口语义。 */
@@ -385,11 +329,6 @@ const allMachines = ref([])
 const baseError = ref('')
 const machineTotal = ref(0)
 const machineTruncated = ref(false)
-/* 地块数据仅服务地图页签，改为首次切入地图时按需加载（S14.43B），不阻塞农机档案首屏 */
-const mapLands = ref([])
-const mapLoading = ref(false)
-const mapError = ref('')
-let mapLoaded = false
 
 /* ===== S14.44C 最近作业位置状态（仅超管发起查询） =====
  * accountLocations[账号] = {
@@ -720,25 +659,6 @@ async function loadBase() {
   }
 }
 
-/* 地图页签按需加载：失败有独立提示与重试，不影响农机档案 */
-async function loadMapLands() {
-  if (roleLimited.value || mapLoading.value) return
-  mapLoading.value = true
-  mapError.value = ''
-  try {
-    mapLands.value = await listLandsForMap({ timeout: DATA_REQUEST_TIMEOUT })
-    mapLoaded = true
-  } catch (e) {
-    mapLands.value = []
-    mapLoaded = false
-    mapError.value = `地块边界加载失败：${e?.message || '未知错误'}`
-  } finally {
-    mapLoading.value = false
-  }
-  // S14.44C：最近作业位置与地块加载相互独立，地块失败不阻塞轨迹查询，反之亦然
-  if (isAdminUser()) await loadMachineWorkLocations()
-}
-
 /* ===== S14.44C 轨迹点时间解析：只信轨迹点自身的 time =====
  * 后端轨迹的 startTime/endTime 是生成轨迹时的查询窗口、createdTime 是生成时刻
  * （S14.44A），均不得用于判断作业位置新旧。 */
@@ -839,18 +759,7 @@ async function loadMachineWorkLocations() {
   }
 }
 
-/* 地图用农机数据：仅给「查询成功」的账号附带真实轨迹终点坐标。
- * S14.45B：统一填 pos（WGS84 原始点）——FarmMap SVG 投影读 pos；AMap 模式下 AmapMap
- * 对所有图层（地块/轨迹/农机）同口径直绘，不再出现本页独享 GCJ-02 的混用。
- * 暂无轨迹 / 查询失败 / 已过期 的农机不注入任何坐标 —— 绝不生成模拟坐标。 */
-const mapMachines = computed(() => allMachines.value.map((m) => {
-  const account = String(m?.raw?.createBy ?? '').trim()
-  const result = account ? accountLocations.value[account] : null
-  if (!result || result.status !== 'ok' || !Array.isArray(result.point)) return m
-  return { ...m, pos: result.point }
-}))
-
-/* 逐台状态行（五态展示），供地图下方状态表 */
+/* 逐台状态行（五态展示），供位置状态说明使用 */
 const machineLocationRows = computed(() => allMachines.value.map((m) => {
   const account = String(m?.raw?.createBy ?? '').trim()
   const result = account ? accountLocations.value[account] : null
@@ -908,11 +817,6 @@ function formatPointTime(ms) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/* 首次切入地图页签时才加载地块数据；再次切换不重复请求 */
-watch(tab, (v) => {
-  if (v === 'map' && !mapLoaded && !mapLoading.value && !mapError.value) loadMapLands()
-})
-
 /* 搜索/筛选全部复用 allMachines 本地过滤（与 api.js listMachines 原有本地过滤语义一致）：
  * 关键字匹配 id/name（后端仅支持下推 name，此处本地可同时命中记录ID）；
  * 类型按后端返回的机型文案精确匹配；上架状态按真实业务状态 available。 */
@@ -955,15 +859,6 @@ function openDetail(row) {
   } else {
     detail.value = null
     ElMessage.warning('未查询到该农机档案：数据可能尚未加载完成，请刷新后重试')
-  }
-}
-
-function locate(row) {
-  tab.value = 'map'
-  if (Array.isArray(row.pos)) {
-    ElMessage.success(`已在分布地图定位 ${row.name}（${row.address || '地址未填写'}）`)
-  } else {
-    ElMessage.warning(`${row.name} 暂无定位数据：后端未提供经纬度，地图不会生成示意位置`)
   }
 }
 
