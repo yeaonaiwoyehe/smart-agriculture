@@ -277,6 +277,22 @@ async function send(text, skipUser = false) {
   loading.value = true
   scrollToEnd()
 
+  /**
+   * 把回答转成可安全渲染的 HTML：
+   * - 先转义，避免工具/模型输出里的尖括号被当作标签执行；
+   * - 支持 **加粗** 与 `行内代码` 两种最常见写法；
+   * - 保留换行与缩进（配合 .bubble 的 white-space: pre-wrap）。
+   */
+  function formatRich(text) {
+    if (!text) return ''
+    let html = String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+    html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    html = html.replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    return html
+  }
   // 主链路：真实 AI 问答路由；失败时降级本地规则并明确标注，绝不把本地结果说成模型回答
   if (LLM_ENABLED) {
     try {
@@ -288,7 +304,8 @@ async function send(text, skipUser = false) {
       msg.routeName = res.routeName
       msg.sourceText = res.source
       msg.costMs = res.costMs
-      msg.text = res.answer
+      msg.text = formatRich(res.answer)
+      msg.plainText = false
       msg.streaming = false
       if (res.status === 'NEED_CONFIRM') {
         msg.notice = '后端返回待确认的写操作：CMS 不执行确认令牌，请前往对应业务页面处理。'
@@ -422,6 +439,12 @@ defineExpose({ send, reset, newSession, loadConversation })
 </script>
 
 <style scoped>
+/* 工具结果与模型回答常带换行和缩进，保留原始排版 */
+.bubble {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .chat-hello {
   padding: 18px 8px 12px;
   text-align: center;

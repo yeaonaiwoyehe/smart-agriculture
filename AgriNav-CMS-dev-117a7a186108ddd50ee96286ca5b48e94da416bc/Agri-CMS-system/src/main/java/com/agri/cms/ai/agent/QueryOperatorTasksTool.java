@@ -168,31 +168,43 @@ public class QueryOperatorTasksTool implements AgentTool {
 
         StringBuilder sb = new StringBuilder();
         if (fuzzy) {
-            sb.append("（按「").append(name).append("」模糊匹配到 ").append(targetName).append("）\n");
+            sb.append("按「").append(name).append("」匹配到 ").append(targetName).append("：\n");
+        } else {
+            sb.append("机手「").append(targetName).append("」当前任务：\n");
         }
-        sb.append("机手「").append(targetName).append("」当前的任务：\n");
+        // 每个任务压成一行，便于气泡内阅读；编号用序号，长 UUID 只在末尾附后四位便于核对
+        int index = 1;
         for (TaskCard card : claimed) {
-            sb.append("- **").append(card.farmWorkId()).append("** ")
-                    .append(card.workName() == null ? "作业任务" : card.workName());
+            sb.append(index++).append(". ");
+            if (card.workName() != null && !card.workName().isBlank()) {
+                sb.append(card.workName());
+            } else {
+                sb.append("作业任务");
+            }
             if (card.workTypeName() != null && !card.workTypeName().isBlank()) {
                 sb.append("（").append(card.workTypeName()).append("）");
             }
-            sb.append('\n');
             if (card.landPlotName() != null && !card.landPlotName().isBlank()) {
-                sb.append("  - 地块：").append(card.landPlotName()).append('\n');
+                sb.append(" · ").append(card.landPlotName());
             }
             if (card.area() != null) {
-                sb.append("  - 面积：").append(plain(card.area())).append(" 亩\n");
+                sb.append(" · ").append(plain(card.area())).append(" 亩");
             }
             if (card.estimatedAmount() != null) {
-                sb.append("  - 预计金额：").append(plain(card.estimatedAmount())).append(" 元\n");
+                sb.append(" · 约 ").append(plain(card.estimatedAmount())).append(" 元");
             }
             if (card.endTime() != null && !card.endTime().isBlank()) {
-                sb.append("  - 截止时间：").append(card.endTime().length() > 16
-                        ? card.endTime().substring(0, 16) : card.endTime()).append('\n');
+                sb.append(" · 截止 ")
+                        .append(card.endTime().length() > 16 ? card.endTime().substring(0, 16) : card.endTime());
             }
-            sb.append("  - 状态：已认领\n\n");
+            sb.append(" · 已认领");
+            String workId = card.farmWorkId();
+            if (workId != null && workId.length() > 4) {
+                sb.append("（编号 …").append(workId.substring(workId.length() - 4)).append("）");
+            }
+            sb.append('\n');
         }
+        sb.append("共 ").append(claimed.size()).append(" 个任务。");
         return ToolResult.ok(sb.toString().trim());
     }
 

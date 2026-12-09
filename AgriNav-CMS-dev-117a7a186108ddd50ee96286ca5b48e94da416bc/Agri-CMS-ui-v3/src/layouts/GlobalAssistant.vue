@@ -16,20 +16,14 @@
     <transition name="ga-panel">
       <section
         v-if="open"
+        ref="panelRef"
         class="ga-panel"
-        :style="{ width: panelWidth, height: panelHeight }"
+        :class="{ 'ga-max': maximized }"
+        :style="panelStyle"
         role="dialog"
         aria-label="农机智能助手"
       >
-        <!-- 左上角拖拽手柄：面板锚在右下角，向左上拖即为放大 -->
-        <div
-          v-if="!maximized"
-          class="ga-resizer"
-          title="拖拽调整窗口大小"
-          @mousedown.prevent="startResize"
-        />
-
-        <header class="ga-head">
+        <header class="ga-head" :class="{ 'ga-head-drag': !maximized }" @mousedown="startDrag">
           <div class="ga-head-icon">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="4" y="7.5" width="16" height="11.5" rx="4" />
@@ -97,7 +91,7 @@
             <el-icon :size="12"><Location /></el-icon>
             当前页面 · {{ pageContext.title }}
           </span>
-          <span class="ga-size-hint">{{ Math.round(currentWidth) }} × {{ Math.round(currentHeight) }}</span>
+          <span class="ga-size-hint">{{ Math.round(displayW) }} × {{ Math.round(displayH) }} · 拖动标题栏可移动</span>
         </div>
 
         <div class="ga-chat">
@@ -113,6 +107,9 @@
             assistant-mode
           />
         </div>
+
+        <!-- 右下角拖拽缩放 -->
+        <div v-if="!maximized" class="ga-resizer" title="拖拽调整窗口大小" @mousedown.prevent="startResize" />
       </section>
     </transition>
   </teleport>
@@ -133,6 +130,7 @@ const route = useRoute()
 const { assistantOpen: open } = storeToRefs(store)
 const agentId = ref(store.assistantAgent)
 const chatRef = ref(null)
+const panelRef = ref(null)
 
 const welcomeTitle = '您好，我是农机智能助手。'
 const welcomeDesc = '我可以帮助您查询作业任务、分析作业异常、查看结算数据以及提供调度建议。'
@@ -151,54 +149,116 @@ const pageContext = computed(() => ({
   queryId: route.query?.id || ''
 }))
 
-/* ---------------- 窗口尺寸：可拖拽 + 可放大 + 记忆 ---------------- */
-const SIZE_KEY = 'ga-panel-size'
+/* ---------------- 几何状态：位置可拖动、大小可缩放、均可记忆 ---------------- */
+const GEOM_KEY = 'ga-panel-geom'
 const MIN_W = 340
 const MIN_H = 420
-const size = reactive({ w: 400, h: 580 })
-const maximized = ref(false)
+const MARGIN = 12
 
-// 读取上次尺寸
+const size = reactive({ w: 400, h: 580 })
+// pos 为 null 表示未拖动过，默认贴右下角（随窗口响应）
+const pos = reactive({ x: null, y: null })
+const maximized = ref(false)
+const viewport = reactive({ w: 1440, h: 900 })
+
 try {
-  const saved = JSON.parse(localStorage.getItem(SIZE_KEY) || 'null')
-  if (saved && saved.w >= MIN_W && saved.h >= MIN_H) {
-    size.w = saved.w
-    size.h = saved.h
+  const saved = JSON.parse(localStorage.getItem(GEOM_KEY) || 'null')
+  if (saved) {
+    if (saved.w >= MIN_W && saved.h >= MIN_H) {
+      size.w = saved.w
+      size.h = saved.h
+    }
+    if (typeof saved.x === 'number' && typeof saved.y === 'number') {
+      pos.x = saved.x
+      pos.y = saved.y
+    }
   }
 } catch (e) {
-  /* 忽略损坏的本地存储 */
+  /* 本地存储损坏时忽略 */
 }
 
-const panelWidth = computed(() => (maximized.value ? '94vw' : size.w + 'px'))
-const panelHeight = computed(() => (maximized.value ? '90vh' : size.h + 'px'))
-const currentWidth = computed(() => (maximized.value ? window.innerWidth * 0.94 : size.w))
-const currentHeight = computed(() => (maximized.value ? window.innerHeight * 0.9 : size.h))
+function syncViewport() {
+  viewport.w = window.innerWidth
+  viewport.h = window.innerHeight
+}
+syncViewport()
 
-function persistSize() {
+function clamp(v, min, max) {
+  return Math.min(Math.max(v, min), Math.max(min, max))
+}
+
+const displayW = computed(() => (maximized.value ? viewport.w * 0.94 : size.w))
+const displayH = computed(() => (maximized.value ? viewport.h * 0.9 : size.h))
+
+const panelStyle = computed(() => {
+  if (maximized.value) {
+    return {
+      left: Math.round(viewport.w * 0.03) + 'px',
+      top: Math.round(viewport.h * 0.05) + 'px',
+      width: Math.round(viewport.w * 0.94) + 'px',
+      height: Math.round(viewport.h * 0.9) + 'px'
+    }
+  }
+  const x = pos.x == null ? Math.max(MARGIN, viewport.w - size.w - 26) : pos.x
+  const y = pos.y == null ? Math.max(MARGIN, viewport.h - size.h - 26) : pos.y
+  return { left: x + 'px', top: y + 'px', width: size.w + 'px', height: size.h + 'px' }
+})
+
+function persistGeom() {
   try {
-    localStorage.setItem(SIZE_KEY, JSON.stringify({ w: size.w, h: size.h }))
+    localStorage.setItem(GEOM_KEY, JSON.stringify({ w: size.w, h: size.h, x: pos.x, y: pos.y }))
   } catch (e) {
     /* 忽略写入失败 */
   }
 }
 
-/**
- * 面板锚定在右下角，因此向左/向上拖动左上角就是放大。
- */
-function startResize(e) {
-  if (maximized.value) return
-  const startX = e.clientX
-  const startY = e.clientY
-  const w0 = size.w
-  const h0 = size.h
+/** 拖动标题栏移动面板（点按钮不触发） */
+function startDrag(e) {
+  if (maximized.value || e.button !== 0) return
+  if (e.target.closest('button') || e.target.closest('.el-popover')) return
+  const rect = panelRef.value?.getBoundingClientRect()
+  if (!rect) return
+  pos.x = rect.left
+  pos.y = rect.top
+  const sx = e.clientX
+  const sy = e.clientY
+  const ox = rect.left
+  const oy = rect.top
   const onMove = (ev) => {
-    size.w = Math.round(Math.min(Math.max(MIN_W, w0 + (startX - ev.clientX)), window.innerWidth - 40))
-    size.h = Math.round(Math.min(Math.max(MIN_H, h0 + (startY - ev.clientY)), window.innerHeight - 60))
+    pos.x = clamp(ox + (ev.clientX - sx), 0, viewport.w - size.w)
+    pos.y = clamp(oy + (ev.clientY - sy), 0, viewport.h - size.h)
   }
   const onUp = () => {
     window.removeEventListener('mousemove', onMove)
     window.removeEventListener('mouseup', onUp)
-    persistSize()
+    persistGeom()
+  }
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
+}
+
+/** 右下角拖拽缩放 */
+function startResize(e) {
+  if (maximized.value || e.button !== 0) return
+  const rect = panelRef.value?.getBoundingClientRect()
+  if (rect) {
+    pos.x = rect.left
+    pos.y = rect.top
+  }
+  const sx = e.clientX
+  const sy = e.clientY
+  const w0 = size.w
+  const h0 = size.h
+  const onMove = (ev) => {
+    const maxW = viewport.w - (pos.x ?? 0) - MARGIN
+    const maxH = viewport.h - (pos.y ?? 0) - MARGIN
+    size.w = clamp(w0 + (ev.clientX - sx), MIN_W, maxW)
+    size.h = clamp(h0 + (ev.clientY - sy), MIN_H, maxH)
+  }
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+    persistGeom()
   }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
@@ -206,6 +266,14 @@ function startResize(e) {
 
 function toggleMaximize() {
   maximized.value = !maximized.value
+}
+
+function onWindowResize() {
+  syncViewport()
+  if (pos.x != null) {
+    pos.x = clamp(pos.x, 0, Math.max(0, viewport.w - size.w))
+    pos.y = clamp(pos.y, 0, Math.max(0, viewport.h - size.h))
+  }
 }
 
 /* ---------------- 历史会话 ---------------- */
@@ -271,8 +339,12 @@ function onKeydown(e) {
 }
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', onWindowResize)
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', onWindowResize)
+})
 </script>
 
 <style scoped>
@@ -342,8 +414,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 .ga-panel {
   position: fixed;
-  right: 26px;
-  bottom: 26px;
   display: flex;
   flex-direction: column;
   background: #f7faf8;
@@ -352,40 +422,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   overflow: hidden;
   box-shadow: 0 24px 60px rgba(18, 52, 36, 0.24), 0 6px 18px rgba(18, 52, 36, 0.12);
   z-index: 1600;
-  transition: width 0.16s ease, height 0.16s ease;
 }
-
-/* 左上角拖拽手柄 */
-.ga-resizer {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 16px;
-  height: 16px;
-  cursor: nwse-resize;
-  z-index: 3;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0%, transparent 60%);
-}
-.ga-resizer::before,
-.ga-resizer::after {
-  content: '';
-  position: absolute;
-  background: rgba(255, 255, 255, 0.75);
-  border-radius: 1px;
-}
-.ga-resizer::before {
-  left: 4px;
-  top: 4px;
-  width: 9px;
-  height: 1.5px;
-  transform: rotate(-45deg);
-}
-.ga-resizer::after {
-  left: 4px;
-  top: 8px;
-  width: 6px;
-  height: 1.5px;
-  transform: rotate(-45deg);
+.ga-panel.ga-max {
+  border-radius: 12px;
 }
 
 .ga-head {
@@ -396,6 +435,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   padding: 13px 14px;
   color: #fff;
   background: linear-gradient(130deg, #146b45 0%, #1b8a58 62%, #1fae6b 100%);
+}
+.ga-head-drag {
+  cursor: move;
+  user-select: none;
 }
 .ga-head-icon {
   width: 36px;
@@ -477,12 +520,45 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   font-size: 10px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .ga-chat {
   flex: 1;
   min-height: 0;
   display: flex;
   padding: 10px 12px 0;
+}
+
+/* 右下角缩放手柄 */
+.ga-resizer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  z-index: 3;
+}
+.ga-resizer::before,
+.ga-resizer::after {
+  content: '';
+  position: absolute;
+  background: rgba(31, 174, 107, 0.55);
+  border-radius: 1px;
+}
+.ga-resizer::before {
+  right: 4px;
+  bottom: 4px;
+  width: 10px;
+  height: 1.6px;
+  transform: rotate(-45deg);
+}
+.ga-resizer::after {
+  right: 4px;
+  bottom: 8px;
+  width: 6px;
+  height: 1.6px;
+  transform: rotate(-45deg);
 }
 
 /* 历史会话弹层 */
@@ -556,8 +632,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     bottom: 16px;
   }
   .ga-panel {
-    right: 8px;
-    bottom: 8px;
+    left: 8px !important;
+    top: 8px !important;
     width: calc(100vw - 16px) !important;
     height: calc(100vh - 16px) !important;
     border-radius: 14px;
