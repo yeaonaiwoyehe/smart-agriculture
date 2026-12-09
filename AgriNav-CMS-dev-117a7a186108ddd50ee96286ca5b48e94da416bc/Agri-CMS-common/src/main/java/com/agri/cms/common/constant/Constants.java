@@ -124,7 +124,7 @@ public class Constants {
      */
     public static final String JWT_USERNAME = Claims.SUBJECT;
 
-    public static final String USERNAME = "智航";
+    public static final String USERNAME = "农机手";
 
     /**
      * 用户名称截取

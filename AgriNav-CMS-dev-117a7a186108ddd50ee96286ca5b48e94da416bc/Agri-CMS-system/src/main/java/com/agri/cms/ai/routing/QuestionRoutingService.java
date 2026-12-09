@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -212,7 +213,7 @@ public class QuestionRoutingService {
      *
      * 开启作业时，先看当前用户名下的任务：
      * - 只有 1 个任务：直接把该任务的地块/类型/默认幅宽预填成确认卡片，不让用户再报参数；
-     * - 有多个任务：把任务清单作为上下文交给模型，由模型追问"选哪一个"；
+     * - 有多个任务：结构化下发候选任务，由 App 渲染成可选卡片，点选后进入幅宽确认；
      * - 没有任务：走普通工具调用（会提示无任务）。
      */
     private RoutedAnswer handleBusinessData(IntentResult intent, String message,
@@ -247,9 +248,23 @@ public class QuestionRoutingService {
             return buildStartWorkConfirm(myTasks.get(0), message, history);
         }
 
-        // 多任务：把清单交给模型，让它引导用户选择
-        String context = buildMyTasksContext(myTasks);
-        return RoutedAnswer.fromTool(toolCallingService.handle(null, message, history, context));
+        // 多任务：结构化下发候选任务，App 端渲染成可选卡片；点选后直接进入幅宽确认
+        List<Map<String, Object>> options = new ArrayList<>();
+        for (TaskCard card : myTasks) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("farmWorkId", card.farmWorkId());
+            item.put("workName", card.workName());
+            item.put("workTypeName", card.workTypeName());
+            item.put("plotName", card.landPlotName());
+            item.put("plotAddress", card.landAddress());
+            item.put("area", card.area());
+            item.put("unitPrice", card.unitPrice());
+            item.put("estimatedAmount", card.estimatedAmount());
+            item.put("deadline", card.endTime());
+            options.add(item);
+        }
+        return RoutedAnswer.selectWork(
+                "你有 " + myTasks.size() + " 个已认领的任务，请选择要开始的一个：", options);
     }
 
     /**
@@ -327,34 +342,6 @@ public class QuestionRoutingService {
                 conv.status(), conv.reply(), conv.confirmToken(), conv.summary(),
                 detail, conv.receiptNo(), conv.toolName(), conv.toolArguments());
         return RoutedAnswer.fromTool(enriched);
-    }
-
-    /**
-     * 把"我的任务"整理成模型可读的上下文，多任务时由模型引导用户选择。
-     */
-    private String buildMyTasksContext(List<TaskCard> tasks) {
-        StringBuilder sb = new StringBuilder("当前登录用户名下的作业任务（请据此直接补齐参数，不要反问地块编号）：\n");
-        int i = 1;
-        for (TaskCard card : tasks) {
-            Long workType = taskQueryService.pricingTypeOf(card.workTypeId());
-            sb.append(i++).append(". 任务编号 ").append(card.farmWorkId())
-                    .append("，名称：").append(card.workName());
-            if (card.workTypeName() != null) {
-                sb.append("，作业类型：").append(card.workTypeName());
-            }
-            if (workType != null) {
-                sb.append("（start_work 的 work_type=").append(workType).append("）");
-            }
-            if (card.landPlotId() != null) {
-                sb.append("，plot_id=").append(card.landPlotId());
-            }
-            if (card.landPlotName() != null) {
-                sb.append("，地块：").append(card.landPlotName());
-            }
-            sb.append('\n');
-        }
-        sb.append("用户未指定具体任务且任务多于 1 个时，先简短列出任务让用户选择，不要一次性展开所有细节。");
-        return sb.toString();
     }
 
     /**

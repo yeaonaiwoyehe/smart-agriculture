@@ -143,6 +143,28 @@ public record RoutedAnswer(
     }
 
     /**
+     * 多任务开工前的任务选择：把候选项结构化下发，App 端渲染成可选卡片，
+     * 用户点选后直接进入幅宽确认，不再由模型输出冗长清单。
+     */
+    public static RoutedAnswer selectWork(String answer, List<Map<String, Object>> options) {
+        Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("type", "select_work");
+        detail.put("options", options);
+        return new RoutedAnswer(
+                QueryRouteType.BUSINESS_DATA.getCode(),
+                QueryRouteType.BUSINESS_DATA.getDisplayName(),
+                "REPLY",
+                answer,
+                "数据来源：业务系统（当前账号的任务）",
+                null,
+                detail,
+                null,
+                null,
+                null,
+                null);
+    }
+
+    /**
      * 超出农业服务范围或触碰安全边界时的拒答。
      */
     public static RoutedAnswer refused(String answer) {

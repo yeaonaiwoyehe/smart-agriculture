@@ -99,6 +99,7 @@ export const useAgentStore = defineStore('agent', {
           role: 'agent',
           text: reply.text,
           card: reply.card,
+          pick: reply.pick,
           pendingConfirm: reply.confirm
             ? {
                 action: reply.confirm.action,

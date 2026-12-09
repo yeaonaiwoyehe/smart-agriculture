@@ -64,12 +64,21 @@ export interface AnswerBlock {
   badge?: string
 }
 
-/** 从文本中识别任务编号：农活 F00x 或派单号 DP-yyyymmdd-xxxx */
+/** UUID 形式的农活主键（后端 farm_work.id），识别后用于卡片跳转，但不直接展示 */
+const UUID_RE = /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/
+
+function isUuid(text: string): boolean {
+  return UUID_RE.test(text)
+}
+
+/** 从文本中识别任务编号：农活 F00x / 派单号 DP-yyyymmdd-xxxx / 农活 UUID */
 function matchTaskId(text: string): string | null {
   const dispatch = text.match(/\b(DP-\d{8}-[A-Za-z0-9]+)\b/)
   if (dispatch) return dispatch[1]
   const farmWork = text.match(/\b(F\d{2,4})\b/)
-  return farmWork ? farmWork[1] : null
+  if (farmWork) return farmWork[1]
+  const uuid = text.match(UUID_RE)
+  return uuid ? uuid[0] : null
 }
 
 function matchReceipt(text: string): string | null {
@@ -190,6 +199,12 @@ function assembleTask(task: RawTask): AnswerBlock {
   }
   if (!title) title = '作业任务'
 
+  // 标题尾部重复的作业类型括号（"水稻收割作业（水稻收割）"）去掉，避免卡片标题啰嗦
+  title = title.replace(/[（(]([^）)]{2,12})[）)]\s*$/, (whole, inner: string) =>
+    title.replace(whole, '').includes(inner) ? '' : whole
+  ).trim()
+  if (!title) title = '作业任务'
+
   // 标题里也可能带明细（"F005 xxx — 地块，面积"拆分失败时）
   const allText = [...task.metas]
   // 复合明细行拆分：「面积：60 亩，单价 38 元/亩，预计金额 2280 元」一行含多类信息
@@ -243,7 +258,8 @@ function assembleTask(task: RawTask): AnswerBlock {
   return {
     kind: 'task',
     taskId: code,
-    taskCode: code,
+    // UUID 主键只用于跳转，不在卡片上展示，避免一长串乱码影响阅读
+    taskCode: isUuid(code) ? '' : code,
     title,
     fields: ordered,
     badge
