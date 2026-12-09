@@ -147,10 +147,10 @@ public interface SysUserMapper {
 
     void deleteByUsername(String username);
 
-    @Select("select count(*) from sys_user where create_time between ${startTime} and ${endTime} ")
-    Long getRegisterCount(LocalDateTime startTime, LocalDateTime endTime);
+    @Select("select count(*) from sys_user where create_time between #{startTime} and #{endTime} ")
+    Long getRegisterCountBetween(@Param("startTime") LocalDateTime startTime, @Param("endTime") LocalDateTime endTime);
 
-    @Select("select count(*) from sys_user where DATE(create_time) = CURDATE()")
+    @Select("select count(*) from sys_user where create_time >= CURRENT_DATE and create_time < CURRENT_DATE + 1")
     Long getRegisterCount();
 
     /**

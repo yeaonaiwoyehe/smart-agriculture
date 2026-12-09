@@ -48,7 +48,7 @@ public class SysLogininforServiceImpl implements ISysLogininforService {
 
     @Override
     public Long getLoginCount(LocalDateTime startTime, LocalDateTime endTime) {
-        return logininforMapper.getLoginCount(startTime, endTime);
+        return logininforMapper.getLoginCountBetween(startTime, endTime);
     }
 
     /**

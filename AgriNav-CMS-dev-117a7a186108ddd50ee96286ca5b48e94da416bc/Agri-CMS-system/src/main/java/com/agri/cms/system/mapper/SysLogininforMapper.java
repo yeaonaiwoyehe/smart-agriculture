@@ -44,11 +44,11 @@ public interface SysLogininforMapper {
      */
     public int cleanLogininfor();
 
-    @Select("select count(*) from sys_logininfor where DATE(login_time) = CURDATE()")
+    @Select("select count(*) from sys_logininfor where login_time >= CURRENT_DATE and login_time < CURRENT_DATE + 1")
     Long getLoginCount();
 
-    @Select("select count(*) from sys_logininfor where login_time between ${startTime} and ${endTime}")
-    Long getLoginCount(LocalDateTime startTime, LocalDateTime endTime);
+    @Select("select count(*) from sys_logininfor where login_time between #{startTime} and #{endTime}")
+    Long getLoginCountBetween(@Param("startTime") LocalDateTime startTime, @Param("endTime") LocalDateTime endTime);
 
     @Select("SELECT * FROM sys_logininfor WHERE user_name = #{userName} AND status = '1'")
     List<SysLogininfor> selectLoginRecordsByUserName(@Param("userName") String userName);

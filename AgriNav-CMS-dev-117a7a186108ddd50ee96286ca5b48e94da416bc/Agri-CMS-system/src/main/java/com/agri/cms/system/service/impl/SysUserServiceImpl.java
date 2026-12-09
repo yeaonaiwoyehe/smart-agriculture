@@ -586,7 +586,7 @@ public class SysUserServiceImpl implements ISysUserService {
     @Override
     public Long getUserRegisterCount(LocalDateTime startTime, LocalDateTime endTime) {
         return ObjectUtil.isNotNull(startTime) && ObjectUtil.isNotEmpty(endTime) ?
-                userMapper.getRegisterCount(startTime, endTime):
+                userMapper.getRegisterCountBetween(startTime, endTime):
                 userMapper.getRegisterCount();
     }
 

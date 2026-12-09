@@ -122,6 +122,10 @@ implements ITrajectoryAnalysisService {
         analysisDTO.setStartTime(startTime);
         analysisDTO.setEndTime(endTime);
         analysisDTO.setTotalTrajectories(trajectories.size());
+        if (trajectories.isEmpty()) {
+            analysisDTO.setPlotQualityMap(Map.of());
+            return analysisDTO;
+        }
 
         // 获取所有相关地块ID
         Set<Long> plotIds = trajectories.stream()

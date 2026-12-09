@@ -43,6 +43,9 @@ public class WorkingLandPlotServiceImpl implements WorkingLandPlotService {
     public AjaxResult queryWorkingLandPlot(int pageNum, int pageSize, String address) {
         //查询所有influxdb中的有效轨迹所属地块id
         List<Long> plotIds = effectiveTrajectoryDao.queryAllWorkingLandPlot();
+        if (plotIds.isEmpty()) {
+            return AjaxResult.success(List.of()).put("total", 0L);
+        }
         //根据地块id分页查询所有插花地地块信息
         LambdaQueryWrapper<LandPlot> queryWrapper = new LambdaQueryWrapper<LandPlot>()
                 .in(LandPlot::getId, plotIds).
