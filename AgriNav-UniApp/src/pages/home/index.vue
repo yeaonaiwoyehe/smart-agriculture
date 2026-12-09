@@ -104,11 +104,16 @@ async function load() {
       fetchPlots().then((v) => (plots.value = v))
     ]
     await Promise.all(jobs)
-    // 当前作业的地块可能不在列表首页（前 50 条），按 ID 单独补拉
-    const currentPlotId = work.current?.plotId
-    if (currentPlotId && !plots.value.some((p) => p.plotId === currentPlotId)) {
-      const hit = await fetchPlotById(currentPlotId).catch(() => null)
-      if (hit) plots.value.push(hit)
+    // 补拉：收集所有可能用到但不在列表里的地块 ID
+    const needIds = new Set<number>()
+    if (work.current?.plotId) needIds.add(work.current.plotId)
+    tasks.value.forEach((t) => needIds.add(t.plot.plotId))
+    const missingIds = [...needIds].filter((id) => id > 0 && !plots.value.some((p) => p.plotId === id))
+    if (missingIds.length) {
+      const fetched = await Promise.all(missingIds.map((id) => fetchPlotById(id).catch(() => null)))
+      fetched.forEach((p) => {
+        if (p) plots.value.push(p)
+      })
     }
     if (!user.profile || !user.profile.phoneNumber) await user.loadProfile()
     await app.refreshUnread()
@@ -440,8 +445,8 @@ function openSync() {
         <view class="row-between">
           <view class="grow">
             <view class="plot-name">
-              {{ currentTask.plot.plotName }}
-              <text class="plot-code">{{ currentTask.plot.plotNo }}</text>
+              {{ (currentPlot || currentTask.plot).plotName }}
+              <text class="plot-code">{{ (currentPlot || currentTask.plot).plotNo }}</text>
             </view>
             <view class="task-meta">
               <text>{{ currentTask.workTypeName }}</text>
@@ -455,7 +460,7 @@ function openSync() {
         </view>
         <view class="task-hero-map">
           <PlotMap
-            :plot="currentTask.plot"
+            :plot="currentPlot || currentTask.plot"
             :width-rpx="614"
             :height-rpx="232"
             :legend="false"

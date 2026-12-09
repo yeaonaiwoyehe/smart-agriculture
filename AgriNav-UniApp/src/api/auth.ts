@@ -162,6 +162,29 @@ export async function changePhone(phoneNumber: string, code: string, uuid: strin
   })
 }
 
+/** 更新所属作业队：PUT /system/user/profile/dept */
+export async function updateProfileDept(deptId: number): Promise<void> {
+  await request<AjaxResult>({
+    url: '/system/user/profile/dept',
+    method: 'PUT',
+    data: { deptId }
+  })
+}
+
+export interface TeamOption {
+  deptId: number
+  deptName: string
+}
+
+/** 可选作业队（公司下启用的片区）：GET /system/user/profile/teams */
+export async function fetchTeams(): Promise<TeamOption[]> {
+  const res = await request<AjaxResult>({
+    url: '/system/user/profile/teams',
+    method: 'GET'
+  })
+  return (res.data as TeamOption[]) || []
+}
+
 /** 修改密码：PUT /system/user/profile/updatePwd */
 export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
   if (isMockEnabled()) {

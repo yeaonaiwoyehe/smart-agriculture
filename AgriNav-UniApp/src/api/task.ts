@@ -97,9 +97,11 @@ function buildPlot(
   const key = plotId === undefined || plotId === null ? '' : String(plotId)
   const hit = key ? plotMap.get(key) : undefined
   if (hit) return hit
+  // fallback 兜底：别显示"未知地块"，尽量带上 ID 让用户能识别
+  const fbName = fallback?.name || (key ? `地块#${key}` : '未命名地块')
   return {
     plotId: Number(key) || 0,
-    plotName: fallback?.name || '未知地块',
+    plotName: fbName,
     plotNo: key || '--',
     address: fallback?.address || '',
     area: fallback?.area || 0,
@@ -188,7 +190,8 @@ function mapDispatchStatus(status?: string): TaskStatus | null {
       // 队长已派给我、我还没接收 → 待接收
       return 'pending'
     case 'ACCEPTED':
-      return 'working'
+      // 我已接收、还没真正开工 → 待作业（开工后由 work store 覆盖为 working）
+      return 'claimed'
     case 'COMPLETED':
       return 'done'
     case 'TIMEOUT':

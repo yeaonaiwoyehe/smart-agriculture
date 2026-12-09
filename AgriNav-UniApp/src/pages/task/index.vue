@@ -258,10 +258,6 @@ async function claim(t: Task) {
           <text class="tiny empty-sub">{{ emptySub }}</text>
         </view>
       </view>
-
-      <view class="tiny muted footnote">
-        接单需二次确认并生成认领回执；任务、地块与结算数据均由后端按账号鉴权返回。
-      </view>
     </template>
 
     <template v-else>
