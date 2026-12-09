@@ -107,12 +107,22 @@ async function request({ url, method = 'GET', params, data, headers = {}, respon
     }
   }
 
+  // 认证初始化链路（getInfo/getRouters）默认超时（S14.29B）：
+  // 刷新恢复的路由守卫串行等待这两个请求，挂起会导致白屏无限等待。
+  // 仅当调用方未显式传 timeout 时生效，不覆盖任何接口已有的显式超时
+  // （如 /learning/draft 180s、/captchaImage 20s、自学习审核 30s 均不受影响）。
+  const AUTH_INIT_TIMEOUT = 15000
+  const AUTH_INIT_URLS = ['/getInfo', '/getRouters']
+  const effectiveTimeout = timeout != null
+    ? timeout
+    : (AUTH_INIT_URLS.includes(url) ? AUTH_INIT_TIMEOUT : undefined)
+
   // 可选超时：仅长耗时接口（如 /llm/route）显式传入，其余请求保持原有不超时行为
   let timer = null
-  if (timeout) {
+  if (effectiveTimeout) {
     const controller = new AbortController()
     opts.signal = controller.signal
-    timer = setTimeout(() => controller.abort(), timeout)
+    timer = setTimeout(() => controller.abort(), effectiveTimeout)
   }
 
   let res
@@ -120,7 +130,7 @@ async function request({ url, method = 'GET', params, data, headers = {}, respon
     res = await fetch(buildUrl(url, params), opts)
   } catch (e) {
     if (e?.name === 'AbortError') {
-      const err = new Error(`请求超时（${Math.round(timeout / 1000)} 秒）`)
+      const err = new Error(`请求超时（${Math.round(effectiveTimeout / 1000)} 秒）`)
       err.timeout = true
       err.raw = e
       throw err

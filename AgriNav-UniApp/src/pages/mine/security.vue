@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, ref } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
-import { changePassword, changePhone, sendCaptcha } from '@/api/auth'
+import { changePassword, changePhone, fetchImageCaptcha, type ImageCaptcha } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import { maskPhone } from '@/utils/format'
 import { goBack } from '@/utils/nav'
@@ -11,9 +12,10 @@ import SfDialog from '@/components/SfDialog.vue'
 
 const user = useUserStore()
 const newPhone = ref('')
-const captcha = ref('')
-const countdown = ref(0)
-const sending = ref(false)
+const imgCode = ref('')
+const imgUuid = ref('')
+const imgCaptcha = ref<ImageCaptcha | null>(null)
+const captchaLoading = ref(false)
 const changing = ref(false)
 
 const oldPwd = ref('')
@@ -21,41 +23,26 @@ const newPwd = ref('')
 const confirmPwd = ref('')
 const pwdChanging = ref(false)
 
-let timer: ReturnType<typeof setInterval> | null = null
-
 const phoneValid = computed(() => /^1[3-9]\d{9}$/.test(newPhone.value))
 
-onUnmounted(() => {
-  if (timer) clearInterval(timer)
+onLoad(() => {
+  void loadImageCaptcha()
 })
 
-function startCountdown() {
-  countdown.value = 60
-  if (timer) clearInterval(timer)
-  timer = setInterval(() => {
-    countdown.value -= 1
-    if (countdown.value <= 0 && timer) {
-      clearInterval(timer)
-      timer = null
-    }
-  }, 1000)
-}
-
-async function handleSend() {
-  if (countdown.value > 0 || sending.value) return
-  if (!phoneValid.value) {
-    toast('请输入正确的新手机号')
-    return
-  }
-  sending.value = true
+/** 获取图形验证码（与登录同源，/captchaImage 匿名接口） */
+async function loadImageCaptcha() {
+  if (captchaLoading.value) return
+  captchaLoading.value = true
   try {
-    const res = await sendCaptcha(newPhone.value)
-    startCountdown()
-    toast(res.mockCode ? `验证码已发送（演示：${res.mockCode}）` : '验证码已发送')
+    const res = await fetchImageCaptcha()
+    imgCaptcha.value = res
+    imgUuid.value = res.uuid
+    imgCode.value = ''
   } catch (e) {
-    toast(errorMessage(e, '发送失败'))
+    imgCaptcha.value = null
+    toast(errorMessage(e, '图形验证码加载失败'))
   } finally {
-    sending.value = false
+    captchaLoading.value = false
   }
 }
 
@@ -68,8 +55,13 @@ async function handleChangePhone() {
     toast('新手机号与当前手机号相同')
     return
   }
-  if (!/^\d{6}$/.test(captcha.value)) {
-    toast('请输入 6 位验证码')
+  if (!imgUuid.value) {
+    toast('图形验证码已失效，请刷新后重试')
+    void loadImageCaptcha()
+    return
+  }
+  if (!imgCode.value.trim()) {
+    toast('请输入图形验证码')
     return
   }
   const ok = await confirmAction({
@@ -83,7 +75,7 @@ async function handleChangePhone() {
   changing.value = true
   showLoading('提交中')
   try {
-    await changePhone(newPhone.value, captcha.value)
+    await changePhone(newPhone.value, imgCode.value.trim(), imgUuid.value)
     await user.loadProfile()
     hideLoading()
     showDialog({
@@ -98,6 +90,8 @@ async function handleChangePhone() {
   } catch (e) {
     hideLoading()
     toast(errorMessage(e, '换绑失败'))
+    // 图形验证码一次性使用，失败后需刷新
+    void loadImageCaptcha()
   } finally {
     changing.value = false
   }
@@ -184,22 +178,25 @@ async function handleChangePassword() {
           />
         </view>
         <view class="field">
-          <view class="field-label"><text>验证码</text></view>
+          <view class="field-label"><text>图形验证码</text></view>
           <view class="code-row">
             <input
-              v-model="captcha"
+              v-model="imgCode"
               class="input grow"
-              type="number"
-              maxlength="6"
-              placeholder="6 位短信验证码"
+              type="text"
+              maxlength="4"
+              placeholder="请输入 4 位验证码"
               placeholder-class="ph"
             />
-            <view
-              class="code-btn"
-              :class="{ 'code-btn--off': countdown > 0 }"
-              @tap="handleSend"
-            >
-              {{ countdown > 0 ? `${countdown}s` : '获取验证码' }}
+            <image
+              v-if="imgCaptcha"
+              class="captcha-img"
+              :src="'data:image/jpg;base64,' + imgCaptcha.img"
+              mode="aspectFit"
+              @tap="loadImageCaptcha"
+            />
+            <view v-else class="captcha-img captcha-img--empty" @tap="loadImageCaptcha">
+              <text>{{ captchaLoading ? '加载中' : '点击刷新' }}</text>
             </view>
           </view>
         </view>
@@ -294,24 +291,21 @@ async function handleChangePassword() {
   flex: 1;
 }
 
-.code-btn {
+.captcha-img {
   flex: none;
   width: 210rpx;
   height: 88rpx;
+  border-radius: 18rpx;
+  border: 2rpx solid var(--line);
+  background: var(--surface-2);
+}
+
+.captcha-img--empty {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 26rpx;
-  border: 2rpx solid var(--green-700);
-  background: var(--surface-2);
+  font-size: 24rpx;
   color: var(--green-700);
-  font-size: 25rpx;
-  font-weight: 700;
-}
-
-.code-btn--off {
-  border-color: var(--line);
-  color: var(--muted-2);
 }
 
 .btn--disabled {

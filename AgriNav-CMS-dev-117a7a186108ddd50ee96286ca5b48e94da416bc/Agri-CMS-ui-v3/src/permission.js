@@ -23,6 +23,24 @@ export function authErrorMessage(err, fallback) {
 }
 
 /**
+ * 初始化链路的「瞬时错误」判定（S14.29B）：超时 / 网络异常 / 服务端 5xx。
+ * 这类失败不代表登录失效——必须保留 Token 与目标路由，交给 App.vue 展示重试入口；
+ * 只有真实 401（及其他明确认证失败）才走 clearSession 原有流程。
+ * 错误形态依据 request.js：timeout → err.timeout=true 且无 status/code；
+ * 网络异常 → 无 status 无 code；HTTP 层错误 → err.status=HTTP 码、err.code=payload.code??status；
+ * 业务层错误 → err.status=200、err.code=业务码。
+ */
+function isTransientBootError(err) {
+  if (err?.timeout) return true
+  const statusNum = Number(err?.status)
+  const codeNum = Number(err?.code)
+  if (Number.isFinite(statusNum) && statusNum >= 500) return true
+  if (Number.isFinite(codeNum) && codeNum >= 500) return true
+  if (!err?.status && !Number.isFinite(codeNum)) return true
+  return false
+}
+
+/**
  * 登录提交与刷新恢复共用的唯一初始化入口。
  * 顺序固定：getInfo 验证 Token → getRouters 注册动态路由 → 全部成功后才标记完整认证。
  * 任一步失败都会抛出，由调用方清理会话；不在这里吞异常、也不写成功状态。
@@ -136,8 +154,14 @@ router.beforeEach(async (to, _from, next) => {
       if (authTrace) authTrace('[AUTH-TRACE] beforeEach(/login): redirect', 'hasRedirectParam=', typeof to.query.redirect === 'string', 'targetIsDashboard=', target === '/dashboard')
       next({ path: target, replace: true })
     } catch (err) {
-      if (authTrace) authTrace('[AUTH-TRACE] beforeEach(/login): CATCH -> clearSession')
+      if (authTrace) authTrace('[AUTH-TRACE] beforeEach(/login): CATCH', 'transient=', isTransientBootError(err))
       console.error('[permission] 已登录态恢复失败', err)
+      if (isTransientBootError(err)) {
+        // 超时/网络异常/5xx：不是登录失效（S14.29B），保留 Token，直接展示登录页
+        //（登录页本身会在用户提交时走完整登录流程，不影响后续正常访问业务页）
+        next()
+        return
+      }
       await clearSession(authErrorMessage(err, '登录状态已失效，请重新登录'), false)
       next()
     }
@@ -184,10 +208,29 @@ router.beforeEach(async (to, _from, next) => {
       return
     }
     if (authTrace) authTrace('[AUTH-TRACE] beforeEach(guarded): PASS -> next()')
-    next()
+    if (to.matched.length === 0) {
+      // 动态路由注册完成后重新解析当前目标地址（S14.29B-5）。
+      // vue-router 4 语义：守卫内 addRoute 不影响本次导航已定格的解析结果；
+      // 刷新业务路由时首解析 to.matched=[]，直接 next() 会确认空匹配 → router-view 空 → 白屏。
+      // 重新导航后：业务地址命中刚注册的业务路由、未知地址命中 not-found 兜底
+      //（addToRouter 最后注册 catch-all，保证第二次 matched 非空，不会无限重定向）。
+      next({ ...to, replace: true })
+    } else {
+      next()
+    }
   } catch (err) {
-    if (authTrace) authTrace('[AUTH-TRACE] beforeEach(guarded): CATCH -> clearSession')
+    if (authTrace) authTrace('[AUTH-TRACE] beforeEach(guarded): CATCH', 'transient=', isTransientBootError(err))
     console.error('[permission] 登录态初始化失败', err)
+    if (isTransientBootError(err)) {
+      // 超时/网络异常/服务端 5xx：不是登录失效（S14.29B）。
+      // 保留 Token 与登录状态，记录目标路由并终止本次导航；由 App.vue 展示错误与重试入口，
+      // 重试复用 initializeAuthState（initPromise 复用 + 代数校验防竞态）后回到原目标页。
+      // 不调用 clearSession：不清 Token、不跳登录页。
+      const appStore = useAppStore()
+      appStore.markBootFailed(authErrorMessage(err, '初始化请求失败，请检查网络后重试'), to.fullPath)
+      next(false)
+      return
+    }
     await clearSession(authErrorMessage(err, '登录状态失效，请重新登录'), false)
     next({ path: '/login', query: { redirect: to.fullPath }, replace: true })
   }

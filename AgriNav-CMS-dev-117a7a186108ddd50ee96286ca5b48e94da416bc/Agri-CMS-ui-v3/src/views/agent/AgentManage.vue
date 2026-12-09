@@ -2,9 +2,7 @@
   <div class="page">
     <PageHeader
       title="Agent 管理"
-      code="AI-CENTER"
-      group="AI 智能体"
-      desc="统一维护智能体的模型、提示词、工具与权限范围。MA-04 / MA-05 为扩展能力，不影响既有业务模块。"
+      desc="智能体配置集中管理"
     >
       <template #actions>
         <el-button :icon="Refresh" @click="load">刷新</el-button>

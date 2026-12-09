@@ -2,14 +2,16 @@
   <div class="page">
     <PageHeader
       title="Agent 运行监控"
-      code="AI-CENTER"
-      group="AI 智能体"
-      desc="基于智能体指令审计记录的真实只读监控；卡片统计范围仅限当前页，总数以筛选条件下的后端分页 total 为准。"
+      desc="智能体调用审计查看"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
       </template>
     </PageHeader>
+
+    <el-alert v-if="!canUseMonitor" type="warning" :closable="false" show-icon class="mt-3"
+      title="当前账号无权访问 Agent 运行监控"
+      description="该页面仅对管理员开放；请确认账号角色配置后重新登录。" />
 
     <div class="grid stat-grid">
       <StatCard label="审计记录总数" :value="totalText" unit="条" icon="DataLine"
@@ -96,18 +98,13 @@
       <div v-if="total !== null" class="panel-pager">
         <el-pagination v-model:current-page="page" v-model:page-size="size"
           :page-sizes="[10, 20, 50]" :total="total"
-          layout="total, sizes, prev, pager, next" small
+          layout="total, sizes, prev, pager, next" size="small"
           @current-change="load" @size-change="onSize" />
       </div>
     </PanelCard>
 
-    <PanelCard class="mt-3" title="聚合统计与趋势" sub="接口待接入">
-      <div class="hint-line">
-        调用量趋势、Agent 占比、响应时延分布、失败原因聚合暂无后端统计接口；本页不使用 Mock 或前端推算数据。
-      </div>
-    </PanelCard>
-
-    <AgentAlertPanel />
+    <!-- S14.53C-7B：非 admin 不挂载告警面板，避免子组件 onMounted 独立请求 /agent/alert 绕过页面门禁 -->
+    <AgentAlertPanel v-if="canUseMonitor" />
 
     <el-drawer v-model="detailOpen" size="520px" title="审计记录详情">
       <div v-loading="detailLoading">
@@ -140,6 +137,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { listAgentAuditLogs, getAgentAuditLogDetail } from '@/services/api'
+import { isAdminUser } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -160,6 +158,11 @@ const detailLoading = ref(false)
 const detailError = ref(null)
 const detail = ref(null)
 const detailId = ref('')
+
+// S14.53C-7B（FE-3）：Agent 运行监控（审计日志）属管理性质页面，仅正式 admin 可用；
+// team_leader / finance / 未知角色 / 角色未加载一律 fail-closed，不发起 /agent/audit 请求。
+// 注意：AgentAudit 后端当前无权限注解（BE-15），此为前端纵深防御，不等于后端安全修复。
+const canUseMonitor = isAdminUser()
 
 function toError(err) {
   if (err?.status === 403 || err?.code === 403) {
@@ -189,6 +192,7 @@ function buildQuery() {
 }
 
 async function load() {
+  if (!canUseMonitor) return
   loading.value = true
   error.value = null
   try {
@@ -235,6 +239,7 @@ const avgCostText = computed(() => {
 })
 
 async function openDetail(row) {
+  if (!canUseMonitor || !row?.id) return
   detailId.value = row.id
   detailOpen.value = true
   detail.value = null

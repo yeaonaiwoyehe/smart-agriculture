@@ -12,9 +12,9 @@ import com.agri.cms.common.enums.BusinessType;
 import com.agri.cms.common.utils.SecurityUtils;
 import com.agri.cms.common.utils.StringUtils;
 import com.agri.cms.common.utils.file.FileUploadUtils;
+import com.agri.cms.framework.web.service.ImageCaptchaService;
 import com.agri.cms.framework.web.service.SysLoginService;
 import com.agri.cms.framework.web.service.TokenService;
-import com.agri.cms.system.service.CaptchaService;
 import com.agri.cms.system.service.ISysUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -46,7 +46,7 @@ public class SysProfileController extends BaseController {
     private TokenService tokenService;
 
     @Resource
-    private CaptchaService captchaService;
+    private ImageCaptchaService imageCaptchaService;
 
     @Resource
     private RedisCache redisCache;
@@ -76,15 +76,26 @@ public class SysProfileController extends BaseController {
     public AjaxResult updateProfile(@RequestBody SysUser user) {
         LoginUser loginUser = getLoginUser();
         SysUser currentUser = loginUser.getUser();
-        currentUser.setNickName(user.getNickName());
-        currentUser.setEmail(user.getEmail());
-        currentUser.setPhonenumber(user.getPhonenumber());
-        currentUser.setSex(user.getSex());
-        if (StringUtils.isNotEmpty(user.getPhonenumber()) && !userService.checkPhoneUnique(currentUser)) {
-            return error("修改用户'" + loginUser.getUsername() + "'失败，手机号码已存在");
+        // 只更新本次提交的非空字段：改名时请求体不含手机号，
+        // 若直接覆盖成 null 会把缓存的登录用户手机号清空，导致 App 要求重新绑定手机号
+        if (StringUtils.isNotEmpty(user.getNickName())) {
+            currentUser.setNickName(user.getNickName());
         }
-        if (StringUtils.isNotEmpty(user.getEmail()) && !userService.checkEmailUnique(currentUser)) {
-            return error("修改用户'" + loginUser.getUsername() + "'失败，邮箱账号已存在");
+        if (StringUtils.isNotEmpty(user.getEmail())) {
+            if (!userService.checkEmailUnique(currentUser)) {
+                return error("修改用户'" + loginUser.getUsername() + "'失败，邮箱账号已存在");
+            }
+            currentUser.setEmail(user.getEmail());
+        }
+        if (StringUtils.isNotEmpty(user.getSex())) {
+            currentUser.setSex(user.getSex());
+        }
+        if (StringUtils.isNotEmpty(user.getPhonenumber())
+                && !user.getPhonenumber().equals(currentUser.getPhonenumber())) {
+            currentUser.setPhonenumber(user.getPhonenumber());
+            if (!userService.checkPhoneUnique(currentUser)) {
+                return error("修改用户'" + loginUser.getUsername() + "'失败，手机号码已存在");
+            }
         }
         if (userService.updateUserProfile(currentUser) > 0) {
             // 更新缓存用户信息
@@ -149,15 +160,16 @@ public class SysProfileController extends BaseController {
     @PutMapping("/phoneNumber")
     public AjaxResult updatePhoneNumber(
             @RequestParam(value = "phoneNumber") @NotEmpty String phoneNumber,
-            @RequestParam(value = "captcha") @NotEmpty String captcha)
+            @RequestParam(value = "code") @NotEmpty String code,
+            @RequestParam(value = "uuid") @NotEmpty String uuid)
             throws Exception {
         if (!PhoneUtil.isPhone(phoneNumber)) {
             return error("手机号格式不正确");
         }
         //获取当前登录的账户
         LoginUser user = getLoginUser();
-        //校验目标手机号验证码
-        captchaService.validate(phoneNumber, captcha);
+        //校验图形验证码
+        imageCaptchaService.validate(uuid, code);
         tokenService.delLoginUser(user.getToken());
         if (userService.updatePhoneNumber(user, phoneNumber)) {
             redisCache.deleteObject(user.getToken());

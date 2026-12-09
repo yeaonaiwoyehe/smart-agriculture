@@ -1,10 +1,9 @@
 <template>
   <div class="page" v-loading="loading">
-    <PageHeader title="内部结算管理" code="MP-04" group="业务管理"
-      desc="按核算结果生成结算单并跟踪付款。面积 / 单价 / 金额全部来自业务库 · Agent 只解释不计算。">
+    <PageHeader title="内部结算管理" desc="结算单生成与付款跟踪">
       <template #actions>
-        <el-button :icon="Download" @click="exportCsv">导出当前页 CSV</el-button>
-        <el-button type="primary" :icon="Plus" @click="openGenerate">生成结算单</el-button>
+        <el-button v-if="canExportStatements" :icon="Download" @click="exportCsv">导出当前页 CSV</el-button>
+        <el-button v-if="canWriteStatements" type="primary" :icon="Plus" @click="openGenerate">生成结算单</el-button>
       </template>
     </PageHeader>
 
@@ -13,14 +12,18 @@
       <span>财务人员仅可访问结算与单价数据；生成、改价等写操作均需二次确认并记录审计日志。</span>
     </div>
 
-    <div class="grid cols-4 mt-3">
+    <!-- S14.53C-8B（FE-2）：拒绝态独立呈现，不进入表格/空态，避免把无权限误读为“暂无数据” -->
+    <el-alert v-if="roleBlocked" class="mt-3" type="warning" :closable="false" show-icon
+      title="当前账号没有可用的 CMS 角色权限，已停止加载结算单与单价规则（未发起任何请求）" />
+
+    <div v-if="!roleBlocked" class="grid cols-4 mt-3">
       <StatCard label="结算单总数" :value="summary.count ?? '—'" unit="份" icon="Tickets" foot="筛选条件下的后端 total" />
       <StatCard label="当前页已生成金额" :value="money(summary.generated)" unit="元" icon="Warning" tone="amber" :foot="pageFoot" />
       <StatCard label="当前页已确认金额" :value="money(summary.confirmed)" unit="元" icon="DataLine" tone="blue" :foot="pageFoot" />
       <StatCard label="当前页已付款金额" :value="money(summary.paid)" unit="元" icon="CircleCheck" tone="green" :foot="pageFoot" />
     </div>
 
-    <el-tabs v-model="tab" class="mt-3">
+    <el-tabs v-if="!roleBlocked" v-model="tab" class="mt-3">
       <el-tab-pane label="结算单" name="list">
         <el-alert v-if="listError" :type="listError.kind === 'forbidden' ? 'warning' : 'error'"
           :closable="false" show-icon :title="listError.message" style="margin-bottom: 10px">
@@ -39,7 +42,7 @@
         <PanelCard flush>
           <el-table :data="statements" size="small" style="width: 100%">
             <el-table-column label="结算单号" min-width="148"><template #default="{ row }"><span class="table-link mono" @click="openDetail(row)">{{ row.id }}</span></template></el-table-column>
-            <el-table-column label="机手手机号" min-width="110"><template #default="{ row }"><span class="cell-main">{{ row.phoneNumber || row.operatorName }}</span></template></el-table-column>
+            <el-table-column label="机手手机号" min-width="110"><template #default="{ row }"><span class="cell-main">{{ row.phoneNumber || '—' }}</span></template></el-table-column>
             <el-table-column label="周期" min-width="140"><template #default="{ row }"><div>{{ row.period }}</div></template></el-table-column>
             <el-table-column label="作业面积" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.area !== null && row.area !== undefined ? row.area : '—' }} 亩</span></template></el-table-column>
             <el-table-column label="结算金额" width="118" align="right"><template #default="{ row }"><b class="num">¥ {{ money(row.amount) }}</b></template></el-table-column>
@@ -47,14 +50,14 @@
             <el-table-column label="操作" width="146">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
-                <el-button v-if="row.statusRaw === 0" link type="warning" size="small" @click="reviewStatement(row)">确认</el-button>
-                <el-button v-if="row.statusRaw === 1" link type="success" size="small" @click="payStatement(row)">标记已付款</el-button>
+                <el-button v-if="canWriteStatements && row.statusRaw === 0" link type="warning" size="small" @click="reviewStatement(row)">确认</el-button>
+                <el-button v-if="canWriteStatements && row.statusRaw === 1" link type="success" size="small" @click="payStatement(row)">标记已付款</el-button>
               </template>
             </el-table-column>
           </el-table>
           <div v-if="total !== null" class="panel-pager">
             <el-pagination v-model:current-page="listPage" v-model:page-size="pageSize"
-              :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next" small
+              :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next" size="small"
               @current-change="loadList" @size-change="onListSize" />
           </div>
         </PanelCard>
@@ -67,7 +70,7 @@
         </el-alert>
         <div class="flex between center" style="margin-bottom: 10px">
           <span class="hint">单价变更需二次确认，保存后写入审计日志 · 作业项为后端 workType ID，后端无地块等级/生效日期字段</span>
-          <el-button type="primary" plain :icon="Plus" @click="openAddRule">新增规则</el-button>
+          <el-button v-if="canManagePriceRule" type="primary" plain :icon="Plus" @click="openAddRule">新增规则</el-button>
         </div>
         <PanelCard flush>
           <el-table :data="rules" size="small" style="width: 100%">
@@ -76,32 +79,14 @@
             <el-table-column label="面积区间（亩）" width="132"><template #default="{ row }">{{ row.minArea }} ~ {{ row.maxArea === null ? '不限' : row.maxArea }}</template></el-table-column>
             <el-table-column label="单价" width="118" align="right"><template #default="{ row }"><b class="num">{{ row.unitPrice }}</b> <span class="hint">元/亩</span></template></el-table-column>
             <el-table-column label="状态" width="88" align="center"><template #default="{ row }"><StatusTag :status="row.status" /></template></el-table-column>
-            <el-table-column label="操作" width="118"><template #default="{ row }"><el-button link type="primary" size="small" @click="openEditRule(row)">编辑</el-button><el-button link type="danger" size="small" :disabled="ruleRemovingId === row.id" @click="removeRule(row)">删除</el-button></template></el-table-column>
+            <el-table-column label="操作" width="118"><template #default="{ row }"><template v-if="canManagePriceRule"><el-button link type="primary" size="small" @click="openEditRule(row)">编辑</el-button><el-button link type="danger" size="small" :disabled="ruleRemovingId === row.id" @click="removeRule(row)">删除</el-button></template><span v-else class="hint">—</span></template></el-table-column>
           </el-table>
           <div v-if="rulesTotal !== null" class="panel-pager">
             <el-pagination v-model:current-page="rulePage" v-model:page-size="ruleSize"
-              :page-sizes="[10, 20, 50]" :total="rulesTotal" layout="total, sizes, prev, pager, next" small
+              :page-sizes="[10, 20, 50]" :total="rulesTotal" layout="total, sizes, prev, pager, next" size="small"
               @current-change="loadRules" @size-change="onRuleSize" />
           </div>
         </PanelCard>
-      </el-tab-pane>
-
-      <el-tab-pane label="扣减规则" name="deduct">
-        <div class="hint-line" style="margin-bottom: 12px">
-          <el-icon :size="13"><Document /></el-icon>
-          <span>后端暂无扣减规则表与接口；本页不使用模拟扣减记录，扣减规则待接入。</span>
-        </div>
-        <el-alert v-if="rulesError" :type="rulesError.kind === 'forbidden' ? 'warning' : 'error'"
-          :closable="false" show-icon :title="rulesError.message" />
-        <div v-else-if="deductions.length" class="grid cols-2">
-          <div v-for="d in deductions" :key="d.id" class="card deduct-card">
-            <div class="flex between center"><span class="strong">{{ d.name }}</span><span class="tag violet no-dot">{{ d.id }}</span></div>
-            <p class="hint mt-2">{{ d.desc }}</p>
-            <div class="deduct-row"><span class="hint">扣减方式</span><b>{{ d.value }}</b></div>
-            <div class="deduct-source"><el-icon :size="12"><Document /></el-icon>{{ d.source }}</div>
-          </div>
-        </div>
-        <el-empty v-else description="后端暂无扣减规则接口，扣减规则待接入" />
       </el-tab-pane>
 
       <el-tab-pane label="结算周期" name="cycle">
@@ -175,7 +160,7 @@
         <div class="detail-head">
           <div><div class="detail-title">{{ detail.id }}</div><div class="detail-sub">{{ detail.phoneNumber }} · {{ detail.periodStart }} ~ {{ detail.periodEnd }}</div></div>
           <div style="margin-left: auto; display: flex; gap: 8px; align-items: center">
-            <el-button size="small" :icon="Download" :loading="exportingId === String(detail.raw?.id ?? detail.id)" @click="exportStatement(detail)">导出结算单</el-button>
+            <el-button v-if="canExportStatements" size="small" :icon="Download" :loading="exportingId === String(detail.settlementId)" @click="exportStatement(detail)">导出结算单</el-button>
             <StatusTag :status="statusLabel(detail.statusRaw)" />
           </div>
         </div>
@@ -224,6 +209,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Lock, MagicStick, Plus, Search, Warning } from '@element-plus/icons-vue'
 import { createPriceRule, confirmStatement, exportSettlementFile, generateStatements, getStatement, getStatementItems, listPriceRules, listStatements, removePriceRules, updatePriceRule } from '@/services/api'
+import { isAdminRole, isSuperAdmin, isFinance, isAdminUser, isTeamLeader } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -238,7 +224,6 @@ const statements = ref([])
 const total = ref(null)
 const rules = ref([])
 const rulesTotal = ref(null)
-const deductions = ref([])
 const detail = ref(null)
 const detailItems = ref([])
 const detailOpen = ref(false)
@@ -283,6 +268,28 @@ const money = (n) => {
   return num.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 }
 const statusLabel = (v) => ({ 0: '已生成', 1: '已确认', 2: '已付款' }[v] ?? '')
+// 单价规则维护入口（S14.53C-5C）：仅正式 admin（公司管理员兼技术超管）可见新增/编辑/删除。
+// finance 保留结算生成/导出/确认/付款等财务操作，但不得获得单价规则新增/编辑/删除入口（PRD：单价仅受限查看）。
+// 仅做前端入口显隐；安全边界仍由后端 PricingRuleController 的 agri:pricingRule:* 权限标识决定。
+const canManagePriceRule = computed(() => isSuperAdmin() || isAdminRole())
+
+// S14.53C-7B（FE-4）：PRD 口径——admin 与 finance 可生成/确认/标记付款；team_leader 不允许
+// 生成、确认、付款（片区负责人仅查看片区结算数据），未知角色与角色未加载 fail-closed。
+// 前端只收敛按钮显隐与函数入口早退；真实安全边界仍由后端 assertSettlementWritable 决定。
+const canWriteStatements = computed(() => isSuperAdmin() || isAdminRole() || isFinance())
+
+// S14.53C-7B-1：导出权限补充修正（用户明确口径）——admin 与 finance 允许导出；
+// team_leader 不允许导出（含当前页 CSV 与后端结算单 Excel）；未知角色与角色未加载
+// fail-closed。导出与写操作分别判断，不复用 canWriteStatements，避免两类权限互相耦合。
+// 前端只做入口显隐 + 函数早退；后端结算单导出仍有 agri:settlement:export 权限标识。
+const canExportStatements = computed(() => isSuperAdmin() || isAdminRole() || isFinance())
+
+// S14.53C-8B（FE-2）：结算读取门禁——admin / team_leader / finance 可读；
+// 未知角色或角色尚未加载时 fail-closed，页面不发任何结算/单价规则请求，
+// 也不把“无数据”渲染成空态（与拒绝态严格区分，见模板 roleBlocked 提示）。
+// 与 api.js assertSettlementReadAllowed 同口径，双层防御。
+const canReadStatements = computed(() => isAdminUser() || isTeamLeader() || isFinance())
+const roleBlocked = computed(() => !canReadStatements.value)
 
 const summary = computed(() => {
   const list = statements.value
@@ -319,6 +326,8 @@ function keywordQuery() {
 }
 
 const loadList = async () => {
+  // S14.53C-8B（FE-2）：未知角色/未加载角色零请求，避免把“无权限”渲染成空列表
+  if (roleBlocked.value) return
   try {
     const res = await listStatements({
       pageNum: listPage.value,
@@ -336,20 +345,25 @@ const loadList = async () => {
   }
 }
 const loadRules = async () => {
+  // S14.53C-8B（FE-2）：单价规则同属结算只读范围，未知角色零请求
+  if (roleBlocked.value) return
   try {
     const res = await listPriceRules({ pageNum: rulePage.value, pageSize: ruleSize.value })
     rules.value = res.rules
     rulesTotal.value = res.total
-    deductions.value = res.deductions
     rulesError.value = null
   } catch (err) {
     rules.value = []
     rulesTotal.value = null
-    deductions.value = []
     rulesError.value = toError(err)
   }
 }
 async function load() {
+  // S14.53C-8B（FE-2）：初始化即校验角色；未知/未加载角色直接停在拒绝态，不发任何请求
+  if (roleBlocked.value) {
+    loading.value = false
+    return
+  }
   loading.value = true
   await Promise.all([loadList(), loadRules()])
   loading.value = false
@@ -376,8 +390,9 @@ function resetFilters() {
   loadList()
 }
 async function openDetail(row) {
-  // 后端详情接口 GET /settlement/{id} 接收 Long 主键（字符串序列化）
-  const id = row.raw?.id ?? row.id
+  // 后端详情与明细接口都接收结算单 Long 主键；列表 VM 的 id 是业务单号 settlementNo
+  const id = row.settlementId || row.raw?.id
+  if (!id) return ElMessage.warning('缺少结算单记录ID，无法打开详情')
   detailOpen.value = true
   detailLoading.value = true
   detailError.value = null
@@ -400,9 +415,10 @@ async function openDetail(row) {
   }
 }
 async function reviewStatement(row) {
+  if (!canWriteStatements.value) return ElMessage.warning('当前角色无权执行结算确认（仅管理员与财务）')
   try { await ElMessageBox.confirm(`确认结算单 ${row.id} 进入「已确认」状态？后端记录变更时间和操作人。`, '结算确认', { type: 'warning', confirmButtonText: '确认变更' }) } catch { return }
   try {
-    await confirmStatement(row.raw?.id ?? row.id, 1)
+    await confirmStatement(row.settlementId || row.raw?.id, 1)
     ElMessage.success(`结算单 ${row.id} 已标记为已确认`)
   } catch (error) {
     ElMessage.error('结算状态更新失败：' + (error?.payload?.msg || error?.message || '未知错误'))
@@ -412,9 +428,10 @@ async function reviewStatement(row) {
   if (detail.value?.id === row.id) detail.value = statements.value.find((s) => s.id === row.id) || detail.value
 }
 async function payStatement(row) {
+  if (!canWriteStatements.value) return ElMessage.warning('当前角色无权标记结算付款（仅管理员与财务）')
   try { await ElMessageBox.confirm(`确认结算单 ${row.id} 变更为「已付款」状态？后端无付款凭证回填字段，请勿视为实际到账。`, '标记已付款', { type: 'warning', confirmButtonText: '确认变更' }) } catch { return }
   try {
-    await confirmStatement(row.raw?.id ?? row.id, 2)
+    await confirmStatement(row.settlementId || row.raw?.id, 2)
     ElMessage.success(`结算单 ${row.id} 已标记为已付款`)
   } catch (error) {
     ElMessage.error('结算状态更新失败：' + (error?.payload?.msg || error?.message || '未知错误'))
@@ -424,6 +441,10 @@ async function payStatement(row) {
   if (detail.value?.id === row.id) detail.value = statements.value.find((s) => s.id === row.id) || detail.value
 }
 function openGenerate() {
+  if (!canWriteStatements.value) {
+    ElMessage.warning('当前角色无权生成结算单（仅管理员与财务）')
+    return
+  }
   genPhoneNumber.value = ''
   genPeriodType.value = 1
   const now = new Date()
@@ -434,6 +455,7 @@ function openGenerate() {
   genOpen.value = true
 }
 async function confirmGenerate() {
+  if (!canWriteStatements.value) return ElMessage.warning('当前角色无权生成结算单（仅管理员与财务）')
   const phone = genPhoneNumber.value.trim()
   if (!phone) return ElMessage.warning('请输入机手手机号')
   if (!genPeriodStart.value || !genPeriodEnd.value) return ElMessage.warning('请填写结算周期')
@@ -548,8 +570,10 @@ async function removeRule(row) {
 }
 /** 导出后端结算单（Excel 流），文件名优先取 Content-Disposition */
 async function exportStatement(row) {
-  const id = row?.raw?.id ?? row?.id
-  if (!id) return ElMessage.warning('缺少结算单号')
+  if (!canExportStatements.value) return ElMessage.warning('当前角色无权导出结算单（仅管理员与财务）')
+  // 导出接口按结算单 Long 主键定位，不能用业务单号 settlementNo
+  const id = row?.settlementId || row?.raw?.id
+  if (!id) return ElMessage.warning('缺少结算单记录ID')
   if (exportingId.value) return
   exportingId.value = String(id)
   try {
@@ -579,9 +603,10 @@ function downloadCsv(rows, filename) {
   URL.revokeObjectURL(url)
 }
 function exportCsv() {
+  if (!canExportStatements.value) return ElMessage.warning('当前角色无权导出结算数据（仅管理员与财务）')
   const rows = [
     ['结算单号', '机手手机号', '周期', '作业面积(亩)', '结算金额(元)', '状态'],
-    ...statements.value.map((s) => [s.id, s.phoneNumber || s.operatorName, s.period, s.area !== null && s.area !== undefined ? s.area : '', s.amount !== null && s.amount !== undefined ? s.amount : '', statusLabel(s.statusRaw)])
+    ...statements.value.map((s) => [s.id, s.phoneNumber || '', s.period, s.area !== null && s.area !== undefined ? s.area : '', s.amount !== null && s.amount !== undefined ? s.amount : '', statusLabel(s.statusRaw)])
   ]
   downloadCsv(rows, `结算单_当前页_${new Date().toISOString().slice(0, 10)}.csv`)
   ElMessage.success(`已导出当前页 ${rows.length - 1} 条结算记录`)
@@ -591,9 +616,6 @@ function exportCsv() {
 <style scoped>
 .panel-pager { padding: 4px 14px 10px; }
 .warn { color: var(--amber-600); }
-.deduct-card { padding: 14px 16px; }
-.deduct-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; margin-top: 4px; border-top: 1px dashed var(--border); font-size: 12px; }
-.deduct-source { display: flex; align-items: center; gap: 5px; padding: 7px 9px; border-radius: 7px; background: var(--surface-2); color: var(--text-3); font-size: 11px; }
 .row-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .formula { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
 .formula-title { font-size: 12px; font-weight: 650; margin-bottom: 7px; }

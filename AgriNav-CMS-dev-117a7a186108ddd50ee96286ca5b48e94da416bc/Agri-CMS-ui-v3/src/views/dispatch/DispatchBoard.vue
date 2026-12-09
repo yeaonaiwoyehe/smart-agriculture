@@ -1,36 +1,33 @@
 <template>
   <div class="page" v-loading="loading">
-    <PageHeader title="作业调度管理" code="MP-03" group="业务管理" desc="作业需求来自 /farmWork，派单记录来自 /dispatch：管理员可派单、批量派单、取消与刷新超时；机手只能查看并接单/完成分配给自己的派单。">
+    <PageHeader title="作业调度管理" desc="作业派单与调度跟踪">
       <template #actions>
-        <el-button :icon="Plus" @click="openCreate">发布作业需求</el-button>
-        <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
+        <el-button v-if="canLoadTasks" :icon="Plus" @click="openCreate">发布作业需求</el-button>
+        <el-button v-if="canLoadTasks" :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
       </template>
     </PageHeader>
+    <!-- S14.53C-7A（FE-1）：finance/未识别角色对农事与地块数据零权限（后端 BE-10/BE-13），
+         不发起任何请求，也不展示可触发请求的入口 -->
+    <el-alert v-if="!canLoadTasks" type="info" :closable="false" show-icon class="mt-3"
+      title="当前角色数据范围受限，作业需求暂不可用"
+      description="当前账号的角色未覆盖作业需求模块。" />
 
     <el-tabs v-model="activeTab" class="mt-3" @tab-change="handleTabChange">
       <el-tab-pane label="作业需求" name="tasks">
-    <!-- 后端能力说明：不使用假成功，明确告知哪些能力缺失 -->
-    <el-alert type="info" :closable="false" class="mt-2" show-icon>
-      <template #title>
-        真实数据源：<b>POST /farmWork/list</b>（作业需求，status: 0=可接单 / 1=已结束）。
-        「派单调度」页签对接后端 <b>/dispatch</b>（10 个真实端点）；派单、批量派单、取消、刷新超时、调度建议仅管理员可用，
-        机手仅能查看分配给自己的派单并接单/完成。后端未提供的字段（如派单的作业类型）显示“—”，不做推算。
-      </template>
-    </el-alert>
-
+    <!-- S14.55B-1：按要求移除顶部常驻说明，仅保留 PageHeader 标题与副标题。 -->
     <div class="grid cols-4 mt-3">
-      <StatCard label="可接单" :value="stat.available" unit="条" icon="Promotion" tone="amber" foot="status = 0" />
-      <StatCard label="已结束" :value="stat.ended" unit="条" icon="Clock" tone="blue" foot="status = 1（到期/下架）" />
+      <StatCard label="可接单" :value="stat.available" unit="条" icon="Promotion" tone="amber" foot="当前页" />
+      <StatCard label="已结束" :value="stat.ended" unit="条" icon="Clock" tone="blue" foot="当前页 · 含到期与下架" />
       <StatCard label="合计面积" :value="stat.area" unit="亩" icon="MapLocation" foot="当前页求和" />
-      <StatCard label="即将到期" :value="stat.soon" unit="条" icon="Warning" tone="red" foot="48 小时内到期" />
+      <StatCard label="即将到期" :value="stat.soon" unit="条" icon="Warning" tone="red" foot="当前页 · 48 小时内" />
     </div>
 
-    <PanelCard title="作业需求调度" sub="按后端真实字段展示 · 支持列表 / 看板 / 地图三种查看方式" class="mt-3">
+    <PanelCard title="作业需求调度" sub="支持列表 / 看板 / 地图三种查看方式" class="mt-3">
       <template #extra>
         <div class="seg">
-          <button :class="{ active: view === 'list' }" @click="view = 'list'">列表</button>
-          <button :class="{ active: view === 'kanban' }" @click="view = 'kanban'">看板</button>
-          <button :class="{ active: view === 'map' }" @click="view = 'map'">地图</button>
+          <button :class="{ active: view === 'list' }" @click="switchView('list')">列表</button>
+          <button :class="{ active: view === 'kanban' }" @click="switchView('kanban')">看板</button>
+          <button :class="{ active: view === 'map' }" @click="switchView('map')">地图</button>
         </div>
       </template>
 
@@ -47,8 +44,26 @@
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-button size="small" type="primary" @click="handleQuery">查询</el-button>
-        <span class="filter-hint grow">共 {{ total === null ? `${tasks.length}（后端未返回总数）` : total }} 条</span>
+        <span class="filter-hint grow">共 {{ total === null ? tasks.length : total }} 条</span>
       </div>
+
+      <!-- 列表加载失败：持久错误态 + 重试入口（与 FarmWorkList 的 #empty 失败态口径一致），
+           不依赖一次性 ElMessage，三种视图下都能看到失败原因。 -->
+      <el-alert
+        v-if="loadError"
+        type="error"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+        :title="`作业需求加载失败：${loadError}`"
+      >
+        <template #default>
+          <div class="flex center" style="gap: 8px">
+            <span class="hint">当前列表/看板/地图均为空，不代表真实查询结果。</span>
+            <el-button size="small" :loading="loading" @click="loadTasks">重试</el-button>
+          </div>
+        </template>
+      </el-alert>
 
       <!-- 列表 -->
       <el-table v-if="view === 'list'" :data="tasks" size="small" row-key="id" style="width: 100%">
@@ -82,6 +97,12 @@
             </el-dropdown>
           </template>
         </el-table-column>
+        <template #empty>
+          <div class="empty">
+            <div class="empty-title">{{ loadError ? '列表加载失败' : '暂无作业需求' }}</div>
+            <div class="hint">{{ loadError || '调整筛选条件后重试' }}</div>
+          </div>
+        </template>
       </el-table>
 
       <!-- 看板：只有后端真实的两态 -->
@@ -100,10 +121,21 @@
         </div>
       </div>
 
-      <!-- 地图：按地块关联展示 -->
+      <!-- 地图：按地块关联展示。与其他地图页面一致，只加载第一页最多 200 块，
+           不再复用表单的全量地块数据，避免地图视图触发 20 页串行抓取。 -->
       <div v-else>
-        <FarmMap :lands="lands" :machines="[]" :selected-land="selectedLandId" :height="428" @select-land="onMapLand" />
-        <div class="hint-line mt-2"><el-icon :size="13"><InfoFilled /></el-icon><span>点击地块可查看其关联的作业需求。已选：{{ selectedLand?.name || '未选择' }}。农机实时位置接口后端未提供，故图中不展示农机。</span></div>
+        <div v-if="mapLandsError" class="hint-line" style="color: #a33a2c; margin-bottom: 8px">
+          <el-icon :size="13"><InfoFilled /></el-icon>
+          <span>{{ mapLandsError }}</span>
+          <el-button link size="small" @click="loadMapLands(true)">重试</el-button>
+        </div>
+        <FarmMap :lands="mapLands" :machines="[]" :selected-land="selectedLandId" :height="428" @select-land="onMapLand" />
+        <div class="hint-line mt-2">
+          <el-icon :size="13"><InfoFilled /></el-icon>
+          <span>点击地块可查看当前页中与其关联的作业需求。已选：{{ selectedLand?.name || '未选择' }}。</span>
+          <span class="grow" />
+          <span>地图展示 {{ mapLands.length }} 块（单次上限 200 块）</span>
+        </div>
       </div>
 
       <div class="pager-wrap" v-if="total !== null">
@@ -121,23 +153,45 @@
     </PanelCard>
       </el-tab-pane>
 
-      <el-tab-pane label="派单调度" name="dispatch" lazy>
+      <!-- S14.53C-8B（FE-4）：派单页签仅对 admin / team_leader 开放。
+           原条件 !financeUser 会让未知角色（roles 未加载或无三角色之一）看到并进入派单请求链，
+           现统一收敛为 canLoadTasks（= isAdminUser || isTeamLeader，角色未加载时为 false）。
+           finance 仍被拒绝；markTimeout 等写副作用接口的调用行为未改动。 -->
+      <el-tab-pane v-if="canLoadTasks" label="派单调度" name="dispatch" lazy>
+        <!-- S14.57B：统计数值只在 /dispatch/stats 成功返回后展示。
+             首次加载、加载中或请求失败一律显示 —，不用全 0 冒充真实统计。 -->
+        <el-alert
+          v-if="admin && statsError"
+          type="error"
+          :closable="false"
+          show-icon
+          class="mt-3"
+          :title="`派单统计加载失败：${statsError}`"
+        >
+          <template #default>
+            <div class="flex center" style="gap: 8px">
+              <span class="hint">统计数值不可用，下方以「—」显示。</span>
+              <el-button size="small" :loading="statsLoading" @click="loadStats">重新加载</el-button>
+            </div>
+          </template>
+        </el-alert>
+        <div v-if="admin && statsLoading && !statsReady" class="hint mt-3">统计加载中…</div>
         <div v-if="admin" class="grid cols-4 mt-3">
-          <StatCard label="总派单数" :value="stats.total" unit="单" icon="Tickets" foot="GET /dispatch/stats" />
-          <StatCard label="待接单" :value="stats.dispatched" unit="单" icon="Promotion" tone="amber" foot="DISPATCHED" />
-          <StatCard label="进行中" :value="stats.accepted" unit="单" icon="Van" tone="blue" foot="ACCEPTED" />
-          <StatCard label="已完成" :value="stats.completed" unit="单" icon="CircleCheck" tone="green" foot="COMPLETED" />
-          <StatCard label="已超时" :value="stats.timeout" unit="单" icon="Warning" tone="red" foot="TIMEOUT" />
-          <StatCard label="已取消" :value="stats.cancelled" unit="单" icon="CircleClose" foot="CANCELLED" />
-          <StatCard label="完成率" :value="rateText(stats.completionRate)" unit="%" icon="DataLine" foot="后端返回百分比，前端不再换算" />
-          <StatCard label="超时率" :value="rateText(stats.timeoutRate)" unit="%" icon="Timer" tone="amber" foot="后端返回百分比，前端不再换算" />
+          <StatCard label="总派单数" :value="statNum('total')" :unit="statsReady ? '单' : ''" icon="Tickets" foot="" />
+          <StatCard label="待接单" :value="statNum('dispatched')" :unit="statsReady ? '单' : ''" icon="Promotion" tone="amber" foot="" />
+          <StatCard label="进行中" :value="statNum('accepted')" :unit="statsReady ? '单' : ''" icon="Van" tone="blue" foot="" />
+          <StatCard label="已完成" :value="statNum('completed')" :unit="statsReady ? '单' : ''" icon="CircleCheck" tone="green" foot="" />
+          <StatCard label="已超时" :value="statNum('timeout')" :unit="statsReady ? '单' : ''" icon="Warning" tone="red" foot="" />
+          <StatCard label="已取消" :value="statNum('cancelled')" :unit="statsReady ? '单' : ''" icon="CircleClose" foot="" />
+          <StatCard label="完成率" :value="statRate('completionRate')" :unit="statsReady ? '%' : ''" icon="DataLine" foot="" />
+          <StatCard label="超时率" :value="statRate('timeoutRate')" :unit="statsReady ? '%' : ''" icon="Timer" tone="amber" foot="" />
         </div>
 
-        <PanelCard title="派单记录" sub="GET /dispatch/list · 后端已按派单时间倒序；该查询会触发后端 markTimeout()" class="mt-3">
+        <PanelCard title="派单记录" sub="按派单时间倒序" class="mt-3">
           <template #extra>
             <div class="flex center" style="gap: 8px">
-              <el-button v-if="admin" size="small" type="primary" :icon="Plus" @click="openAssign('single')">新建派单</el-button>
-              <el-button v-if="admin" size="small" :icon="DocumentAdd" @click="openAssign('batch')">批量派单</el-button>
+              <el-button v-if="canDispatch" size="small" type="primary" :icon="Plus" @click="openAssign('single')">新建派单</el-button>
+              <el-button v-if="canDispatch" size="small" :icon="DocumentAdd" @click="openAssign('batch')">批量派单</el-button>
               <el-button v-if="admin" size="small" :icon="Timer" :loading="timeoutLoading" @click="refreshTimeout">刷新超时状态</el-button>
             </div>
           </template>
@@ -148,8 +202,7 @@
               <el-option v-for="s in DISPATCH_STATUS_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
             </el-select>
             <span class="filter-hint grow">
-              {{ admin ? '管理员可查看全部派单' : '仅展示分配给当前账号的派单' }} ·
-              共 {{ dispatchTotal === null ? '后端未返回总数' : dispatchTotal }} 条
+              共 {{ dispatchTotal ?? dispatchRows.length }} 条<template v-if="!dispatchServerPaginated"> · 已加载 {{ dispatchRows.length }} 条</template>
             </span>
           </div>
 
@@ -173,7 +226,7 @@
               <template #default="{ row }"><span class="mono" style="font-size: 11px">{{ fmtTime(row.deadline) }}</span></template>
             </el-table-column>
             <el-table-column label="状态" width="88">
-              <template #default="{ row }"><StatusTag :status="row.statusLabel || row.status" /></template>
+              <template #default="{ row }"><span class="tag" :class="dispatchTone(row.status)">{{ row.statusLabel || row.status || '-' }}</span></template>
             </el-table-column>
             <el-table-column label="派单时间" width="126">
               <template #default="{ row }"><span class="mono" style="font-size: 11px">{{ fmtTime(row.dispatchTime) }}</span></template>
@@ -202,7 +255,7 @@
           </div>
         </PanelCard>
 
-        <PanelCard v-if="admin" title="调度建议" sub="GET /dispatch/suggestion · 后端规则化建议（非机器学习）" class="mt-3">
+        <PanelCard v-if="canDispatch" title="调度建议" sub="供派单参考" class="mt-3">
           <div v-if="suggestionsLoading" class="hint">加载中…</div>
           <template v-else>
             <div class="panel-title" style="font-size: 13px"><span class="dot" />待派作业（{{ pendingTasks.length }}）</div>
@@ -210,13 +263,15 @@
               <el-table-column label="作业" min-width="150"><template #default="{ row }">{{ row.name || row.farmWorkId || '-' }}</template></el-table-column>
               <el-table-column label="面积(亩)" width="92" align="right"><template #default="{ row }">{{ row.area ?? '—' }}</template></el-table-column>
               <el-table-column label="地块" min-width="130"><template #default="{ row }">{{ row.plotName || row.plotId || '—' }}</template></el-table-column>
+              <!-- 截止时间取后端 PendingTaskCard.deadline（= 作业需求 endTime 原值），空值显示 —，不在前端推算 -->
+              <el-table-column label="截止时间" width="126"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.deadline ? fmtTime(row.deadline) : '—' }}</span></template></el-table-column>
               <el-table-column label="历史" min-width="160"><template #default="{ row }">{{ row.historyNote || '—' }}</template></el-table-column>
             </el-table>
-            <div v-if="!pendingTasks.length" class="hint" style="padding: 6px 0">后端未返回待派作业</div>
+            <div v-if="!pendingTasks.length" class="hint" style="padding: 6px 0">暂无待派作业</div>
 
             <div class="panel-title" style="font-size: 13px; margin-top: 14px"><span class="dot" />候选人员（{{ operatorCandidates.length }}）</div>
             <el-alert type="warning" :closable="false" show-icon style="margin: 6px 0">
-              <template #title>候选来自后端全量用户评估，未按机手角色过滤，请管理员核实人员身份后再派单。</template>
+              <template #title>候选人员可能包含非机手账号，请核实身份后再派单。</template>
             </el-alert>
             <el-table :data="operatorCandidates" size="small" style="width: 100%">
               <el-table-column label="姓名" min-width="120"><template #default="{ row }">{{ row.nickName || row.userName || row.userId }}</template></el-table-column>
@@ -225,7 +280,7 @@
               <el-table-column label="接单/完成/超时" width="150" align="center"><template #default="{ row }">{{ row.accepted ?? 0 }} / {{ row.completed ?? 0 }} / {{ row.timeout ?? 0 }}</template></el-table-column>
               <el-table-column label="说明" min-width="140"><template #default="{ row }">{{ row.note || '—' }}</template></el-table-column>
             </el-table>
-            <div v-if="!operatorCandidates.length" class="hint" style="padding: 6px 0">后端未返回候选人员</div>
+            <div v-if="!operatorCandidates.length" class="hint" style="padding: 6px 0">暂无候选人员</div>
 
             <div class="panel-title" style="font-size: 13px; margin-top: 14px"><span class="dot" />农机信息（{{ machineryOptions.length }}）</div>
             <div v-if="machineryOptions.length" class="hint" style="line-height: 1.9">
@@ -233,19 +288,13 @@
                 {{ m.name || m.machineryId }}<template v-if="m.location"> · {{ m.location }}</template>
               </span>
             </div>
-            <div v-else class="hint" style="padding: 6px 0">后端未返回农机信息</div>
+            <div v-else class="hint" style="padding: 6px 0">暂无农机信息</div>
 
             <div class="panel-title" style="font-size: 13px; margin-top: 14px"><span class="dot" />调度建议（{{ recommendations.length }}）</div>
             <ul v-if="recommendations.length" class="hint" style="margin: 6px 0 0 18px; line-height: 1.9">
               <li v-for="(r, i) in recommendations" :key="i">{{ r }}</li>
             </ul>
-            <div v-else class="hint">后端未返回调度建议</div>
-
-            <div class="panel-title" style="font-size: 13px; margin-top: 14px"><span class="dot" />数据缺口（{{ dataGaps.length }}）</div>
-            <ul v-if="dataGaps.length" class="hint" style="margin: 6px 0 0 18px; line-height: 1.9">
-              <li v-for="(g, i) in dataGaps" :key="i">{{ g }}</li>
-            </ul>
-            <div v-else class="hint">后端未报告数据缺口</div>
+            <div v-else class="hint">暂无调度建议</div>
           </template>
         </PanelCard>
       </el-tab-pane>
@@ -254,7 +303,7 @@
     <!-- 新建 / 编辑 -->
     <el-dialog v-model="formVisible" :title="formMode === 'edit' ? '编辑作业需求' : '发布作业需求'" width="620px">
       <el-alert type="warning" :closable="false" style="margin-bottom: 12px" show-icon>
-        <template #title>后端 FarmWorkDTO 仅接收：名称、亩数、截止时间、联系方式、地块 / 作物 / 作业类型。截止时间必须晚于当前时间。</template>
+        <template #title>截止时间必须晚于当前时间。</template>
       </el-alert>
       <el-form label-width="88px">
         <div class="form-grid">
@@ -317,7 +366,7 @@
         </div>
 
         <div class="divider" />
-        <div class="panel-title" style="font-size: 13px"><span class="dot" />可审计的时间戳</div>
+        <div class="panel-title" style="font-size: 13px"><span class="dot" />时间记录</div>
         <el-timeline style="padding-left: 2px; margin-top: 12px">
           <el-timeline-item type="success" :hollow="!detail.createTime">
             <div class="strong" style="font-size: 12px">创建</div>
@@ -331,13 +380,9 @@
           </el-timeline-item>
           <el-timeline-item :type="isEnded(detail.status) ? 'danger' : 'info'" :hollow="!isEnded(detail.status)">
             <div class="strong" style="font-size: 12px">当前状态</div>
-            <div class="hint" style="font-size: 11px">{{ statusText(detail.status) }}（后端仅存储 0/1 两态，无派单/接单/作业中流转记录）</div>
+            <div class="hint" style="font-size: 11px">{{ statusText(detail.status) }}</div>
           </el-timeline-item>
         </el-timeline>
-
-        <el-alert type="warning" :closable="false" show-icon style="margin-top: 8px">
-          <template #title>后端未存储「指派农机 / 机手 / 作业进度 / 优先级」，因此本详情不展示这些字段，也不做任何推算填充。</template>
-        </el-alert>
       </template>
       <template #footer>
         <el-button @click="detailVisible = false">关闭</el-button>
@@ -350,7 +395,7 @@
     <el-dialog v-model="assignVisible" :title="assignMode === 'batch' ? '批量派单' : '新建派单'" width="560px" :close-on-click-modal="false">
       <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px">
         <template #title>
-          派单仅管理员可提交；机手候选取自 GET /dispatch/suggestion，<b>后端未按机手角色过滤</b>，请核实身份后再派单。
+          候选人员可能包含非机手账号，请核实身份后再派单。
         </template>
       </el-alert>
       <el-form label-width="92px">
@@ -365,7 +410,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="机手" required>
-          <el-select v-model="assignForm.assigneeId" filterable placeholder="选择机手（后端全量用户候选）" style="width: 100%">
+          <el-select v-model="assignForm.assigneeId" filterable placeholder="选择机手" style="width: 100%">
             <el-option v-for="o in operatorCandidates" :key="o.userId" :label="candidateLabel(o)" :value="o.userId" />
           </el-select>
         </el-form-item>
@@ -376,7 +421,7 @@
           <el-input v-model="assignForm.remark" maxlength="120" show-word-limit placeholder="可选" />
         </el-form-item>
       </el-form>
-      <div class="hint-line"><el-icon :size="13"><InfoFilled /></el-icon><span>派单单号由后端生成；同一作业已存在待接单/进行中派单时会被后端拒绝，请以返回信息为准。</span></div>
+      <div class="hint-line"><el-icon :size="13"><InfoFilled /></el-icon><span>同一作业已有待接单或进行中派单时无法重复派单。</span></div>
       <template #footer>
         <el-button :disabled="assignSubmitting" @click="assignVisible = false">取消</el-button>
         <el-button type="primary" :loading="assignSubmitting" @click="submitAssign">确认派单</el-button>
@@ -396,7 +441,7 @@
               <div class="detail-title">{{ dispatchDetail.farmWorkName || dispatchDetail.dispatchNo || '-' }}</div>
               <div class="detail-sub mono" style="font-size: 10.5px">{{ dispatchDetail.dispatchNo || dispatchDetail.id }}</div>
             </div>
-            <div style="margin-left: auto"><StatusTag :status="dispatchDetail.statusLabel || dispatchDetail.status" /></div>
+            <div style="margin-left: auto"><span class="tag" :class="dispatchTone(dispatchDetail.status)">{{ dispatchDetail.statusLabel || dispatchDetail.status || '-' }}</span></div>
           </div>
           <div class="detail-grid">
             <div class="detail-field"><div class="detail-label">机手</div><div class="detail-value">{{ dispatchDetail.assigneeNick || dispatchDetail.assigneeName || dispatchDetail.assigneeId || '-' }}</div></div>
@@ -407,14 +452,11 @@
             <div class="detail-field"><div class="detail-label">完成时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.completeTime) }}</div></div>
             <div class="detail-field"><div class="detail-label">作业 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.farmWorkId || '-' }}</div></div>
             <div class="detail-field"><div class="detail-label">地块 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.plotId || '-' }}</div></div>
-            <div class="detail-field"><div class="detail-label">派单人账号</div><div class="detail-value mono">{{ dispatchDetail.dispatchBy || '—' }}</div></div>
+            <div class="detail-field"><div class="detail-label">派单人 ID</div><div class="detail-value mono">{{ dispatchDetail.dispatchBy || '—' }}</div></div>
             <div class="detail-field" style="grid-column: 1 / -1"><div class="detail-label">备注</div><div class="detail-value">{{ dispatchDetail.remark || '—' }}</div></div>
           </div>
-          <el-alert type="info" :closable="false" show-icon style="margin-top: 10px">
-            <template #title>详情来自 GET /dispatch/{id}；作业类型后端暂未写入，显示“—”；状态与各时间点均由后端返回，页面不做推算。</template>
-          </el-alert>
         </template>
-        <el-empty v-else-if="!dispatchDetailLoading" description="后端未返回派单详情" />
+        <el-empty v-else-if="!dispatchDetailLoading" description="暂无派单详情" />
       </div>
       <template #footer>
         <el-button @click="dispatchDetailVisible = false">关闭</el-button>
@@ -431,11 +473,13 @@ import {
   acceptDispatch, cancelDispatch, completeDispatch,
   createTask, dispatchBatch, dispatchOne,
   getDispatch, getDispatchStats, getDispatchSuggestions, listDispatches,
-  listLands, listTasks, listWorkTypes, refreshDispatchTimeout,
+  listLands, listLandsForMap, listTasks, listWorkTypes, refreshDispatchTimeout,
   revokeTask, updateTask
 } from '@/services/api'
 import { useUserStore } from '@/stores/user'
-import { isAdminUser } from '@/stores/permission'
+import { hasAnyRole, isAdminUser, isSuperAdmin, isFinance } from '@/stores/permission'
+// S14.59B：作业需求写操作按后端权限标识门禁（与 FarmWorkController 的 @ss.hasPermi 对应）
+import { checkPermi } from '@/utils/permission'
 import { listCrops } from '@/api/crop'
 import { toLongIdList, toStringId, toStringIdList } from '@/utils/adapter'
 import PageHeader from '@/components/PageHeader.vue'
@@ -459,6 +503,11 @@ const loadError = ref('')
 const tasks = ref([])
 const total = ref(null)
 const lands = ref([])
+// 地图专用地块：与其他地图页面（Dashboard / 地块管理）一致，只取第一页最多 200 块，
+// 与表单地块下拉（lands，全量）解耦，避免进入地图视图触发 20 页串行抓取。
+const mapLands = ref([])
+const mapLandsError = ref('')
+let mapLandsLoaded = false
 const workTypeOptions = ref([])
 const workTypeLoading = ref(false)
 const workTypeHint = ref('作业类型')
@@ -474,7 +523,7 @@ const pageSize = ref(20)
 const selectedLandId = ref('')
 let listSeq = 0
 
-const selectedLand = computed(() => lands.value.find((l) => l.id === selectedLandId.value))
+const selectedLand = computed(() => mapLands.value.find((l) => l.id === selectedLandId.value))
 
 const stat = computed(() => {
   const available = tasks.value.filter((t) => Number(t.status) === 0).length
@@ -537,10 +586,24 @@ function fmtTime(value) {
 
 /* ---------------- 数据加载 ---------------- */
 async function load() {
+  // S14.53C-7A（FE-1）：finance/未识别角色/角色未加载时不发起 tasks 页签任何初始化请求
+  if (!canLoadTasks.value) return
   await Promise.all([loadTasks(), loadLands(), loadWorkTypes(), loadCrops()])
+  // 地图数据已加载过时同步刷新；未进入过地图视图则不额外请求
+  if (mapLandsLoaded) await loadMapLands(true)
+  // 页头“刷新”需要同时刷新当前可见的派单页签；未加载过或不在该页签时不额外触发
+  // /dispatch/list（该 GET 会触发后端 markTimeout 写库）
+  if (dispatchLoaded.value && activeTab.value === 'dispatch') await loadDispatchTab()
 }
 
 async function loadTasks() {
+  // S14.53C-7A（FE-1）：finance/未识别角色零请求，清空展示态，不加载农事列表
+  if (!canLoadTasks.value) {
+    tasks.value = []
+    total.value = null
+    loadError.value = ''
+    return
+  }
   const seq = ++listSeq
   loading.value = true
   loadError.value = ''
@@ -570,15 +633,50 @@ async function loadTasks() {
 }
 
 async function loadLands() {
+  // S14.53C-7A（FE-1）：finance/未识别角色零请求（后端地块查询 BE-13 全量分支）
+  if (!canLoadTasks.value) {
+    lands.value = []
+    return
+  }
   try {
+    // 仅服务发布/编辑表单的地块下拉；地图已改用下面的 loadMapLands（上限 200 块）
     lands.value = await listLands()
   } catch {
-    // 地块失败不阻断主列表；地图视图会为空
+    // 地块失败不阻断主列表；表单地块下拉为空
     lands.value = []
   }
 }
 
+/* 地图地块：切换视图时按需加载，复用 listLandsForMap 的 200 条上限 */
+async function loadMapLands(force = false) {
+  if (!canLoadTasks.value) {
+    mapLands.value = []
+    mapLandsError.value = ''
+    return
+  }
+  if (mapLandsLoaded && !force) return
+  mapLandsError.value = ''
+  try {
+    mapLands.value = await listLandsForMap()
+    mapLandsLoaded = true
+  } catch (e) {
+    mapLands.value = []
+    mapLandsError.value = `地块地图加载失败：${e?.message || '未知错误'}`
+  }
+}
+
+function switchView(next) {
+  view.value = next
+  if (next === 'map') loadMapLands()
+}
+
 async function loadWorkTypes() {
+  // S14.53C-7A（FE-1）：受限角色不加载作业类型下拉（仅筛选与表单使用，入口已隐藏）
+  if (!canLoadTasks.value) {
+    workTypeOptions.value = []
+    workTypeHint.value = '作业类型'
+    return
+  }
   workTypeLoading.value = true
   try {
     workTypeOptions.value = await listWorkTypes()
@@ -599,6 +697,12 @@ async function loadWorkTypes() {
 }
 
 async function loadCrops() {
+  // S14.53C-7A（FE-1）：受限角色不加载作物下拉（仅筛选与表单使用，入口已隐藏）
+  if (!canLoadTasks.value) {
+    cropOptions.value = []
+    cropHint.value = '作物'
+    return
+  }
   cropLoading.value = true
   try {
     const response = await listCrops()
@@ -651,11 +755,19 @@ function resetForm(patch = {}) {
   Object.assign(form, EMPTY_FORM, { landPlotId: [], cropId: [], workTypeId: [] }, patch)
 }
 function openCreate() {
+  // S14.53C-7A（FE-1）：受限角色不打开表单弹窗（表单会触发地块/作物/作业类型下拉请求）
+  if (!canLoadTasks.value) return
+  // S14.59B：新增校验 home:farmWork:add（后端 FarmWorkController#add）
+  if (!hasFarmWorkPerm('home:farmWork:add')) return ElMessage.warning('当前账号无权发布作业需求（需要 home:farmWork:add 权限）')
   formMode.value = 'create'
   resetForm()
   formVisible.value = true
 }
 function openEdit(row) {
+  // S14.53C-7A（FE-1）：受限角色不打开表单弹窗
+  if (!canLoadTasks.value) return
+  // S14.59B：编辑校验 home:farmWork:update（后端 FarmWorkController#update）
+  if (!hasFarmWorkPerm('home:farmWork:update')) return ElMessage.warning('当前账号无权编辑作业需求（需要 home:farmWork:update 权限）')
   if (!row) return
   formMode.value = 'edit'
   resetForm({
@@ -680,6 +792,12 @@ function toFormDateTime(value) {
 }
 
 async function submitForm() {
+  // S14.59B：新增/编辑分别校验 home:farmWork:add / home:farmWork:update（函数级 fail-closed，
+  // 按钮显隐不构成权限保障；被间接触发时同样不会发出写请求）。
+  const writePerm = formMode.value === 'edit' ? 'home:farmWork:update' : 'home:farmWork:add'
+  if (!hasFarmWorkPerm(writePerm)) {
+    return ElMessage.warning(`当前账号无权${formMode.value === 'edit' ? '编辑' : '发布'}作业需求（需要 ${writePerm} 权限）`)
+  }
   if (submitting.value) return
   if (!form.name.trim()) return ElMessage.warning('请填写作业名称')
   const area = Number(form.area)
@@ -711,7 +829,11 @@ async function submitForm() {
     formVisible.value = false
     await loadTasks()
   } catch (error) {
-    ElMessage.error(`${formMode.value === 'edit' ? '保存' : '发布'}失败：${error?.msg || error?.payload?.msg || error?.message || '未知错误'}`)
+    ElMessage.error(writeErrorText(
+      formMode.value === 'edit' ? '保存' : '发布',
+      error,
+      formMode.value === 'edit' ? 'home:farmWork:update' : 'home:farmWork:add'
+    ))
   } finally {
     submitting.value = false
   }
@@ -720,6 +842,8 @@ async function submitForm() {
 /* ---------------- 下架（后端软删除，status -> 1） ---------------- */
 async function revoke(row) {
   if (!row) return
+  // S14.59B：下架 = DELETE /farmWork/{id}，校验 home:farmWork:delete（后端 FarmWorkController#delete）
+  if (!hasFarmWorkPerm('home:farmWork:delete')) return ElMessage.warning('当前账号无权下架作业需求（需要 home:farmWork:delete 权限）')
   try {
     await ElMessageBox.confirm(
       `确认下架「${row.name || row.id}」？后端会将状态置为「已结束」，列表将不再可接单（不做物理删除）。`,
@@ -733,7 +857,7 @@ async function revoke(row) {
     await loadTasks()
     ElMessage.success(res?.message || '已下架')
   } catch (error) {
-    ElMessage.error('下架失败：' + (error?.msg || error?.payload?.msg || error?.message || '未知错误'))
+    ElMessage.error(writeErrorText('下架', error, 'home:farmWork:delete'))
   }
 }
 
@@ -746,29 +870,66 @@ function openDetail(row) {
 }
 
 /* ---------------- 地图 ---------------- */
+/* 关联数量只在已加载的 tasks（当前页）内匹配：后端没有「按地块查作业需求」接口，
+ * 分页场景下此处结果仅代表当前页，文案必须写明「当前页」，不得表述为全部作业需求。 */
 function onMapLand(l) {
   if (!l) return
   selectedLandId.value = l.id
   const related = tasks.value.filter((t) => (t.landPlotId || []).includes(String(l.id)))
   if (related.length) {
-    ElMessage.info(`${l.name}：关联 ${related.length} 条作业需求（${related.map((t) => statusText(t.status)).join('、')}）`)
+    ElMessage.info(`${l.name}：当前页关联 ${related.length} 条作业需求（${related.map((t) => statusText(t.status)).join('、')}）`)
   } else {
-    ElMessage.info(`${l.name}：暂无关联作业需求`)
+    ElMessage.info(`${l.name}：当前页暂无关联作业需求`)
   }
 }
 
 /* ================= 派单调度（第二阶段，复用 services/api 与 adapter） =================
- * 权限：admin 判定复用 isAdminUser()；机手 userId 取自 userStore，列表隔离由服务层强制附加。
+ * 权限（S14.53C-1）：
+ *  - admin = 技术超管/通配权限（isAdminUser）：仅用于全局统计卡片、刷新超时入口、列表“查看全部”文案；
+ *    后端 /dispatch/stats、/dispatch/timeout 无角色注解，前端保持原超管入口，不扩大普通角色可见范围。
+ *  - canDispatch = 派单写角色：后端 DispatchController 写端点为 hasAnyRoles('admin,company_admin,team_leader')；
+ *    新建/批量派单、取消派单、调度建议入口按此判断，team_leader 的片区限制由后端 Service 保证。
+ *  - 接单/完成仍按本人 assigneeId 与任务状态控制（canAccept/canComplete），与是否派单角色无关。
+ *  - 作业需求 CRUD 遵循各自 home:farmWork:* 权限标识，不因拥有派单角色自动放开。
+ * 机手 userId 取自 userStore，列表 assigneeId 注入由 services/api.js listDispatches 保持原样（本轮不改）。
  * 副作用：GET /dispatch/list 与 /dispatch/stats 会触发后端 markTimeout()，只在切页签与写操作后按需加载，
  * 页面不做轮询，也不在初始化时无条件请求。
  */
 const userStore = useUserStore()
 const admin = computed(() => isAdminUser())
+// S14.53C-5E：finance 对派单零权限。隐藏派单页签并阻断派单数据加载（纵深防御，
+// 与 app.js 路由级拒绝、api.js 函数级门禁叠加）。admin / team_leader 不受影响。
+const financeUser = computed(() => isFinance())
+// S14.53C-7A（FE-1）：作业需求（tasks）页签 fail-closed 门禁。
+// 后端 POST /farmWork/list 注解被注释、无数据范围（BE-10），地块查询对 finance 全量（BE-13）：
+// admin 保留全量；team_leader 保留既有可用行为（farmWork 片区收敛属后端待办，前端不本地伪造过滤）；
+// finance 与未识别角色零请求；角色未加载时 isAdminUser/isTeamLeader 均为 false，天然 fail-closed。
+// api.js 的 listTasks/listLands 已加同口径门禁，页面与 API 双层防御。
+const canLoadTasks = computed(() => isAdminUser() || isTeamLeader())
+/* S14.59B：作业需求写操作的权限标识门禁。
+ * 后端写端点分别要求 home:farmWork:add / :update / :delete（FarmWorkController 的 @ss.hasPermi），
+ * 与 canLoadTasks（页签可见范围）不是同一依据，故在其之上再收敛一层；
+ * 不改变页面角色范围，也不在 services/api.js 的封装里加限制（避免影响其他调用者）。 */
+function hasFarmWorkPerm(perm) {
+  return canLoadTasks.value && checkPermi([perm])
+}
+// 写操作失败提示：403 明确写出所需权限标识，其余原样透传后端 msg，不吞错、不伪装成功。
+function writeErrorText(action, error, perm) {
+  const code = Number(error?.code ?? error?.payload?.code ?? error?.status)
+  const message = error?.msg || error?.payload?.msg || error?.message || '未知错误'
+  return code === 403 ? `${action}失败：无权限（需要 ${perm}）· ${message}` : `${action}失败：${message}`
+}
+// 派单写角色：技术超管(userId=1/*:*:*) + admin/team_leader。
+// 后端 DispatchController 写端点为 hasAnyRoles('admin,company_admin,team_leader')；
+// company_admin 已在 getInfo 入口归一为 admin（S15.1B），页面不再重复列出。
+const canDispatch = computed(() => isSuperAdmin() || hasAnyRole(['admin', 'team_leader']))
 const currentUserId = computed(() => toStringId(userStore.userId ?? userStore.user?.userId))
 
 const activeTab = ref('tasks')
 const dispatchLoaded = ref(false)
 const dispatches = ref([])
+const dispatchRows = ref([])
+const dispatchServerPaginated = ref(true)
 const dispatchTotal = ref(null)
 const dispatchPage = ref(1)
 const dispatchPageSize = ref(10)
@@ -776,6 +937,11 @@ const dispatchStatus = ref('')
 const dispatchLoading = ref(false)
 const timeoutLoading = ref(false)
 const stats = ref(emptyStats())
+// S14.57B：statsReady 表示“已成功拿到过真实统计”。未就绪时统计卡一律显示 —，
+// 避免首次加载/失败时把 emptyStats() 的全 0 当成真实数据展示。
+const statsReady = ref(false)
+const statsLoading = ref(false)
+const statsError = ref('')
 const suggestions = ref(null)
 const suggestionsLoading = ref(false)
 
@@ -787,17 +953,41 @@ const DISPATCH_STATUS_OPTIONS = [
   { value: 'CANCELLED', label: '已取消' }
 ]
 
+/* S14.55B：派单状态色。
+ * 后端真实枚举：WorkDispatch.STATUS_DISPATCHED/ACCEPTED/COMPLETED/TIMEOUT/CANCELLED（WorkDispatch L25-29）。
+ * 共享组件 StatusTag 的调色板缺少「进行中」「已超时」，两者会落到 gray；
+ * 这里只在本页按后端枚举给色，未识别状态回退 gray（与 StatusTag 默认一致），
+ * 不改共享组件，避免影响其他页面的既有配色。状态值、文案与流转均未改动。 */
+const DISPATCH_TONE = {
+  DISPATCHED: 'amber',
+  ACCEPTED: 'blue',
+  COMPLETED: 'green',
+  TIMEOUT: 'red',
+  CANCELLED: 'gray'
+}
+function dispatchTone(status) {
+  return DISPATCH_TONE[status] || 'gray'
+}
+
 const pendingTasks = computed(() => suggestions.value?.pendingTasks || [])
 const operatorCandidates = computed(() => suggestions.value?.operatorCandidates || [])
 const machineryOptions = computed(() => suggestions.value?.machineryOptions || [])
 const recommendations = computed(() => suggestions.value?.recommendations || [])
-const dataGaps = computed(() => suggestions.value?.dataGaps || [])
+// 数据缺口模块不再作为独立区块展示；后端返回的 dataGaps 仍完整保留在 suggestions.value 中，
+// 接口调用与数据能力未删除（S14.56B）。
 
 function emptyStats() {
   return { total: 0, completed: 0, accepted: 0, dispatched: 0, timeout: 0, cancelled: 0, completionRate: null, timeoutRate: null }
 }
 function rateText(v) {
   return v === null || v === undefined || v === '' ? '—' : v
+}
+/* S14.57B：统计卡取值。statsReady=false（未加载完/失败）时返回 —，不展示全 0。 */
+function statNum(key) {
+  return statsReady.value ? stats.value[key] : '—'
+}
+function statRate(key) {
+  return statsReady.value ? rateText(stats.value[key]) : '—'
 }
 function errText(error) {
   return error?.msg || error?.payload?.msg || error?.message || '未知错误'
@@ -810,18 +1000,25 @@ function candidateLabel(o) {
 }
 
 function handleTabChange(name) {
+  // S14.53C-5E：finance 零权限；S14.53C-8B：未知角色同样不得进入派单页签的数据加载链路
+  if (!canLoadTasks.value) return
   if (name !== 'dispatch' || dispatchLoaded.value) return
   dispatchLoaded.value = true
   loadDispatchTab()
 }
 async function loadDispatchTab() {
+  // S14.53C-5E / S14.53C-8B：非 admin/TL（含 finance 与未知角色）阻断派单列表/统计/建议的统一加载入口
+  if (!canLoadTasks.value) return
   await Promise.all([
     loadDispatches(),
     admin.value ? loadStats() : Promise.resolve(),
-    admin.value ? loadSuggestions() : Promise.resolve()
+    // 调度建议后端 hasAnyRoles(admin,company_admin,team_leader)，与面板显隐口径一致
+    canDispatch.value ? loadSuggestions() : Promise.resolve()
   ])
 }
 async function loadDispatches() {
+  // S14.53C-5E / S14.53C-8B：finance 与未知角色零权限，即使被其它入口误触发也不加载派单数据
+  if (!canLoadTasks.value) return
   dispatchLoading.value = true
   try {
     const res = await listDispatches({
@@ -829,10 +1026,23 @@ async function loadDispatches() {
       pageSize: dispatchPageSize.value,
       status: dispatchStatus.value
     })
-    dispatches.value = res.list
-    // 后端未返回 total 时保持 null，不用列表长度冒充
+    // 服务端返回的 total 原样保留，不用已返回行数覆盖（两者含义不同）。
+    // /dispatch/list 的实际行为：Controller 的 PageUtils.startPage() 把分页参数放进 PageHelper 线程变量，
+    // 但 Service.selectList() 先执行 markTimeout()，其内部查询先消费了这份分页参数，
+    // 真正的派单查询因此拿不到分页 -> 一次返回全部行，total 为全量行数（非分页总数）。
+    // 以“返回行数 > 请求页大小”识别后改为对已返回数据本地切片；
+    // 页面同时展示“共 total 条”与“已加载 N 条”，不混为一谈。
     dispatchTotal.value = res.total
+    const ignoredPaging = res.list.length > dispatchPageSize.value
+    dispatchServerPaginated.value = !ignoredPaging
+    dispatchRows.value = res.list
+    if (ignoredPaging) {
+      applyLocalPage()
+    } else {
+      dispatches.value = res.list
+    }
   } catch (error) {
+    dispatchRows.value = []
     dispatches.value = []
     dispatchTotal.value = null
     ElMessage.error('查询派单失败：' + errText(error))
@@ -840,15 +1050,31 @@ async function loadDispatches() {
     dispatchLoading.value = false
   }
 }
+function applyLocalPage() {
+  const start = (dispatchPage.value - 1) * dispatchPageSize.value
+  dispatches.value = dispatchRows.value.slice(start, start + dispatchPageSize.value)
+}
 async function loadStats() {
+  // S14.53C-8B：统计接口为 GET 但会触发后端 markTimeout 写库，非 admin/TL 一律不请求
+  if (!canLoadTasks.value) return
+  statsLoading.value = true
   try {
     stats.value = await getDispatchStats()
+    statsError.value = ''
+    statsReady.value = true
   } catch (error) {
+    // 失败时不能把 0 当成真实统计展示：回退未就绪态（界面显示 —）并持久提示错误
     stats.value = emptyStats()
-    ElMessage.error('派单统计加载失败：' + errText(error))
+    statsReady.value = false
+    statsError.value = errText(error)
+    ElMessage.error('派单统计加载失败：' + statsError.value)
+  } finally {
+    statsLoading.value = false
   }
 }
 async function loadSuggestions() {
+  // S14.53C-8B：调度建议后端限 admin/company_admin/team_leader，前端不向其他角色发起请求
+  if (!canLoadTasks.value) return
   suggestionsLoading.value = true
   try {
     suggestions.value = await getDispatchSuggestions()
@@ -866,12 +1092,14 @@ function handleDispatchQuery() {
 }
 function handleDispatchPage(page) {
   dispatchPage.value = Number(page)
-  loadDispatches()
+  if (dispatchServerPaginated.value) loadDispatches()
+  else applyLocalPage()
 }
 function handleDispatchSize(size) {
   dispatchPageSize.value = Number(size)
   dispatchPage.value = 1
-  loadDispatches()
+  if (dispatchServerPaginated.value) loadDispatches()
+  else applyLocalPage()
 }
 
 /* 按钮显隐只做交互层过滤，权限仍由后端 @PreAuthorize 与本人校验决定 */
@@ -879,13 +1107,17 @@ function isMine(row) {
   return !!currentUserId.value && row.assigneeId === currentUserId.value
 }
 function canAccept(row) {
-  return !admin.value && row.status === 'DISPATCHED' && isMine(row)
+  // S14.53C-5E：finance 显式排除，不展示也不允许触发接单
+  return !financeUser.value && !admin.value && row.status === 'DISPATCHED' && isMine(row)
 }
 function canComplete(row) {
-  return !admin.value && row.status === 'ACCEPTED' && isMine(row)
+  // S14.53C-5E：finance 显式排除，不展示也不允许触发完成
+  return !financeUser.value && !admin.value && row.status === 'ACCEPTED' && isMine(row)
 }
+/* 取消派单：后端 hasAnyRoles('admin,company_admin,team_leader')，且仅拒绝 COMPLETED / CANCELLED，
+ * TIMEOUT 仍可取消；team_leader 的片区限制由后端 Service 保证，前端只做角色与状态过滤。 */
 function canCancel(row) {
-  return admin.value && (row.status === 'DISPATCHED' || row.status === 'ACCEPTED')
+  return canDispatch.value && ['DISPATCHED', 'ACCEPTED', 'TIMEOUT'].includes(row.status)
 }
 
 async function confirmAction(text) {
@@ -902,6 +1134,8 @@ async function afterWrite(message) {
   if (admin.value) await loadStats()
 }
 async function doAccept(row) {
+  // S14.53C-8B：写操作函数级门禁（不只依赖按钮隐藏）
+  if (!canLoadTasks.value) return ElMessage.warning('当前角色没有派单操作权限')
   if (!(await confirmAction(`确认接单「${row.dispatchNo || row.id}」？`))) return
   try {
     await acceptDispatch(row.id)
@@ -911,6 +1145,8 @@ async function doAccept(row) {
   }
 }
 async function doComplete(row) {
+  // S14.53C-8B：写操作函数级门禁
+  if (!canLoadTasks.value) return ElMessage.warning('当前角色没有派单操作权限')
   if (!(await confirmAction(`确认完成「${row.dispatchNo || row.id}」？`))) return
   try {
     await completeDispatch(row.id)
@@ -920,6 +1156,8 @@ async function doComplete(row) {
   }
 }
 async function doCancel(row) {
+  // S14.53C-8B：取消派单为写操作，非 admin/TL 一律拒绝
+  if (!canLoadTasks.value) return ElMessage.warning('当前角色没有派单操作权限')
   if (!(await confirmAction(`确认取消派单「${row.dispatchNo || row.id}」？取消后不可恢复。`))) return
   try {
     await cancelDispatch(row.id)
@@ -929,7 +1167,13 @@ async function doCancel(row) {
   }
 }
 async function refreshTimeout() {
-  if (!(await confirmAction('刷新超时状态会触发后端 markTimeout() 写库，确认执行？'))) return
+  // S14.53C-8B：超时刷新是写副作用接口（后端 markTimeout），非 admin/TL 一律拒绝；
+  // S14.57B：入口按钮为 v-if="admin"，此处补函数级 admin 校验与按钮口径一致
+  //（非 admin 即使被其它方式触发也不会调用 POST /dispatch/timeout）。
+  // 接口本身的调用行为、确认弹窗与提示文案保持不变。
+  if (!canLoadTasks.value) return ElMessage.warning('当前角色没有派单操作权限')
+  if (!admin.value) return ElMessage.warning('仅管理员可刷新超时状态')
+  if (!(await confirmAction('确认刷新超时状态？超过截止时间仍未完成的派单将被标记为已超时。'))) return
   timeoutLoading.value = true
   try {
     const res = await refreshDispatchTimeout()
@@ -960,10 +1204,13 @@ function openAssign(mode) {
   assignMode.value = mode
   Object.assign(assignForm, { farmWorkId: '', farmWorkIds: [], assigneeId: '', deadline: '', remark: '' })
   assignVisible.value = true
-  if (admin.value && !suggestions.value && !suggestionsLoading.value) loadSuggestions()
+  if (canDispatch.value && !suggestions.value && !suggestionsLoading.value) loadSuggestions()
 }
 
 async function submitAssign() {
+  // S14.58B：写操作函数级门禁（与按钮 v-if="canDispatch" 同口径），
+  // 即使通过非按钮途径触发，也不会向 POST /dispatch 或 /dispatch/batch 发请求。
+  if (!canDispatch.value) return ElMessage.warning('当前角色没有派单权限')
   if (assignSubmitting.value) return
   if (assignMode.value === 'single' && !assignForm.farmWorkId) return ElMessage.warning('请选择作业需求')
   if (assignMode.value === 'batch' && !assignForm.farmWorkIds.length) return ElMessage.warning('请至少选择一条作业需求')
@@ -1062,6 +1309,9 @@ function retryDispatchDetail() {
 .kb-meta, .kb-dead { font-size: 10px; color: var(--text-3); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kb-dead { color: var(--text-2); }
 .kb-empty { padding: 22px 0; text-align: center; font-size: 10.5px; color: var(--text-3); }
+/* 空态/失败态：与 FarmWorkList 的 #empty 文案层级一致（该页为 scoped 样式，这里按同口径声明） */
+.empty-title { font-size: 13px; font-weight: 600; color: var(--text-2); }
+.empty .hint { margin-top: 4px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
 .form-grid .full { grid-column: 1 / -1; }
 .pager-wrap { display: flex; justify-content: flex-end; margin-top: 12px; }

@@ -46,11 +46,7 @@
             <el-icon :size="12"><Location /></el-icon>
             当前页面 · {{ pageContext.title }}
           </span>
-          <el-select v-model="agentId" size="small" class="ga-agent">
-            <el-option v-for="a in agents" :key="a.id" :value="a.id" :label="`${a.id} ${a.name}`" />
-          </el-select>
         </div>
-        <div v-if="agentsError" class="ga-agent-error">{{ agentsError }}</div>
 
         <div class="ga-chat">
           <AgentChat
@@ -75,7 +71,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
-import { getAgents } from '@/services/api'
 import AgentChat from '@/components/AgentChat.vue'
 
 const store = useAppStore()
@@ -83,9 +78,6 @@ const route = useRoute()
 const { assistantOpen: open } = storeToRefs(store)
 const agentId = ref(store.assistantAgent)
 const chatRef = ref(null)
-// 后端未提供 Agent 配置接口：这里只做空列表兜底，不读取 mock 预设
-const agents = ref([])
-const agentsError = ref('')
 
 const welcomeTitle = '您好，我是农机智能助手。'
 const welcomeDesc = '我可以帮助您查询作业任务、分析作业异常、查看结算数据以及提供调度建议。'
@@ -127,22 +119,11 @@ function onKeydown(e) {
 }
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
-  getAgents()
-    .then((list) => {
-      agents.value = list
-      agentsError.value = list.length ? '' : '后端暂未提供 Agent 配置接口，助手以默认身份对话'
-    })
-    .catch(() => { agents.value = []; agentsError.value = 'Agent 配置加载失败，助手以默认身份对话' })
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <style scoped>
-.ga-agent-error {
-  padding: 3px 12px 6px;
-  font-size: 10.5px;
-  color: #c53030;
-}
 .ga-fab {
   position: fixed;
   right: 26px;

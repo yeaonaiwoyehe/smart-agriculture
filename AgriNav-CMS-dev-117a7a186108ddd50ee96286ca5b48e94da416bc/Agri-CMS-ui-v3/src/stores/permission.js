@@ -21,9 +21,6 @@ const ROUTE_ALIASES = {
   settlement: ['/settlement', '结算'],
   reports: ['/reports', 'report', '报表', '统计'],
   workbench: ['/agent/workbench', 'agent-workbench', '工作台'],
-  agentManage: ['/agent/manage', 'agent-manage', 'agent管理'],
-  agentTools: ['/agent/tools', '工具管理'],
-  agentWorkflow: ['/agent/workflow', '工作流'],
   agentKnowledge: ['/agent/knowledge', '知识库'],
   agentMonitor: ['/agent/monitor', 'agent监控']
 }
@@ -52,11 +49,104 @@ function collectAllowedMenuKeys(routers) {
   return Array.from(keys)
 }
 
-// 管理员判定集中在此处，避免多处重复判断。
-// 业务规则保持不变：admin 角色或通配权限仍使用全部 businessRoutes。
-export function isAdminUser() {
+/* ================= 统一角色能力层（S14.53C-4A 定义 / S14.53C-4C 收敛） =================
+ * 口径：只基于 /getInfo 返回的真实字段——roles=sys_role.role_key、permissions、userId；
+ *       展示层角色名（appStore.role）不参与任何权限判断。
+ *
+ * 最终 CMS Web 角色（三角色）：
+ *   - admin        公司管理员 + 技术超管，全部 CMS 功能、全量数据（含结算生成/导出）
+ *   - team_leader  生产队长，仅限授权片区与职责范围
+ *   - finance      财务人员，仅限财务职责与授权数据
+ * 非 CMS Web 身份（不参与 CMS 权限放行）：
+ *   - operator     App 农机手业务身份，仅供展示层识别
+ *   - company_admin 历史 role_key，S14.53C-4C 起不再并入 ADMIN_ROLE_KEYS，不作为独立 CMS 授权角色
+ *
+ * 适用场景（不得混用，避免把全量数据范围误用于技术超管门禁）：
+ *   1) 技术超管专属门禁（服务器监控、基础设施类入口）……… isSuperAdmin()
+ *   2) admin 业务角色判断（终审、AI 知识写入等 admin 专属业务）… isAdminRole()
+ *   3) 全量数据范围（列表是否查全部、是否强制 assigneeId=本人）… isFullScope()
+ *   4) 业务角色识别 ……………………………………………………… isTeamLeader() / isFinance()
+ *   5) 历史兼容入口 isAdminUser()：仅供下方列明的既有调用点维持原行为，
+ *      新代码禁止新增使用，应按上述场景选择语义化函数并逐步迁移。
+ *
+ * 注意：这些函数只描述“当前账号属于哪类角色/范围”，不代表接口一定可调用——
+ *       后端鉴权 + 数据范围才是安全边界，前端仅做入口显隐。
+ */
+// 仅正式 admin 角色。company_admin 已移除（S14.53C-4C）：该函数无业务调用点，
+// 收敛不影响任何现有页面；存量 company_admin 账号仍由 isAdminUser 兼容口径决定其可达范围。
+const ADMIN_ROLE_KEYS = ['admin']
+
+function currentRoles() {
   const userStore = useUserStore()
-  return userStore.roles.includes('admin') || userStore.permissions.includes('*:*:*')
+  return Array.isArray(userStore.roles) ? userStore.roles : []
+}
+
+function currentPermissions() {
+  const userStore = useUserStore()
+  return Array.isArray(userStore.permissions) ? userStore.permissions : []
+}
+
+// 1) 技术超管身份：RuoYi userId===1 或通配权限 *:*:*。
+//    适用：技术超管专属门禁（服务器监控、基础设施入口），不与业务角色混用。
+//    userId 兼容数字 1 与字符串 "1"（后端 Long 序列化差异），null/undefined 均不命中。
+//    后端口径：SysUser.isAdmin()=userId==1；userId=1 时 /getInfo 强制返回 admin 角色 + *:*:*。
+export function isSuperAdmin() {
+  const userStore = useUserStore()
+  const uid = userStore.userId
+  return uid === 1 || String(uid) === '1' || currentPermissions().includes('*:*:*')
+}
+
+// 2) admin 业务角色：仅正式 role_key='admin'（S14.53C-4C 起不再并入 company_admin）。
+//    适用：admin 专属业务入口（终审、AI 知识写入等）。不含通配权限分支——
+//    判断“业务角色”用本函数；判断“技术超管身份”用 isSuperAdmin()。
+export function isAdminRole() {
+  return hasAnyRole(ADMIN_ROLE_KEYS)
+}
+
+// 3) 全量数据范围：技术超管 或 admin 业务角色。
+//    适用：数据层范围判断（列表是否查全部、是否强制 assigneeId=本人）。
+//    不代表可进入系统管理/监控——那是 isSuperAdmin()/isAdminRole() 的场景。
+export function isFullScope() {
+  return isSuperAdmin() || isAdminRole()
+}
+
+// 4) 业务角色识别
+export function isTeamLeader() {
+  return currentRoles().includes('team_leader')
+}
+
+export function isFinance() {
+  return currentRoles().includes('finance')
+}
+
+export function hasAnyRole(roles) {
+  const own = currentRoles()
+  return Array.isArray(roles) ? roles.some((role) => own.includes(role)) : false
+}
+
+// 是否持有 App 农机手身份：仅供展示层识别，不参与 CMS 权限。
+export function isOperator() {
+  return currentRoles().includes('operator')
+}
+
+/* 历史兼容识别：company_admin 不再作为独立 CMS 授权判断（S14.53C-4C）。
+ * 当前前端无任何调用点，保留仅防未知引用；禁止新代码用它放行任何权限。
+ * 存量 company_admin 账号若需管理员能力，应迁移为正式 admin 角色后再判断，
+ * 不得通过本函数或恢复 ADMIN_ROLE_KEYS 旧值来扩大权限。 */
+export function isCompanyAdmin() {
+  return currentRoles().includes('company_admin')
+}
+
+/* 历史兼容入口（行为与 S14.53C-4A 之前完全一致）：roles 含 'admin' 或 permissions 含 *:*:*。
+ * 语义 = “全量菜单/超管视图”；不含 company_admin——存量 company_admin 账号在此返回 false（fail-closed）。
+ * 既有调用点（依赖原行为，本轮不改其调用方）：
+ *   permission.js:generateRoutes、app.js:canAccess、
+ *   api.js:listDispatches/getDispatchStats/getPermissionAuditSnapshot、
+ *   SystemManage / ServerMonitorPanel / MachineList / FarmWorkList / KnowledgeBase / DispatchBoard。
+ * 兼容约束：新代码禁止新增使用本函数；按头部“适用场景”选择
+ *   isSuperAdmin（技术超管门禁）/ isAdminRole（admin 业务角色）/ isFullScope（全量数据范围）。 */
+export function isAdminUser() {
+  return currentRoles().includes('admin') || currentPermissions().includes('*:*:*')
 }
 
 export const usePermissionStore = defineStore('permission', {

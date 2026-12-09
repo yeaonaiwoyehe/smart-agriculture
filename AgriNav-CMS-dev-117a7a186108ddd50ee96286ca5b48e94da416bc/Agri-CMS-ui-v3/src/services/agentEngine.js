@@ -1,4 +1,6 @@
 import * as api from '@/services/api'
+// S14.53C-6E：工具角色门禁需要完整三角色能力层
+import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -112,8 +114,56 @@ function plan(agentId, message, role) {
   return [...base, ...tail]
 }
 
+// 仅用于执行步骤的展示文案，不参与任何权限放行（真实权限由 userStore.roles + 后端鉴权决定）。
+// 三角色模型（S14.53C-4A），展示名与 stores/app.js ROLE_META 保持一致：
+// admin=管理员、team_leader=生产队长、finance=财务人员。
+// 兼容兜底：company_admin 历史别名、operator(App 身份)、unassigned 未分配，均不作为 CMS Web 角色。
 function roleLabel(role) {
-  return { admin: '公司管理员', leader: '片区生产队长', finance: '财务人员', operator: '农机手' }[role] || '未知'
+  return {
+    admin: '管理员',
+    team_leader: '生产队长',
+    finance: '财务人员',
+    company_admin: '管理员',
+    operator: 'App 农机手',
+    unassigned: '未分配角色'
+  }[role] || '未知'
+}
+
+/* ---------- S14.53C-6E：Agent 工具角色门禁（fail-closed） ----------
+ * 依据后端源码只读审计（S14.53C-6A/C-6C/C-6D）确定每个工具数据源的真实数据范围：
+ *  - T01 地块 /landPlot：TL 按 deptId 片区过滤 ✓；finance 被并入全量分支（BE-13）→ admin+TL
+ *  - T02 农机 /agriculturalMachinery/list：注解被注释、无数据范围（BE-11）→ 仅 admin
+ *  - T03 农事 /farmWork/list：注解被注释、无数据范围（BE-10）→ 仅 admin
+ *  - T06 有效轨迹 /effectiveTrajectory/conditions：仅 hasPermi、无数据范围 → 仅 admin
+ *  - T07 异常研判（数据源同 T06）→ 仅 admin
+ *  - T08 结算：TL 按片区手机号、finance 属财务职责（SettlementServiceImpl）✓ → admin+TL+finance
+ *  - T09 报表：TL 按片区手机号（deptPhones）✓；finance 全平台（BE-14）→ admin+TL
+ *  - T10 知识库：对话内不调用业务数据 → 全角色
+ * 未识别角色（roles 未加载/无三角色之一）一律拒绝敏感业务数据（fail-closed）。
+ */
+function denyTool(toolId, reason) {
+  const err = new Error(reason)
+  err.permissionDenied = true
+  err.toolId = toolId
+  return err
+}
+
+function ensureToolAllowed(toolId) {
+  if (isAdminUser()) return
+  const tl = isTeamLeader()
+  const fin = isFinance()
+  const deny = {
+    T01: tl ? null : '地块数据仅管理员与片区负责人可用（后端地块查询当前对财务角色返回全量数据，BE-13 修复前不对财务开放）',
+    T02: '农机数据接口后端未提供片区数据范围（BE-11），仅管理员可用',
+    T03: '农事作业接口后端未提供片区数据范围（BE-10），仅管理员可用',
+    T06: '有效轨迹接口后端未提供片区数据范围，仅管理员可用',
+    T07: '异常研判的数据源（有效轨迹）无片区数据范围，仅管理员可用',
+    T08: (tl || fin) ? null : '结算数据仅管理员、片区负责人与财务人员可用',
+    T09: tl ? null : '统计报表仅管理员与片区负责人可用（后端报表对财务角色为全平台数据，BE-14 修复前不对财务开放）',
+    T10: null
+  }
+  const reason = deny[toolId]
+  if (reason) throw denyTool(toolId, reason)
 }
 
 /**
@@ -157,17 +207,37 @@ export async function runAgent({ agentId, message, role = 'admin', emit = () => 
   await mark(1, 'done', 380)
 
   let reply
-  if (agentId === 'MA-01') reply = await runDispatch(steps, mark, tool, message)
-  else if (agentId === 'MA-02') reply = await runAnomaly(steps, mark, tool, message)
-  else if (agentId === 'MA-03') reply = await runKnowledge(steps, mark, tool, message)
-  else if (agentId === 'MA-04') reply = await runAnalysis(steps, mark, tool, message)
-  else reply = await runOrchestrator(steps, mark, tool, message)
+  // S14.53C-6E：权限拒绝不当作普通错误上抛（避免被调用方当成网络/业务失败），
+  // 而是生成明确、可识别的“权限拒绝”回答并标记剩余步骤，正常结束本轮对话。
+  try {
+    if (agentId === 'MA-01') reply = await runDispatch(steps, mark, tool, message)
+    else if (agentId === 'MA-02') reply = await runAnomaly(steps, mark, tool, message)
+    else if (agentId === 'MA-03') reply = await runKnowledge(steps, mark, tool, message)
+    else if (agentId === 'MA-04') reply = await runAnalysis(steps, mark, tool, message)
+    else reply = await runOrchestrator(steps, mark, tool, message)
+  } catch (err) {
+    if (err?.permissionDenied) {
+      steps.forEach((s) => { if (s.status === 'pending') s.status = 'error' })
+      emit({ type: 'step', index: steps.length - 1, steps })
+      reply = {
+        plainText: true,
+        content: `<b>权限拒绝（工具 ${err.toolId}）：</b>${err.message}。本次已拒绝调用该工具，不会请求或返回任何全量业务数据；后续多步骤流程也已中止。`,
+        steps,
+        artifacts: {}
+      }
+      emit({ type: 'reply', reply })
+      return reply
+    }
+    throw err
+  }
 
   emit({ type: 'reply', reply })
   return reply
 }
 
 async function runDispatch(steps, mark, tool, message) {
+  // S14.53C-6E：农事作业接口无片区数据范围（BE-10），仅管理员可经 Agent 查询
+  ensureToolAllowed('T03')
   // 后端无调度建议/推荐接口，无法基于真实距离与历史效率生成建议。
   // 这里改为读取真实待接单作业需求（FarmWork status=0），如实说明"无匹配建议能力"，
   // 不再用硬编码的建议列表制造"AI 已给出方案"的假象。
@@ -200,12 +270,15 @@ async function runDispatch(steps, mark, tool, message) {
           t.status === 0 ? '可接单' : t.status === 1 ? '已结束' : '-'
         ])
       },
-      links: [{ text: '前往调度管理', route: '/dispatch' }]
+      // S14.53C-5E：finance 对派单零权限，不提供 /dispatch 跳转入口
+      links: isFinance() ? [] : [{ text: '前往调度管理', route: '/dispatch' }]
     }
   }
 }
 
 async function runAnomaly(steps, mark, tool, message) {
+  // S14.53C-6E：有效轨迹接口无片区数据范围，仅管理员可经 Agent 查询
+  ensureToolAllowed('T06')
   const idMatch = message.match(/ZY-\d{8}-\d{3}/)
   let targetId = idMatch ? idMatch[0] : null
   if (!targetId) {
@@ -281,6 +354,9 @@ async function runKnowledge(steps, mark, tool, message) {
 }
 
 async function runAnalysis(steps, mark, tool, message) {
+  // S14.53C-6E：报表工具 admin+TL（TL 后端有片区范围）；finance/未识别在引擎入口即拒绝，
+  // 与 api.js getReport 门禁（C-6B）双层一致
+  ensureToolAllowed('T09')
   const dimension = message.includes('本月') ? 'month' : message.includes('本季度') ? 'quarter' : 'week'
   const report = await api.getReport(dimension)
   const range = report.scope
@@ -337,6 +413,9 @@ async function runAnalysis(steps, mark, tool, message) {
 }
 
 async function runOrchestrator(steps, mark, tool, message) {
+  // S14.53C-6E：编排工具混合轨迹（无片区范围，仅 admin）与结算/复核数据；
+  // 以最严格的 T06 门禁为准，TL/finance 不得经编排工具间接获取全量轨迹
+  ensureToolAllowed('T06')
   const [workorders, reviewRes, statements] = await Promise.all([
     api.listWorkorders(),
     // 复核申请为辅助数据：失败时保留错误标记，回答中明确“加载失败”，不伪装成 0 条
@@ -368,7 +447,7 @@ async function runOrchestrator(steps, mark, tool, message) {
         columns: ['类型', '单据号', '主体', '状态', '处理建议'],
         rows: [
           ...pendingReview.slice(0, 3).map((r) => ['复核申请', r.id, r.trajectoryInfoId || '—', r.statusLabel || '—', '完成初核/终审']),
-          ...statements.list.slice(0, 2).map((s) => ['结算待确认', s.id, s.operatorName || '—', s.status, '核对后确认结算'])
+          ...statements.list.slice(0, 2).map((s) => ['结算待确认', s.id, s.phoneNumber || '—', s.status, '核对后确认结算'])
         ]
       },
       links: [

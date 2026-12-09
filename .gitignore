@@ -46,3 +46,11 @@ pnpm-debug.log*
 deploy/.env
 deploy/**/app.jar
 deploy/frontend/dist/
+
+# ===== 本地工作产物（S14.20，不入库）=====
+# WorkBuddy 会话工作目录（记忆/日志等本地数据）
+/.workbuddy/
+# 本地构建与备份产物（仓库外另有独立备份）
+/output/
+# Vite 临时配置文件（启动 dev server 时生成的时间戳文件）
+**/*.timestamp-*.mjs
