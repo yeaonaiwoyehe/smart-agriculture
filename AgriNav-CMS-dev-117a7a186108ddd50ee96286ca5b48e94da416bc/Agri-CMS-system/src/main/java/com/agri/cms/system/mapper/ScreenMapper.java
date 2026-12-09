@@ -43,8 +43,8 @@ public interface ScreenMapper extends BaseMapper<ScreenStatistics> {
             "    fw.status::varchar, " +
             "    lp.address as taskAddress " +
             "    FROM farm_work fw " +
-            "    INNER JOIN farm_work_land_plot fwlp ON fw.id::varchar = fwlp.farm_work_id " +
-            "    INNER JOIN land_plot lp ON lp.id::varchar = fwlp.land_plot_id" +
+            "    INNER JOIN farm_work_land_plot fwlp ON fw.id = fwlp.farm_work_id " +
+            "    INNER JOIN land_plot lp ON lp.id = fwlp.land_plot_id" +
             "    WHERE fw.status != '2' ")
     List<ScreenTaskVO> selectScreenList();
 

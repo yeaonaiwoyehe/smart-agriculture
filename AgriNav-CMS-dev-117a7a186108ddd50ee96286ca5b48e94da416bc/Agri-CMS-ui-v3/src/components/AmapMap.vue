@@ -1,13 +1,20 @@
 <template>
   <div class="amap-wrap" :style="{ height: height + 'px' }">
     <div ref="mapEl" class="amap-canvas" />
-    <div v-if="live" class="amap-live"><span class="dot" />实时数据 · {{ live }}</div>
+    <div v-if="live" class="amap-live">
+      <strong v-if="fitTrack && lands[0]?.name">{{ lands[0].name }}</strong>
+      <span class="amap-live-status"><span class="dot" />{{ fitTrack ? (useSatellite ? '卫星影像' : '高德地图') : '实时数据' }} · {{ live }}</span>
+    </div>
     <div class="amap-toolbar">
       <button type="button" title="放大" @click="zoom(1)">＋</button>
       <button type="button" title="缩小" @click="zoom(-1)">－</button>
       <button type="button" title="复位" @click="fitAll">复位</button>
-      <button type="button" title="卫星图" @click="toggleSatellite">卫星</button>
-      <button type="button" title="路况图" @click="toggleRoadNet">路况</button>
+      <button type="button" :title="useSatellite ? '切换街道图' : '切换卫星图'" @click="toggleSatellite">{{ useSatellite ? '街道' : '卫星' }}</button>
+      <button v-if="!fitTrack" type="button" title="路网图" @click="toggleRoadNet">路网</button>
+    </div>
+    <div v-if="fitTrack && showLegend && activeTrack.length" class="amap-legend">
+      <span><i class="land-key" />地块边界</span>
+      <span><i class="track-key" />作业轨迹</span>
     </div>
     <div v-if="error" class="amap-error">高德地图加载失败：{{ error }}</div>
     <div v-else-if="empty" class="amap-empty">暂无坐标数据 · 已加载高德底图</div>
@@ -17,9 +24,11 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { loadAMap } from '@/utils/amap'
+import { wgs84ToGcj02 } from '@/utils/mapCoordinates'
 
 const props = defineProps({
   lands: { type: Array, default: () => [] },
+  fitTrack: { type: Boolean, default: false },
   machines: { type: Array, default: () => [] },
   heat: { type: Array, default: () => [] },
   tracks: { type: Array, default: () => [] },
@@ -41,6 +50,7 @@ const mapEl = ref(null)
 const error = ref('')
 // 无任何可绘制坐标时仍显示底图，仅叠加空态提示（不切换渲染模式）
 const empty = ref(false)
+const useSatellite = ref(false)
 let AMap = null
 let map = null
 const overlays = []
@@ -53,6 +63,8 @@ let headMarker = null
 let activePath = []
 let satelliteLayer = null
 let roadNetLayer = null
+let focusOverlays = []
+let lastView = ''
 
 const clearOverlays = () => {
   overlays.splice(0).forEach((o) => { try { map?.remove(o) } catch (e) {} })
@@ -61,13 +73,14 @@ const clearOverlays = () => {
   anomalyOverlays = []
   headMarker = null
   activePath = []
+  focusOverlays = []
 }
 
 const toLngLat = (p) => {
   if (!p) return null
-  if (Array.isArray(p)) return p.length >= 2 ? [Number(p[0]), Number(p[1])] : null
-  if (p.longitude !== undefined) return [Number(p.longitude), Number(p.latitude)]
-  return null
+  const [lng, lat] = (Array.isArray(p) ? p : [p.longitude, p.latitude]).map(Number)
+  if (!Number.isFinite(lng) || !Number.isFinite(lat) || Math.abs(lng) > 180 || Math.abs(lat) > 90) return null
+  return props.fitTrack ? wgs84ToGcj02([lng, lat]) : [lng, lat]
 }
 
 function draw() {
@@ -80,8 +93,19 @@ function draw() {
   addMachines(allPoints)
   addHeat(allPoints)
 
-  if (allPoints.length) map.setFitView(null, false, [40, 40, 40, 40])
   empty.value = allPoints.length === 0
+  if (empty.value) {
+    lastView = ''
+  } else if (!props.fitTrack) {
+    fitAll()
+  } else {
+    const bounds = focusOverlays.map(overlay => overlay.getBounds()?.toString())
+    const view = [props.selectedLand, ...bounds].join('|')
+    if (view !== lastView) {
+      lastView = view
+      fitAll()
+    }
+  }
 }
 
 function addLands(allPoints) {
@@ -91,15 +115,16 @@ function addLands(allPoints) {
     allPoints.push(...pts.map((p) => new AMap.LngLat(p[0], p[1])))
     const polygon = new AMap.Polygon({
       path: pts,
-      strokeColor: props.selectedLand === String(l.id) ? '#0f5537' : '#3b8f66',
+      strokeColor: props.fitTrack ? '#98f5c8' : props.selectedLand === String(l.id) ? '#0f5537' : '#3b8f66',
       strokeWeight: props.selectedLand === String(l.id) ? 3 : 1.5,
       fillColor: props.selectedLand === String(l.id) ? '#a8e3c1' : '#b7e6cb',
-      fillOpacity: 0.45,
+      fillOpacity: props.fitTrack ? 0.12 : 0.45,
       cursor: 'pointer'
     })
     polygon.on('click', () => emit('select-land', l))
     map.add(polygon); overlays.push(polygon)
     landPolys.set(String(l.id), polygon)
+    focusOverlays.push(polygon)
 
     if (props.showLabels) {
       const c = toLngLat(l.centerLngLat || l.center) || pts[0]
@@ -119,18 +144,19 @@ function addTracks(allPoints) {
     allPoints.push(...lls)
     return lls
   }
-  const addSegments = (segments, color, weight, opacity) => {
+  const addSegments = (segments, style, focus = false) => {
     segments.forEach((seg) => {
       if (seg.length < 2) return
-      const line = new AMap.Polyline({ path: collect(seg), strokeColor: color, strokeWeight: weight, strokeOpacity: opacity })
+      const line = new AMap.Polyline({ path: collect(seg), ...style })
       map.add(line); overlays.push(line)
+      if (focus) focusOverlays.push(line)
     })
   }
 
   // 历史轨迹本身已按线分组，不含断点语义（与 SVG 一致）
   props.tracks.forEach((t) => {
     const path = (t || []).map(toLngLat).filter(Boolean)
-    if (path.length >= 2) addSegments([path], '#9fb6a8', 3, 0.6)
+    if (path.length >= 2) addSegments([path], { strokeColor: '#9fb6a8', strokeWeight: 3, strokeOpacity: 0.6 })
   })
 
   // 当前轨迹保留原始下标：异常点与播放位置仍按原轨迹索引取，不因拆段改变含义
@@ -151,7 +177,9 @@ function addTracks(allPoints) {
     if (p) current.push(p)
   })
   flush()
-  addSegments(segments, '#0f5537', 5, 0.9)
+  addSegments(segments, props.fitTrack
+    ? { strokeColor: '#ffe370', strokeWeight: 3, isOutline: true, outlineColor: '#253018', borderWeight: 1, zIndex: 60 }
+    : { strokeColor: '#0f5537', strokeWeight: 5, strokeOpacity: 0.9 }, true)
   updateHead()
   renderAnomalies()
 }
@@ -159,17 +187,21 @@ function addTracks(allPoints) {
 // 播放头单独维护：playIndex 变化时只移动标记，不整图重绘
 function updateHead() {
   if (!map || !AMap) return
-  if (headMarker) {
-    try { map.remove(headMarker) } catch (e) {}
-    const i = overlays.indexOf(headMarker)
-    if (i >= 0) overlays.splice(i, 1)
-    headMarker = null
-  }
   const p = props.playIndex >= 0 ? activePath[props.playIndex] : null
-  if (!p) return
+  if (!p) {
+    headMarker?.hide()
+    return
+  }
+  if (headMarker) {
+    headMarker.setPosition(p)
+    headMarker.show()
+    return
+  }
   headMarker = new AMap.Marker({
     position: p,
-    content: '<div style="width:14px;height:14px;background:#fff;border:3px solid #0f5537;border-radius:50%"></div>'
+    anchor: 'center',
+    zIndex: 130,
+    content: '<div class="map-playback-marker" style="width:15px;height:15px;background:#fff;border:3px solid #075d43;border-radius:50%;box-shadow:0 0 0 2px #fff8"></div>'
   })
   map.add(headMarker); overlays.push(headMarker)
 }
@@ -201,7 +233,7 @@ function applyLandSelection() {
   landPolys.forEach((polygon, id) => {
     const on = id === selected
     polygon.setOptions({
-      strokeColor: on ? '#0f5537' : '#3b8f66',
+      strokeColor: props.fitTrack ? '#98f5c8' : on ? '#0f5537' : '#3b8f66',
       strokeWeight: on ? 3 : 1.5,
       fillColor: on ? '#a8e3c1' : '#b7e6cb'
     })
@@ -248,7 +280,14 @@ function addHeat(allPoints) {
 }
 
 const zoom = (d) => { if (map) d > 0 ? map.zoomIn() : map.zoomOut() }
-const fitAll = () => { if (map) map.setFitView(null, false, [40, 40, 40, 40]) }
+const fitAll = () => {
+  if (!map) return
+  if (props.fitTrack && focusOverlays.length) {
+    map.setFitView(focusOverlays, true, [80, 94, 80, 94], 19)
+  } else {
+    map.setFitView(null, false, [40, 40, 40, 40])
+  }
+}
 
 const toggleSatellite = () => {
   if (!map || !AMap.TileLayer?.Satellite) return
@@ -258,6 +297,8 @@ const toggleSatellite = () => {
     satelliteLayer = new AMap.TileLayer.Satellite()
     map.add(satelliteLayer)
   }
+  useSatellite.value = Boolean(satelliteLayer)
+  if (props.fitTrack && useSatellite.value !== Boolean(roadNetLayer)) toggleRoadNet()
 }
 const toggleRoadNet = () => {
   if (!map || !AMap.TileLayer?.RoadNet) return
@@ -272,7 +313,9 @@ const toggleRoadNet = () => {
 onMounted(async () => {
   try {
     AMap = await loadAMap(['AMap.Polygon', 'AMap.Polyline', 'AMap.Marker', 'AMap.HeatMap', 'AMap.ToolBar', 'AMap.Scale', 'AMap.TileLayer.Satellite', 'AMap.TileLayer.RoadNet'])
+    if (!mapEl.value) return
     map = new AMap.Map(mapEl.value, { zoom: 12, viewMode: '2D' })
+    if (props.fitTrack) toggleSatellite()
     map.addControl(new AMap.ToolBar({ position: 'RB' }))
     map.addControl(new AMap.Scale())
     draw()
@@ -287,13 +330,26 @@ watch(() => [props.lands, props.machines, props.tracks, props.activeTrack, props
 watch(() => props.selectedLand, applyLandSelection)
 watch(() => props.playIndex, updateHead)
 watch(() => props.anomalies, renderAnomalies)
+watch(() => props.fitTrack, () => {
+  if (map && useSatellite.value !== props.fitTrack) toggleSatellite()
+  if (!props.fitTrack && roadNetLayer) toggleRoadNet()
+  lastView = ''
+  draw()
+})
 onBeforeUnmount(() => { clearOverlays(); try { map?.destroy() } catch (e) {} })
 </script>
 
 <style scoped>
 .amap-wrap { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: #eef4f0; }
 .amap-canvas { width: 100%; height: 100%; }
-.amap-live { position: absolute; right: 12px; top: 12px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 7px; background: rgba(255,255,255,.92); border: 1px solid var(--border); font-size: 10.5px; color: var(--text-2); }
+.amap-live { position: absolute; right: 12px; top: 12px; z-index: 3; display: grid; gap: 3px; padding: 5px 9px; border-radius: 7px; background: rgba(255,255,255,.92); border: 1px solid var(--border); font-size: 10.5px; color: var(--text-2); }
+.amap-live strong { color: #24352c; font-size: 12px; }
+.amap-live-status { display: flex; align-items: center; gap: 6px; }
+.amap-legend { position: absolute; bottom: 22px; left: 50%; z-index: 3; transform: translateX(-50%); display: flex; gap: 12px; padding: 6px 10px; border-radius: 6px; background: rgba(255,255,255,.94); color: #24352c; font-size: 11px; white-space: nowrap; pointer-events: none; }
+.amap-legend span { display: flex; align-items: center; gap: 4px; }
+.amap-legend i { width: 13px; height: 3px; border-radius: 2px; }
+.amap-legend .land-key { background: #13835b; }
+.amap-legend .track-key { background: #c99725; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: #1fae6b; }
 .amap-toolbar { position: absolute; left: 12px; top: 12px; z-index: 3; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .amap-toolbar button {

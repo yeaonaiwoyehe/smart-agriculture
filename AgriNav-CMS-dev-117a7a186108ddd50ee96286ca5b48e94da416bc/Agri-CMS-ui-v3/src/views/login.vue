@@ -74,8 +74,14 @@
                 alt="图形验证码"
                 title="点击刷新"
                 @click="refreshCaptcha"
+                @error="onCaptchaError"
               />
-              <div v-else class="captcha-img captcha-placeholder" @click="refreshCaptcha">
+              <div
+                v-else
+                class="captcha-img captcha-placeholder"
+                :class="{ 'is-loading': captchaLoading }"
+                @click="refreshCaptcha"
+              >
                 {{ captchaLoading ? '加载中...' : '点击获取' }}
               </div>
             </div>
@@ -142,16 +148,52 @@ const rules = {
 
 const year = computed(() => new Date().getFullYear())
 
+// 图形验证码图片校验：后端 /captchaImage 返回 { uuid, img }，img 为 JPG 的 base64 文本。
+// 只有拿到非空且形态合法的 base64 才拼 data URL，避免生成非法地址显示破图。
+const BASE64_BODY = /^[A-Za-z0-9+/]+={0,2}$/
+
+function toCaptchaDataUrl(raw) {
+  if (typeof raw !== 'string') return ''
+  // 兼容后端若已带 data URI 前缀或 base64 内含换行的情况
+  const body = raw.trim().replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '').replace(/\s+/g, '')
+  if (body.length < 32 || !BASE64_BODY.test(body)) return ''
+  return `data:image/jpeg;base64,${body}`
+}
+
+// 清掉当前验证码：图片、uuid、已输入的旧验证码一起失效，避免拿过期验证码提交
+function clearCaptcha() {
+  captchaUrl.value = ''
+  captchaUuid.value = ''
+  form.code = ''
+}
+
+// 图片元素自身加载失败（base64 校验通过但解码失败、或浏览器拒绝渲染）
+function onCaptchaError() {
+  clearCaptcha()
+  ElMessage.error('验证码图片加载失败，请点击重新获取')
+}
+
 // 拉取图形验证码：返回 base64 图片与 uuid，uuid 随登录请求上送后端校验
+// 不加并发锁：登录失败后的自动刷新必须始终能取到新验证码，不能被用户手点触发的请求挡掉
 async function refreshCaptcha() {
   captchaLoading.value = true
   try {
     const res = await getCodeImg()
-    captchaUuid.value = res.uuid || ''
-    captchaUrl.value = res.img ? `data:image/jpeg;base64,${res.img}` : ''
+    const url = toCaptchaDataUrl(res?.img)
+    const uuid = typeof res?.uuid === 'string' ? res.uuid.trim() : ''
+    if (!url || !uuid) {
+      // 业务成功但缺少图片或 uuid：属于异常响应，清空旧图并提示，保留点击重取入口
+      clearCaptcha()
+      ElMessage.error('图形验证码返回异常，请点击右侧重新获取')
+      return
+    }
+    captchaUuid.value = uuid
+    captchaUrl.value = url
     form.code = ''
   } catch (err) {
     console.error('[login] 图形验证码获取失败', err)
+    // 失败时不能继续显示上一张已失效的验证码
+    clearCaptcha()
     ElMessage.error('图形验证码获取失败，请点击右侧图片重试')
   } finally {
     captchaLoading.value = false
@@ -322,6 +364,9 @@ onMounted(() => {
   justify-content: center;
   font-size: 12px;
   color: var(--text-3);
+}
+.captcha-placeholder.is-loading {
+  cursor: default;
 }
 
 .login-btn {
