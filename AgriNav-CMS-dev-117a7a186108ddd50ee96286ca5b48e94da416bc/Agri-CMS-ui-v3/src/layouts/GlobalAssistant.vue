@@ -155,7 +155,7 @@
         </div>
 
         <!-- 右下角拖拽缩放 -->
-        <div v-if="!maximized" class="ga-resizer" title="拖拽调整窗口大小" @mousedown.prevent="startResize" />
+        <div class="ga-resizer" title="拖拽调整窗口大小" @mousedown.prevent="startResize" />
       </section>
     </transition>
   </teleport>
@@ -233,11 +233,11 @@ function clamp(v, min, max) {
   return Math.min(Math.max(v, min), Math.max(min, max))
 }
 
-const displayW = computed(() => (maximized.value ? viewport.w * 0.94 : size.w))
-const displayH = computed(() => (maximized.value ? viewport.h * 0.9 : size.h))
+const displayW = computed(() => size.w)
+const displayH = computed(() => size.h)
 
-// 窗口够宽（或放大）时展示左侧会话栏；窄窗口仍用头部的历史按钮
-const showRail = computed(() => maximized.value || size.w >= 760)
+// 窗口够宽时展示左侧会话栏；窄窗口仍用头部的历史按钮
+const showRail = computed(() => size.w >= 760)
 const activeSessionId = ref(null)
 
 /** AgentChat 建会话/切会话时回传，用于高亮左侧列表 */
@@ -246,14 +246,6 @@ function onConversationChange(id) {
 }
 
 const panelStyle = computed(() => {
-  if (maximized.value) {
-    return {
-      left: Math.round(viewport.w * 0.03) + 'px',
-      top: Math.round(viewport.h * 0.05) + 'px',
-      width: Math.round(viewport.w * 0.94) + 'px',
-      height: Math.round(viewport.h * 0.9) + 'px'
-    }
-  }
   const x = pos.x == null ? Math.max(MARGIN, viewport.w - size.w - 26) : pos.x
   const y = pos.y == null ? Math.max(MARGIN, viewport.h - size.h - 26) : pos.y
   return { left: x + 'px', top: y + 'px', width: size.w + 'px', height: size.h + 'px' }
@@ -269,7 +261,7 @@ function persistGeom() {
 
 /** 拖动标题栏移动面板（点按钮不触发） */
 function startDrag(e) {
-  if (maximized.value || e.button !== 0) return
+  if (e.button !== 0) return
   if (e.target.closest('button') || e.target.closest('.el-popover')) return
   const rect = panelRef.value?.getBoundingClientRect()
   if (!rect) return
@@ -294,7 +286,7 @@ function startDrag(e) {
 
 /** 右下角拖拽缩放 */
 function startResize(e) {
-  if (maximized.value || e.button !== 0) return
+  if (e.button !== 0) return
   const rect = panelRef.value?.getBoundingClientRect()
   if (rect) {
     pos.x = rect.left
@@ -319,8 +311,33 @@ function startResize(e) {
   window.addEventListener('mouseup', onUp)
 }
 
+// 放大前的尺寸/位置，「还原」时恢复
+let beforeMax = null
+
+/**
+ * 放大：面板设为 94vw × 90vh 并居中。
+ * 放大后仍可拖动标题栏移动、拖右下角缩放；「还原」回到原尺寸。
+ */
 function toggleMaximize() {
-  maximized.value = !maximized.value
+  if (!maximized.value) {
+    beforeMax = { w: size.w, h: size.h, x: pos.x, y: pos.y }
+    const w = Math.round(viewport.w * 0.94)
+    const h = Math.round(viewport.h * 0.9)
+    size.w = w
+    size.h = h
+    pos.x = Math.round((viewport.w - w) / 2)
+    pos.y = Math.round((viewport.h - h) / 2)
+    maximized.value = true
+  } else {
+    if (beforeMax) {
+      size.w = beforeMax.w
+      size.h = beforeMax.h
+      pos.x = beforeMax.x
+      pos.y = beforeMax.y
+    }
+    maximized.value = false
+  }
+  persistGeom()
 }
 
 function onWindowResize() {
@@ -343,7 +360,10 @@ async function loadSessions(reset = true) {
   sessions.error = ''
   try {
     const res = await listAgentConversations({ pageNum: sessions.pageNum, pageSize: sessions.pageSize, side: 'ma' })
-    sessions.rows = reset ? res.rows : [...sessions.rows, ...res.rows]
+    const rows = reset ? res.rows : [...sessions.rows, ...res.rows]
+    // 兜底：按最近消息时间倒序，保证最新会话在最上方
+    rows.sort((a, b) => String(b.lastMessageTime || b.createTime || '').localeCompare(String(a.lastMessageTime || a.createTime || '')))
+    sessions.rows = rows
     sessions.total = res.total
   } catch (err) {
     sessions.error = classifyApiError(err).message || '会话列表加载失败'
@@ -414,6 +434,10 @@ function scheduleRefresh() {
   if (refreshTimer) clearTimeout(refreshTimer)
   refreshTimer = setTimeout(() => {
     if (open.value && showRail.value) loadSessions(true)
+    // 后端消息计数是异步写入，稍后再补一次，避免刚好读到旧值
+    setTimeout(() => {
+      if (open.value && showRail.value) loadSessions(true)
+    }, 1200)
   }, 400)
 }
 function onAnswered(id) {

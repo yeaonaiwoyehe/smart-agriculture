@@ -320,6 +320,8 @@ async function send(text, skipUser = false) {
       }
       loading.value = false
       scrollToEnd()
+      // 这里 return 会跳过外层 finally，必须在返回前自己通知父组件刷新会话列表
+      notifySession('answered', conversationId.value ? String(conversationId.value) : null)
       return
     } catch (err) {
       msg.llmError = err?.timeout ? err.message : (err?.message || '接口不可用')
