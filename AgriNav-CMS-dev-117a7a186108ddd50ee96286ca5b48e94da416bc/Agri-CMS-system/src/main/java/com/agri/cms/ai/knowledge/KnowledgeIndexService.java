@@ -55,7 +55,7 @@ public class KnowledgeIndexService {
     private final DashScopeProperties dashScopeProperties;
     private final KbDocumentMapper kbDocumentMapper;
     /** 专用向量库：ES 重建成功后同步重灌切片向量；失败只告警，不影响关键词检索 */
-    private final QdrantVectorStore qdrantVectorStore;
+    private final PgVectorStore vectorStore;
     @Value("${knowledge.rebuild-on-startup:false}")
     private boolean rebuildOnStartup;
 
@@ -64,13 +64,13 @@ public class KnowledgeIndexService {
                                  EmbeddingClient embeddingClient,
                                  DashScopeProperties dashScopeProperties,
                                  KbDocumentMapper kbDocumentMapper,
-                                 QdrantVectorStore qdrantVectorStore) {
+                                 PgVectorStore vectorStore) {
         this.client = client;
         this.objectMapper = objectMapper;
         this.embeddingClient = embeddingClient;
         this.dashScopeProperties = dashScopeProperties;
         this.kbDocumentMapper = kbDocumentMapper;
-        this.qdrantVectorStore = qdrantVectorStore;
+        this.vectorStore = vectorStore;
     }
 
     /**
@@ -173,11 +173,11 @@ public class KnowledgeIndexService {
         try {
             createIndex(candidate, false);
             bulkIndex(candidate, chunks);
-            // 同步写入专用向量库（Qdrant）：失败不阻断 ES 重建，向量路会退化为 ES kNN
+            // 同步写入专用向量表（pgvector）：失败不阻断 ES 重建，向量路会退化为 ES kNN
             try {
-                qdrantVectorStore.replaceAll(chunks, dashScopeProperties.getDimension());
-            } catch (Exception qdrantFailure) {
-                log.warn("[A-08] Qdrant 向量库同步失败，语义路将回退到 ES kNN：{}", qdrantFailure.getMessage());
+                vectorStore.replaceAll(chunks, dashScopeProperties.getDimension());
+            } catch (Exception pgFailure) {
+                log.warn("[A-08] pgvector 向量表同步失败，语义路将回退到 ES kNN：{}", pgFailure.getMessage());
             }
             long total = client.count(c -> c.index(candidate)).count();
             long vectors = client.count(c -> c.index(candidate)

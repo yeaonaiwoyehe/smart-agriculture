@@ -87,31 +87,6 @@ services:
       timeout: 10s
       retries: 10
 
-  # ---------------- Qdrant：专用向量库（知识库语义检索）----------------
-  # 语义检索优先走 Qdrant kNN，不可用时自动回退 ES kNN，故障不影响关键词检索。
-  # 容器名必须为 agrinav-qdrant：代码默认 QDRANT_URL=http://agrinav-qdrant:6333
-  qdrant:
-    # 注意：存储卷里的集合由「更新的版本」创建，降级镜像会因读不懂集合配置而崩溃
-    # （Can't read collection config）。换版本前先导数据或调用 /knowledge/rebuild 重建集合。
-    # 待版本稳定后把 latest 固定为具体版本号。
-    image: qdrant/qdrant:latest
-    container_name: agrinav-qdrant
-    restart: unless-stopped
-    volumes:
-      - qdrant-data:/qdrant/storage
-    networks:
-      - agrinav
-    expose:
-      - "6333"
-    ports:
-      # 暴露公网便于本地查看集合，团队按需可关闭
-      - "6333:6333"
-    healthcheck:
-      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-
   # ---------------- CMS：Spring Boot 后端（8088）----------------
   cms:
     build:
@@ -141,8 +116,6 @@ services:
       ES_PORT: ${ES_PORT}
       ES_USER: ${ES_USER}
       ES_PASSWORD: ${ES_PASSWORD}
-      # 专用向量库地址（容器名固定为 agrinav-qdrant；置空则语义路回退 ES kNN）
-      QDRANT_URL: ${QDRANT_URL:-http://agrinav-qdrant:6333}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
@@ -251,9 +224,6 @@ volumes:
   pg-data:
   redis-data:
   es-data:
-  qdrant-data:
-    # 复用已存在的同名卷（由早期 docker run 创建），避免重建容器时丢向量
-    name: qdrant-data
   cms-upload:
   gps-media:
   gps-alarm:

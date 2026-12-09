@@ -47,21 +47,21 @@ public class KnowledgeRetrievalService {
     private final EmbeddingClient embeddingClient;
     private final RerankClient rerankClient;
     private final KnowledgeRetrievalProperties properties;
-    /** 专用向量库：语义路优先走 Qdrant，不可用时回退 ES kNN */
-    private final QdrantVectorStore qdrantVectorStore;
+    /** 专用向量表：语义路优先走 pgvector，不可用时回退 ES kNN */
+    private final PgVectorStore vectorStore;
 
     public KnowledgeRetrievalService(ElasticsearchClient client,
                                      QueryRewriteService queryRewriteService,
                                      EmbeddingClient embeddingClient,
                                      RerankClient rerankClient,
                                      KnowledgeRetrievalProperties properties,
-                                     QdrantVectorStore qdrantVectorStore) {
+                                     PgVectorStore vectorStore) {
         this.client = client;
         this.queryRewriteService = queryRewriteService;
         this.embeddingClient = embeddingClient;
         this.rerankClient = rerankClient;
         this.properties = properties;
-        this.qdrantVectorStore = qdrantVectorStore;
+        this.vectorStore = vectorStore;
     }
 
     /**
@@ -263,16 +263,16 @@ public class KnowledgeRetrievalService {
             return List.of();
         }
         List<Float> vectorList = toFloatList(queryVector);
-        // 语义路优先走专用向量库 Qdrant；不可用（网络/集合缺失）时回退 ES kNN
-        if (qdrantVectorStore.enabled()) {
+        // 语义路优先走pgvector 向量表；不可用（网络/集合缺失）时回退 ES kNN
+        if (vectorStore.enabled()) {
             try {
-                List<KnowledgeDocument> qdrantHits = qdrantVectorStore.search(queryVector, size);
-                if (!qdrantHits.isEmpty()) {
-                    return qdrantHits;
+                List<KnowledgeDocument> vectorHits = vectorStore.search(queryVector, size);
+                if (!vectorHits.isEmpty()) {
+                    return vectorHits;
                 }
-                log.warn("[A-08] Qdrant 语义召回为空，回退 ES kNN（集合可能还没重建）");
+                log.warn("[A-08] pgvector 语义召回为空，回退 ES kNN（向量表可能还没重建）");
             } catch (Exception e) {
-                log.warn("[A-08] Qdrant 语义召回失败，回退 ES kNN：{}", e.getMessage());
+                log.warn("[A-08] pgvector 语义召回失败，回退 ES kNN：{}", e.getMessage());
             }
         }
         try {

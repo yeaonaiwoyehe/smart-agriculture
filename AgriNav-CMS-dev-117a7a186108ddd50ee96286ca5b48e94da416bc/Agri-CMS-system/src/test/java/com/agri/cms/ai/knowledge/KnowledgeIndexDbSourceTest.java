@@ -38,7 +38,7 @@ public class KnowledgeIndexDbSourceTest {
 
     private KnowledgeIndexService service(KbDocumentMapper mapper) {
         return new KnowledgeIndexService(mock(ElasticsearchClient.class), new ObjectMapper(),
-                mock(EmbeddingClient.class), new DashScopeProperties(), mapper, new QdrantVectorStore());
+                mock(EmbeddingClient.class), new DashScopeProperties(), mapper, mock(PgVectorStore.class));
     }
 
     @SuppressWarnings("unchecked")
@@ -116,7 +116,7 @@ public class KnowledgeIndexDbSourceTest {
         ElasticsearchClient es = mock(ElasticsearchClient.class);
         KbDocumentMapper mapper = mock(KbDocumentMapper.class);
         KnowledgeIndexService service = new KnowledgeIndexService(es, new ObjectMapper(),
-                mock(EmbeddingClient.class), new DashScopeProperties(), mapper, new QdrantVectorStore());
+                mock(EmbeddingClient.class), new DashScopeProperties(), mapper, mock(PgVectorStore.class));
         assertThrows(ServiceException.class, service::rebuild);
         verifyNoInteractions(es, mapper);
     }
@@ -183,7 +183,7 @@ public class KnowledgeIndexDbSourceTest {
             document.setContent("制度内容。");
             when(mapper.selectList(any())).thenReturn(List.of(document));
             when(embedding.embedBatch(anyList())).thenReturn(List.of(new float[]{0.5f, 0.5f}));
-            service = new KnowledgeIndexService(es, new ObjectMapper(), embedding, properties, mapper, new QdrantVectorStore());
+            service = new KnowledgeIndexService(es, new ObjectMapper(), embedding, properties, mapper, mock(PgVectorStore.class));
         }
 
         private void stubExistingIndex() throws IOException {
