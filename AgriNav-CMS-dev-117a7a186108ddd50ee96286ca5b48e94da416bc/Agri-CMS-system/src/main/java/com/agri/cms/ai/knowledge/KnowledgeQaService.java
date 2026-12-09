@@ -1,6 +1,7 @@
 package com.agri.cms.ai.knowledge;
 
 import com.agri.cms.ai.client.LlmClient;
+import com.agri.cms.ai.knowledge.mapper.KnowledgeMetaMapper;
 import com.agri.cms.ai.knowledge.trace.KnowledgeTraceService;
 import com.agri.cms.ai.learning.LearningCollectService;
 import com.agri.cms.common.utils.SecurityUtils;
@@ -10,7 +11,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 
@@ -62,16 +65,19 @@ public class KnowledgeQaService {
     private final LlmClient llmClient;
     private final LearningCollectService learningCollectService;
     private final KnowledgeTraceService traceService;
+    private final KnowledgeMetaMapper metaMapper;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public KnowledgeQaService(KnowledgeRetrievalService retrievalService,
                               LlmClient llmClient,
                               LearningCollectService learningCollectService,
-                              KnowledgeTraceService traceService) {
+                              KnowledgeTraceService traceService,
+                              KnowledgeMetaMapper metaMapper) {
         this.retrievalService = retrievalService;
         this.llmClient = llmClient;
         this.learningCollectService = learningCollectService;
         this.traceService = traceService;
+        this.metaMapper = metaMapper;
     }
 
     /**
@@ -110,7 +116,7 @@ public class KnowledgeQaService {
             } catch (Exception parseError) {
                 // 模型未按 JSON 输出时保守处理：把原文当答案，不阻断、不误收集
                 log.warn("[A-08] 问答 JSON 解析失败，按原文返回：{}", parseError.getMessage());
-                return new KnowledgeAnswer(output, buildSources(docs), true);
+                return new KnowledgeAnswer(withFreshness(output, docs), buildSources(docs), true);
             }
 
             if (!answerable || answerText == null || answerText.isBlank()) {
@@ -121,7 +127,7 @@ public class KnowledgeQaService {
             }
 
             state.answerable = 1;
-            return new KnowledgeAnswer(answerText, buildSources(docs), true);
+            return new KnowledgeAnswer(withFreshness(answerText, docs), buildSources(docs), true);
         } catch (Exception e) {
             log.error("[A-08] 知识问答处理失败", e);
             return new KnowledgeAnswer(
@@ -206,5 +212,89 @@ public class KnowledgeQaService {
 
         /** 1=可答，0=不可答，null=未走到判定（模型异常或输出无法解析） */
         private Integer answerable;
+    }
+
+    /**
+     * 在答案末尾追加时效与权威性声明。
+     *
+     * 1. 取命中切片中最近的生效日期，回答"这条依据是什么时候的"；
+     * 2. 若命中政策类资料，补充"政策会随年度文件调整"；
+     * 3. 若某篇资料已过复核期，提示"部分资料已过复核期"；
+     * 4. 查询失败时静默跳过，不影响正常回答。
+     */
+    private String withFreshness(String answer, List<KnowledgeDocument> docs) {
+        if (answer == null || answer.isBlank() || docs == null || docs.isEmpty()) {
+            return answer;
+        }
+        List<String> ids = docs.stream()
+                .map(KnowledgeDocument::docId)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return answer;
+        }
+        List<Map<String, Object>> metas;
+        try {
+            metas = metaMapper.selectMeta(ids);
+        } catch (Exception e) {
+            log.warn("[A-08] 时效元数据查询失败，跳过声明：{}", e.getMessage());
+            return answer;
+        }
+        if (metas == null || metas.isEmpty()) {
+            return answer;
+        }
+
+        LocalDate latest = null;
+        boolean hasPolicy = false;
+        boolean stale = false;
+        LocalDate today = LocalDate.now();
+        for (Map<String, Object> meta : metas) {
+            if ("policy".equalsIgnoreCase(String.valueOf(meta.get("authority")))) {
+                hasPolicy = true;
+            }
+            LocalDate effective = toDate(meta.get("effectiveDate"));
+            if (effective != null && (latest == null || effective.isAfter(latest))) {
+                latest = effective;
+            }
+            LocalDate reviewDue = toDate(meta.get("reviewDue"));
+            if (reviewDue != null && reviewDue.isBefore(today)) {
+                stale = true;
+            }
+        }
+        if (latest == null && !hasPolicy && !stale) {
+            return answer;
+        }
+
+        StringBuilder tail = new StringBuilder();
+        if (latest != null) {
+            tail.append("依据资料截至 ").append(latest).append("；");
+        }
+        if (hasPolicy) {
+            tail.append("政策与补贴口径会随年度文件调整，请以当地最新文件为准；");
+        }
+        if (stale) {
+            tail.append("其中部分资料已过复核期，建议进一步核实；");
+        }
+        tail.append("如需官方确认，可咨询当地农业农村部门。");
+        return answer.trim() + "\n\n（" + tail + "）";
+    }
+
+    /** Map 中的日期可能是 java.sql.Date / LocalDate / String，统一转换 */
+    private LocalDate toDate(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof LocalDate localDate) {
+            return localDate;
+        }
+        if (value instanceof java.sql.Date sqlDate) {
+            return sqlDate.toLocalDate();
+        }
+        try {
+            return LocalDate.parse(String.valueOf(value));
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

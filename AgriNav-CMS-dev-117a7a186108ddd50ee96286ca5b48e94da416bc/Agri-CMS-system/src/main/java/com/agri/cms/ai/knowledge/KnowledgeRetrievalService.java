@@ -47,17 +47,21 @@ public class KnowledgeRetrievalService {
     private final EmbeddingClient embeddingClient;
     private final RerankClient rerankClient;
     private final KnowledgeRetrievalProperties properties;
+    /** 专用向量库：语义路优先走 Qdrant，不可用时回退 ES kNN */
+    private final QdrantVectorStore qdrantVectorStore;
 
     public KnowledgeRetrievalService(ElasticsearchClient client,
                                      QueryRewriteService queryRewriteService,
                                      EmbeddingClient embeddingClient,
                                      RerankClient rerankClient,
-                                     KnowledgeRetrievalProperties properties) {
+                                     KnowledgeRetrievalProperties properties,
+                                     QdrantVectorStore qdrantVectorStore) {
         this.client = client;
         this.queryRewriteService = queryRewriteService;
         this.embeddingClient = embeddingClient;
         this.rerankClient = rerankClient;
         this.properties = properties;
+        this.qdrantVectorStore = qdrantVectorStore;
     }
 
     /**
@@ -259,6 +263,18 @@ public class KnowledgeRetrievalService {
             return List.of();
         }
         List<Float> vectorList = toFloatList(queryVector);
+        // 语义路优先走专用向量库 Qdrant；不可用（网络/集合缺失）时回退 ES kNN
+        if (qdrantVectorStore.enabled()) {
+            try {
+                List<KnowledgeDocument> qdrantHits = qdrantVectorStore.search(queryVector, size);
+                if (!qdrantHits.isEmpty()) {
+                    return qdrantHits;
+                }
+                log.warn("[A-08] Qdrant 语义召回为空，回退 ES kNN（集合可能还没重建）");
+            } catch (Exception e) {
+                log.warn("[A-08] Qdrant 语义召回失败，回退 ES kNN：{}", e.getMessage());
+            }
+        }
         try {
             SearchResponse<KnowledgeDocument> response = client.search(s -> s
                             .index(KnowledgeIndexService.INDEX)
