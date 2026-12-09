@@ -155,7 +155,10 @@
         </div>
 
         <!-- 右下角拖拽缩放 -->
-        <div class="ga-resizer" title="拖拽调整窗口大小" @mousedown.prevent="startResize" />
+        <!-- 缩放手柄：右下角 + 右边缘 + 下边缘，热区更大更好点 -->
+        <div class="ga-edge-right" @mousedown.prevent="startResize($event, 'x')" />
+        <div class="ga-edge-bottom" @mousedown.prevent="startResize($event, 'y')" />
+        <div class="ga-resizer" title="拖拽调整窗口大小" @mousedown.prevent="startResize($event, 'both')" />
       </section>
     </transition>
   </teleport>
@@ -285,7 +288,13 @@ function startDrag(e) {
 }
 
 /** 右下角拖拽缩放 */
-function startResize(e) {
+/**
+ * 拖拽缩放。
+ *
+ * @param {MouseEvent} e
+ * @param {'x'|'y'|'both'} mode 只改宽 / 只改高 / 同时改
+ */
+function startResize(e, mode = 'both') {
   if (e.button !== 0) return
   const rect = panelRef.value?.getBoundingClientRect()
   if (rect) {
@@ -297,10 +306,14 @@ function startResize(e) {
   const w0 = size.w
   const h0 = size.h
   const onMove = (ev) => {
-    const maxW = viewport.w - (pos.x ?? 0) - MARGIN
-    const maxH = viewport.h - (pos.y ?? 0) - MARGIN
-    size.w = clamp(w0 + (ev.clientX - sx), MIN_W, maxW)
-    size.h = clamp(h0 + (ev.clientY - sy), MIN_H, maxH)
+    if (mode !== 'y') {
+      const maxW = viewport.w - (pos.x ?? 0) - MARGIN
+      size.w = clamp(w0 + (ev.clientX - sx), MIN_W, maxW)
+    }
+    if (mode !== 'x') {
+      const maxH = viewport.h - (pos.y ?? 0) - MARGIN
+      size.h = clamp(h0 + (ev.clientY - sy), MIN_H, maxH)
+    }
   }
   const onUp = () => {
     window.removeEventListener('mousemove', onMove)
@@ -807,35 +820,58 @@ onBeforeUnmount(() => {
 }
 
 /* 右下角缩放手柄 */
+/* 右下角缩放手柄：加大热区并做明显斜纹提示 */
 .ga-resizer {
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 18px;
-  height: 18px;
+  width: 26px;
+  height: 26px;
   cursor: nwse-resize;
-  z-index: 3;
+  z-index: 10;
+  touch-action: none;
 }
 .ga-resizer::before,
 .ga-resizer::after {
   content: '';
   position: absolute;
-  background: rgba(31, 174, 107, 0.55);
+  background: rgba(31, 174, 107, 0.75);
   border-radius: 1px;
 }
 .ga-resizer::before {
   right: 4px;
-  bottom: 4px;
-  width: 10px;
-  height: 1.6px;
+  bottom: 5px;
+  width: 14px;
+  height: 2px;
   transform: rotate(-45deg);
 }
 .ga-resizer::after {
-  right: 4px;
-  bottom: 8px;
-  width: 6px;
-  height: 1.6px;
+  right: 5px;
+  bottom: 11px;
+  width: 8px;
+  height: 2px;
   transform: rotate(-45deg);
+}
+/* 右边缘 / 下边缘也能拖，热区更大 */
+.ga-edge-right,
+.ga-edge-bottom {
+  position: absolute;
+  z-index: 9;
+  touch-action: none;
+}
+.ga-edge-right {
+  top: 44px;
+  right: 0;
+  width: 6px;
+  bottom: 26px;
+  cursor: ew-resize;
+}
+.ga-edge-bottom {
+  left: 12px;
+  right: 26px;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
 }
 
 /* 历史会话弹层 */

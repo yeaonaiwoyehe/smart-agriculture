@@ -43,4 +43,18 @@ public interface GeoJsonLandPlotImportMapper {
             VALUES (#{code},#{id},#{userId},CURRENT_TIMESTAMP)
             """)
     int insertCode(@Param("code") String code, @Param("id") long id, @Param("userId") String userId);
+
+    /**
+     * 幂等写入地块编码：该地块已有编码则跳过。
+     *
+     * 用于新建地块时补 DK-{id}，避免只有导入/合并/拆分来的地块才有编号，
+     * 手工新建与种子数据在台账里一直显示「—」。
+     */
+    @Insert("""
+            INSERT INTO public.land_plot_import_code(plot_code,land_plot_id,create_by,create_time)
+            SELECT #{code}, #{id}, #{userId}, CURRENT_TIMESTAMP
+             WHERE NOT EXISTS (
+                   SELECT 1 FROM public.land_plot_import_code WHERE land_plot_id = #{id})
+            """)
+    int insertCodeIfAbsent(@Param("code") String code, @Param("id") long id, @Param("userId") String userId);
 }

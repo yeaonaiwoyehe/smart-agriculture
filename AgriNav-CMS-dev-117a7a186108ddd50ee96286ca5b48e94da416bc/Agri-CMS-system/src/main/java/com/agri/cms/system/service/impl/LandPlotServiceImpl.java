@@ -42,6 +42,8 @@ import org.elasticsearch.index.query.BoolQueryBuilder;
 import org.elasticsearch.index.query.QueryBuilders;
 import org.elasticsearch.search.SearchHit;
 import org.postgis.Polygon;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.data.elasticsearch.client.elc.ElasticsearchTemplate;
@@ -69,6 +71,8 @@ import static com.agri.cms.common.utils.SecurityUtils.getUsername;
 //@Transactional(rollbackFor = Exception.class)
 public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> implements LandPlotService {
 
+
+    private static final Logger log = LoggerFactory.getLogger(LandPlotServiceImpl.class);
 
     @Resource
     private RedisCache redisCache;
@@ -193,6 +197,16 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 throw new LandPlotException(LandPlotConstants.LAND_PLOT_ADD_EXCEPTION);
             }
             params.put("data", landPlot);
+
+            // 补地块编码：编码单独存在 land_plot_import_code 表，原先只有导入/合并/拆分
+            // 才会写入，手工新建的地块在台账一直显示「—」。这里统一补 DK-{id}（幂等）。
+            try {
+                importMapper.insertCodeIfAbsent("DK-" + landPlot.getId(), landPlot.getId(),
+                        SecurityUtils.getUserId().toString());
+            } catch (Exception e) {
+                // 编码补写失败不影响地块入库
+                log.warn("补充地块编码失败：id={} {}", landPlot.getId(), e.getMessage());
+            }
 
             //如果是插花地则插入子地块
             if (StringUtils.isNotBlank(landPlotVO.getLandType()) && landPlotVO.getLandType().equals(LandPlotConstants.LAND_FOR_ARRANGING_FLOWERS)) {
