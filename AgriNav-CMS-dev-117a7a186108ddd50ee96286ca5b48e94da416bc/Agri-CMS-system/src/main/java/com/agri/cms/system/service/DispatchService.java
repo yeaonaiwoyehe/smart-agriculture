@@ -148,6 +148,17 @@ public class DispatchService {
             throw new ServiceException("农活 " + farmWorkId + " 已有进行中的派单，请勿重复派单");
         }
 
+        // 防重复：任务已被机手认领（含进行中）时不允许再派单
+        AgentTaskClaim claimed = claimMapper.selectOne(new LambdaQueryWrapper<AgentTaskClaim>()
+                .eq(AgentTaskClaim::getFarmWorkId, farmWorkId)
+                .eq(AgentTaskClaim::getStatus, "CLAIMED")
+                .last("limit 1"));
+        if (claimed != null) {
+            String who = claimed.getNickName() != null && !claimed.getNickName().isBlank()
+                    ? claimed.getNickName() : claimed.getUserName();
+            throw new ServiceException("农活「" + work.getName() + "」已被机手「" + who + "」认领或正在作业，不能重复派单");
+        }
+
         // 校验机手存在
         SysUser assignee = sysUserMapper.selectUserById(assigneeId);
         if (assignee == null) {
