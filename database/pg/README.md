@@ -58,3 +58,38 @@ MySQL 容器 `agrinav-mysql` 数据卷仍保留，未删除。回滚步骤：
 3. `docker compose build cms && docker compose up -d cms`
 
 确认稳定后可执行 `docker compose stop mysql` 并清理 `deploy/.env` 中的 `MYSQL_*`。
+
+> **现状（2026-12-09 已完成）**：`docker-compose.yml` 已去掉 `depends_on: mysql` 与 `MYSQL_*`，
+> `deploy/.env` 中的 `MYSQL_*` 已清理，MySQL 容器已 `stop`（数据卷保留）。
+> 如需彻底删除：`docker compose down mysql` + `docker volume rm deploy_mysql-data`。
+
+## 种子数据
+
+`ruoyi-seed.sql` 是从生产库导出的**基础数据**（不含登录日志/操作日志）：
+
+| 表 | 行数 |
+| --- | --- |
+| sys_user | 30 |
+| sys_role | 6 |
+| sys_menu | 116 |
+| sys_dept | 18 |
+| sys_post | 4 |
+| sys_dict_type / sys_dict_data | 11 / 35 |
+| sys_role_menu | 235 |
+| sys_user_role | 30 |
+| sys_config | 6 |
+| sys_notice / sys_job / sys_feedback | 2 / 3 / 2 |
+
+脚本末尾自带全部 `sys_*` 表的 `setval`（自增序列重置），执行顺序：
+
+```bash
+psql -U postgres -d AgriNav -f ruoyi-tables.sql
+psql -U postgres -d AgriNav -f ruoyi-seed.sql
+```
+
+已在临时库实测：建表 + 导入 exit=0，行数与生产库一致，序列正常（sys_user 末值 307）。
+
+## 队友升级步骤
+
+见 **[docs/单库升级手册.md](../../docs/单库升级手册.md)** —— 含本地环境变量调整、建库步骤、
+10 项验证清单、6 个踩过的坑（bigint 转型、char 与整数比较、自增序列、blob→text 等）与回滚方案。
