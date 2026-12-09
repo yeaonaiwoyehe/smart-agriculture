@@ -48,6 +48,11 @@ public class WorkDispatch {
 
     private String assigneeNick;
 
+    /** 派单指定的农机（agricultural_machinery.id），同一机手可能有多台车，必须指定具体设备 */
+    private String machineId;
+    /** 农机名称快照，便于列表直接展示 */
+    private String machineName;
+
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime deadline;
 
@@ -139,6 +144,22 @@ public class WorkDispatch {
 
     public void setAssigneeNick(String assigneeNick) {
         this.assigneeNick = assigneeNick;
+    }
+
+    public String getMachineId() {
+        return machineId;
+    }
+
+    public void setMachineId(String machineId) {
+        this.machineId = machineId;
+    }
+
+    public String getMachineName() {
+        return machineName;
+    }
+
+    public void setMachineName(String machineName) {
+        this.machineName = machineName;
     }
 
     public LocalDateTime getDeadline() {

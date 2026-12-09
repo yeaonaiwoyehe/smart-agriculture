@@ -7,6 +7,7 @@ import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.common.exception.ServiceException;
 import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.common.utils.SecurityUtils;
+import com.agri.cms.system.domain.AgriculturalMachinery;
 import com.agri.cms.system.domain.FarmWork;
 import com.agri.cms.system.domain.FarmWorkLandPlot;
 import com.agri.cms.system.domain.WorkDispatch;
@@ -57,19 +58,23 @@ public class DispatchService {
     private final DataScopeService dataScopeService;
     /** 认领记录：派单时同步写入，把任务锁定给被派机手，防止 App 端被他人认领 */
     private final AgentTaskClaimMapper claimMapper;
+    /** 农机档案：派单指定具体设备时校验并取名称 */
+    private final AgriculturalMachineryInfoService machineInfoService;
 
     public DispatchService(WorkDispatchMapper dispatchMapper,
                            FarmWorkInfoMapper farmWorkMapper,
                            FarmWorkLandPlotMapper workLandPlotMapper,
                            SysUserMapper sysUserMapper,
                            DataScopeService dataScopeService,
-                           AgentTaskClaimMapper claimMapper) {
+                           AgentTaskClaimMapper claimMapper,
+                           AgriculturalMachineryInfoService machineInfoService) {
         this.dispatchMapper = dispatchMapper;
         this.farmWorkMapper = farmWorkMapper;
         this.workLandPlotMapper = workLandPlotMapper;
         this.sysUserMapper = sysUserMapper;
         this.dataScopeService = dataScopeService;
         this.claimMapper = claimMapper;
+        this.machineInfoService = machineInfoService;
     }
 
     /**
@@ -86,7 +91,8 @@ public class DispatchService {
             throw new ServiceException("派单需要指定农活");
         }
         return doDispatch(request.getFarmWorkId(), request.getAssigneeId(),
-                request.getDeadline(), request.getRemark(), request.getUnitPrice(), operatorId);
+                request.getDeadline(), request.getRemark(), request.getUnitPrice(),
+                request.getMachineId(), operatorId);
     }
 
     /**
@@ -105,7 +111,7 @@ public class DispatchService {
         for (String farmWorkId : request.getFarmWorkIds()) {
             try {
                 result.add(doDispatch(farmWorkId, request.getAssigneeId(),
-                        request.getDeadline(), request.getRemark(), null, operatorId));
+                        request.getDeadline(), request.getRemark(), null, null, operatorId));
             } catch (ServiceException e) {
                 // 批量中个别农活失败不影响其余，收集后统一提示
                 failed.add(farmWorkId + "（" + e.getMessage() + "）");
@@ -123,7 +129,7 @@ public class DispatchService {
      */
     private WorkDispatch doDispatch(String farmWorkId, Long assigneeId,
                                     LocalDateTime deadline, String remark,
-                                    java.math.BigDecimal unitPrice, String operatorId) {
+                                    java.math.BigDecimal unitPrice, String machineId, String operatorId) {
         // 校验农活存在且未结束
         FarmWork work = farmWorkMapper.selectById(farmWorkId);
         if (work == null) {
@@ -178,6 +184,15 @@ public class DispatchService {
         dispatch.setDispatchTime(now);
         dispatch.setRemark(remark);
         dispatch.setUnitPrice(unitPrice);
+        // 指定农机：同一机手可能有多台车，必须落到具体设备，结算/统计才有依据
+        if (machineId != null && !machineId.isBlank()) {
+            AgriculturalMachinery machine = machineInfoService.getById(machineId);
+            if (machine == null) {
+                throw new ServiceException("农机 " + machineId + " 不存在，请刷新后重新选择");
+            }
+            dispatch.setMachineId(machineId);
+            dispatch.setMachineName(machine.getName());
+        }
         dispatchMapper.insert(dispatch);
         // 派单即锁定任务：写一条认领记录，App 端其他机手再认领会提示"已被认领"
         lockTaskToAssignee(farmWorkId, assignee, dispatch.getDispatchNo());

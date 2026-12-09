@@ -230,6 +230,9 @@
             <el-table-column label="状态" width="88">
               <template #default="{ row }"><span class="tag" :class="dispatchTone(row.status)">{{ row.statusLabel || row.status || '-' }}</span></template>
             </el-table-column>
+            <el-table-column label="农机" min-width="130" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.machineName || '—' }}</template>
+            </el-table-column>
             <el-table-column label="单价(元/亩)" width="104" align="right">
               <template #default="{ row }"><span class="mono">{{ row.unitPrice ?? '—' }}</span></template>
             </el-table-column>
@@ -419,6 +422,16 @@
             <el-option v-for="o in operatorCandidates" :key="o.userId" :label="candidateLabel(o)" :value="o.userId" />
           </el-select>
         </el-form-item>
+        <el-form-item label="农机" required>
+          <el-select v-model="assignForm.machineId" filterable clearable placeholder="选择具体农机（哪台车干活）" style="width: 100%">
+            <el-option
+              v-for="m in machineOptions"
+              :key="m.id"
+              :label="m.typeName ? `${m.name}（${m.typeName}）` : m.name"
+              :value="m.id"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="截止时间" required>
           <el-date-picker v-model="assignForm.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm" placeholder="必须晚于当前时间" style="width: 100%" />
         </el-form-item>
@@ -484,7 +497,7 @@ import {
   acceptDispatch, cancelDispatch, completeDispatch,
   createTask, dispatchBatch, dispatchOne,
   getDispatch, getDispatchStats, getDispatchSuggestions, listDispatches,
-  listLands, listLandsForMap, listTasks, listWorkTypes, refreshDispatchTimeout,
+  listLands, listLandsForMap, listMachines, listTasks, listWorkTypes, refreshDispatchTimeout,
   revokeTask, updateTask
 } from '@/services/api'
 import { useUserStore } from '@/stores/user'
@@ -1215,7 +1228,26 @@ async function refreshTimeout() {
 const assignVisible = ref(false)
 const assignMode = ref('single')
 const assignSubmitting = ref(false)
-const assignForm = reactive({ farmWorkId: '', farmWorkIds: [], assigneeId: '', deadline: '', unitPrice: '', remark: '' })
+const assignForm = reactive({ farmWorkId: '', farmWorkIds: [], assigneeId: '', machineId: '', deadline: '', unitPrice: '', remark: '' })
+// 可选农机：派单必须落到具体设备（同一机手可能有多台车）
+const machineOptions = ref([])
+let machineOptionsLoaded = false
+async function loadMachineOptions() {
+  if (machineOptionsLoaded) return
+  try {
+    const res = await listMachines({ pageNum: 1, pageSize: 500 })
+    const rows = Array.isArray(res?.rows) ? res.rows : (Array.isArray(res) ? res : [])
+    machineOptions.value = rows.map((m) => ({
+      id: String(m.id ?? m.raw?.id ?? ''),
+      name: m.name || m.raw?.name || String(m.id),
+      typeName: m.type || m.typeName || '',
+      workTypeIds: String(m.workTypeIds ?? m.raw?.workTypeIds ?? '')
+    })).filter((m) => m.id)
+    machineOptionsLoaded = true
+  } catch (e) {
+    machineOptions.value = []
+  }
+}
 const assignTaskOptions = computed(() => {
   const fromSuggestions = pendingTasks.value.map((t) => ({ id: t.farmWorkId, name: t.name || t.farmWorkId }))
   if (fromSuggestions.length) return fromSuggestions
@@ -1226,10 +1258,11 @@ const assignTaskOptions = computed(() => {
 
 function openAssign(mode, presetFarmWorkId) {
   assignMode.value = mode
-  Object.assign(assignForm, { farmWorkId: '', farmWorkIds: [], assigneeId: '', deadline: '', unitPrice: '', remark: '' })
+  Object.assign(assignForm, { farmWorkId: '', farmWorkIds: [], assigneeId: '', machineId: '', deadline: '', unitPrice: '', remark: '' })
   // 从「农田作业管理」行内“派单”跳转过来时，直接预选该条作业需求
   if (presetFarmWorkId) assignForm.farmWorkId = String(presetFarmWorkId)
   assignVisible.value = true
+  loadMachineOptions()
   if (canDispatch.value && !suggestions.value && !suggestionsLoading.value) loadSuggestions()
 }
 
@@ -1241,6 +1274,7 @@ async function submitAssign() {
   if (assignMode.value === 'single' && !assignForm.farmWorkId) return ElMessage.warning('请选择作业需求')
   if (assignMode.value === 'batch' && !assignForm.farmWorkIds.length) return ElMessage.warning('请至少选择一条作业需求')
   if (!assignForm.assigneeId) return ElMessage.warning('请选择机手')
+  if (!assignForm.machineId) return ElMessage.warning('请选择农机（哪台车干活），否则无法确认实际作业设备')
   if (!assignForm.deadline) return ElMessage.warning('请选择截止时间')
   const deadlineTs = parseTime(assignForm.deadline)
   if (deadlineTs === null || deadlineTs <= Date.now()) return ElMessage.warning('截止时间必须晚于当前时间')
@@ -1264,6 +1298,7 @@ async function submitAssign() {
       const res = await dispatchOne({
         farmWorkId: assignForm.farmWorkId,
         assigneeId: assignForm.assigneeId,
+        machineId: assignForm.machineId,
         deadline: assignForm.deadline,
         // 单价可空；填了必须是非负数字
         unitPrice: assignForm.unitPrice === '' ? null : Number(assignForm.unitPrice),

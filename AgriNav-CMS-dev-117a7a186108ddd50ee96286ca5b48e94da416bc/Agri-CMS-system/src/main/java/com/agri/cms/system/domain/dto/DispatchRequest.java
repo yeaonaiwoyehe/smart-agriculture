@@ -28,6 +28,9 @@ public class DispatchRequest {
     /** 派单单价（元/亩，可选）：同一农活派给不同机手可以给不同价，结算按此价 × 核算面积 */
     private BigDecimal unitPrice;
 
+    /** 指定农机 ID（agricultural_machinery.id）：同一机手可能有多台车，必须落到具体设备 */
+    private String machineId;
+
     public String getFarmWorkId() {
         return farmWorkId;
     }
@@ -66,5 +69,13 @@ public class DispatchRequest {
 
     public void setUnitPrice(BigDecimal unitPrice) {
         this.unitPrice = unitPrice;
+    }
+
+    public String getMachineId() {
+        return machineId;
+    }
+
+    public void setMachineId(String machineId) {
+        this.machineId = machineId;
     }
 }
