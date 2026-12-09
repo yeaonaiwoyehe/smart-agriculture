@@ -53,7 +53,8 @@ const STEPS = {
   machine: ['校验用户身份与数据范围', '解析农机查询条件', '查询农机列表 T02', '汇总上架状态（无在线状态接口）'],
   anomaly: ['校验用户身份与数据范围', '解析单据与异常类型', '查询有效轨迹 T06', '生成可追溯的面积说明'],
   settlement: ['校验用户身份与数据范围', '解析结算周期与单据', '查询结算单 T08', '解释金额组成与依据'],
-  todo: ['校验用户身份与数据范围', '汇总跨域待办', '查询复核、截止与结算待确认数据', '生成处置优先级建议']
+  todo: ['校验用户身份与数据范围', '汇总跨域待办', '查询复核、截止与结算待确认数据', '生成处置优先级建议'],
+  operatorTask: ['校验用户身份与数据范围', '识别要查询的机手', '检查本地规则可查范围', '给出替代方案']
 }
 
 function classify(message, context) {
@@ -64,6 +65,11 @@ function classify(message, context) {
   if (/待处理|待办|风险|积压/.test(m)) return 'todo'
   if (/异常|轨迹|超界|研判|停留/.test(m)) return 'anomaly'
   if (/结算|金额|扣减|单价|费用|付款/.test(m)) return 'settlement'
+  // 「某机手的任务」属于按人查任务，本地规则查不到他人数据，必须单独识别：
+  // 否则「农机」二字会把它误判成查农机列表，给出完全无关的答复。
+  if (/(任务|作业单|待办|活儿)/.test(m) && /(机手|农机手|司机|\d{3,4}|[一-龥]{2,3}的任务)/.test(m)) {
+    return 'operatorTask'
+  }
   if (/农机|在线|闲置|作业情况|机手/.test(m)) return 'machine'
   if (/地块|面积|权属|亩|边界/.test(m)) return 'land'
   if (context.key === 'lands' && /这个|该|当前/.test(m)) return 'land'
@@ -108,7 +114,7 @@ export async function runAssistant({ agentId = 'MA-05', message, role = 'admin',
   await mark(0, 'done', 280)
   await mark(1, 'done', 240)
 
-  const handler = { land: runLand, machine: runMachine, anomaly: runAnomaly, settlement: runSettlement, todo: runTodo }[kind]
+  const handler = { land: runLand, machine: runMachine, anomaly: runAnomaly, settlement: runSettlement, todo: runTodo, operatorTask: runOperatorTask }[kind]
   // S14.53C-6E：权限拒绝不当作普通错误上抛，转为明确、可识别的“权限拒绝”回复
   let reply
   try {
@@ -194,6 +200,25 @@ async function runLand({ message, context, tool, mark, steps }) {
   return { content, steps, artifacts: { table, links: [{ text: '打开地块管理', route: '/lands' }] } }
 }
 
+/**
+ * 按人查任务：本地规则拿不到他人的任务数据（只有后端 query_operator_tasks 能查）。
+ * 这里明确说明「需要 AI 接口」，绝不拿农机列表或本人任务糊弄用户。
+ */
+async function runOperatorTask({ message, mark, steps }) {
+  await mark(2, 'done', 200)
+  const matched = /(农机手|机手|司机)\s*(\d{3,4}|[一-龥]{2,3})/.exec(message || '')
+  const who = matched ? matched[0] : '该机手'
+  await mark(3, 'done', 200)
+  return {
+    plainText: true,
+    content:
+      `抱歉，本轮 <b>AI 接口未连通</b>（已降级为本地规则），本地规则只能查询<b>你自己的</b>任务，` +
+      `无法按姓名/编号查询「${who}」的任务。\n\n` +
+      `请稍后重试；接口恢复后可直接问「${who}有什么任务」，我会调用后端按人查询工具作答。`,
+    steps,
+    artifacts: {}
+  }
+}
 async function runMachine({ tool, mark, steps }) {
   // S14.53C-6E：农机接口无片区数据范围（BE-11），仅管理员可经 Agent 查询
   ensureToolAllowed('T02')
