@@ -11,10 +11,6 @@
     </div>
 
     <div class="topbar-right">
-      <span class="scope-pill" :class="`role-${roleMeta.tone}`">
-        <el-icon :size="12"><User /></el-icon>
-        {{ roleMeta.scope }}
-      </span>
       <button class="ai-entry" @click="store.openAssistant('MA-05')">
         <el-icon :size="15"><ChatDotRound /></el-icon>
         AI 助手
@@ -46,7 +42,6 @@
         </div>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item disabled>当前数据范围：{{ roleMeta.scope }}</el-dropdown-item>
             <el-dropdown-item v-if="store.canAccess('system')" command="system">权限与审计</el-dropdown-item>
             <el-dropdown-item command="logout" divided>退出演示登录</el-dropdown-item>
           </el-dropdown-menu>

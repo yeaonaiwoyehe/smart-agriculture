@@ -250,14 +250,14 @@
           <el-form-item label="联系电话" prop="phoneNumber" class="full">
             <el-input v-model="form.phoneNumber" maxlength="11" placeholder="用于农机手联系，11 位手机号" />
           </el-form-item>
-          <el-form-item label="作物" class="full">
+          <el-form-item label="作物" class="full" prop="cropId">
             <el-select
               v-model="form.cropId"
               multiple
               collapse-tags
               collapse-tags-tooltip
               clearable
-              placeholder="可不选，支持多选"
+              placeholder="请选择作物（可多选）"
               style="width: 100%"
               :loading="cropLoading"
               @change="handleFormCropChange"
@@ -265,14 +265,14 @@
               <el-option v-for="c in formCropOptions" :key="String(c.value)" :label="c.label" :value="c.value" />
             </el-select>
           </el-form-item>
-          <el-form-item label="作业类型" class="full">
+          <el-form-item label="作业类型" class="full" prop="workTypeId">
             <el-select
               v-model="form.workTypeId"
               multiple
               collapse-tags
               collapse-tags-tooltip
               clearable
-              :placeholder="form.cropId.length ? '可不选，支持多选' : '请先选择作物'"
+              :placeholder="form.cropId.length ? '请选择作业类型（可多选）' : '请先选择作物'"
               :disabled="!form.cropId.length"
               style="width: 100%"
               :loading="formWorkTypeLoading"
@@ -280,7 +280,7 @@
               <el-option v-for="w in formWorkTypeSelectOptions" :key="String(w.value)" :label="w.label" :value="w.value" />
             </el-select>
           </el-form-item>
-          <el-form-item label="地块" class="full">
+          <el-form-item label="地块" class="full" prop="landPlotId">
             <el-select
               v-model="form.landPlotId"
               multiple
@@ -288,7 +288,7 @@
               collapse-tags-tooltip
               clearable
               filterable
-              placeholder="可不选，支持多选"
+              placeholder="请选择地块（可多选）"
               style="width: 100%"
               :loading="landPlotLoading"
             >
@@ -935,6 +935,10 @@ const PHONE_PATTERN = /^1[3-9]\d{9}$/
 
 const formRules = {
   name: [{ required: true, message: '请输入作业名称', trigger: 'blur' }],
+  // 作物/作业类型/地块改为必选：任务没有这三项，派单和结算都落不了地
+  cropId: [{ required: true, type: 'array', min: 1, message: '请至少选择一个作物', trigger: 'change' }],
+  workTypeId: [{ required: true, type: 'array', min: 1, message: '请至少选择一个作业类型', trigger: 'change' }],
+  landPlotId: [{ required: true, type: 'array', min: 1, message: '请至少选择一块地块', trigger: 'change' }],
   area: [
     { required: true, message: '请输入作业面积', trigger: 'blur' },
     {
@@ -1218,7 +1222,9 @@ async function submitForm() {
       ElMessage.error('缺少作业 ID，无法保存。请关闭弹窗后从列表重新点击「编辑」。')
       return
     }
-    if (!/^\d+$/.test(String(form.id))) {
+    // farm_work.id 是 varchar：历史数据是雪花数字，新建任务是 UUID（如 03e16eaf-4672-...）。
+    // 这里只拦截明显非法的值（空、含空格、路径字符），不能再要求纯数字，否则 UUID 任务永远存不了。
+    if (!/^(?:\d+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/.test(String(form.id).trim())) {
       ElMessage.error(`作业 ID 不合法（${form.id}），无法保存。请关闭弹窗后从列表重新点击「编辑」。`)
       return
     }

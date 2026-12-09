@@ -12,6 +12,8 @@ import com.agri.cms.system.domain.*;
 import com.agri.cms.system.domain.dto.AgriculturalMachineryDTO;
 import com.agri.cms.system.domain.vo.AgriculturalMachineryVO;
 import com.agri.cms.system.service.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.dynamic.datasource.annotation.DSTransactional;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -55,6 +57,9 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     private SysUserServiceImpl userService;
     @Autowired
     private DataScopeService dataScopeService;
+    @Autowired
+    private TrajectoryInfoService trajectoryInfoService;
+    private static final Logger log = LoggerFactory.getLogger(AgriculturalMachineryServiceImpl.class);
     private final int DELETE = 2;
     private static final String BUCKET_NAME = "agricultural-machinery";
 
@@ -503,7 +508,66 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
                 .map(Crop::getCropName)
                 .collect(Collectors.toList()));
 
+        // 作业量统计：按农机联系方式（机手手机号）关联已结束的作业单
+        fillWorkStats(vo, machinery.getPhoneNumber());
+
         return vo;
+    }
+
+    /**
+     * 农机作业量：今日面积 / 效率 / 累计面积。
+     *
+     * 数据来源是 trajectory_info（按 phone_number 关联），口径：
+     * <ul>
+     *   <li>累计面积 = 该手机号下所有已结束作业单（status=1）的核算面积之和；</li>
+     *   <li>今日面积 = 其中 end_time 落在今天的部分；</li>
+     *   <li>效率 = 今日面积 / 今日作业时长（小时），时长为 start_time→end_time 之和。</li>
+     * </ul>
+     * 没有机手手机号或没有作业单时保持 null，页面显示「暂无数据」，不编造。
+     */
+    private void fillWorkStats(AgriculturalMachineryVO vo, String phoneNumber) {
+        if (phoneNumber == null || phoneNumber.isBlank()) {
+            return;
+        }
+        try {
+            List<TrajectoryInfo> orders = trajectoryInfoService.list(
+                    new LambdaQueryWrapper<TrajectoryInfo>()
+                            .eq(TrajectoryInfo::getPhoneNumber, phoneNumber));
+            if (orders.isEmpty()) {
+                return;
+            }
+            boolean working = orders.stream().anyMatch(o -> o.getStatus() != null && o.getStatus() == 0);
+            vo.setWorkStatus(working ? "作业中" : "闲置");
+            java.math.BigDecimal total = java.math.BigDecimal.ZERO;
+            java.math.BigDecimal today = java.math.BigDecimal.ZERO;
+            double todayHours = 0;
+            java.time.LocalDate todayDate = java.time.LocalDate.now();
+            for (TrajectoryInfo order : orders) {
+                // 只统计已结束的作业单；进行中的面积还没核算，不能计入
+                if (order.getStatus() == null || order.getStatus() != 1) {
+                    continue;
+                }
+                if (order.getArea() != null) {
+                    total = total.add(order.getArea());
+                }
+                if (order.getEndTime() != null && order.getEndTime().toLocalDate().equals(todayDate)) {
+                    if (order.getArea() != null) {
+                        today = today.add(order.getArea());
+                    }
+                    if (order.getStartTime() != null) {
+                        todayHours += java.time.Duration.between(order.getStartTime(), order.getEndTime()).toMinutes() / 60.0;
+                    }
+                }
+            }
+            vo.setTotalArea(total);
+            vo.setTodayArea(today);
+            vo.setEfficiency(todayHours > 0
+                    ? today.divide(java.math.BigDecimal.valueOf(todayHours), 2, java.math.RoundingMode.HALF_UP)
+                    : null);
+        } catch (RuntimeException e) {
+            // 统计属于增强展示，失败不影响档案列表
+            log.warn("农机作业量统计失败 phone={}", phoneNumber, e);
+        }
     }
 
     private void updateAgriculturalMachineryLocation(String id, List<AgriculturalMachineryLocation> agriculturalMachineryLocation) {

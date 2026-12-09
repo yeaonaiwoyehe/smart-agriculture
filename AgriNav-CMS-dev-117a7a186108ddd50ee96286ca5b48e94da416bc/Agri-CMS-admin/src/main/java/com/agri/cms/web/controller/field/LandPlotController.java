@@ -130,7 +130,9 @@ public class LandPlotController extends BaseController {
     @PutMapping
     public AjaxResult updateField(
             @RequestParam("landPlot") @NotNull String json,
-            @RequestParam("file") MultipartFile file
+            // 编辑时图片不是必填：只改名称/面积/边界时不必重新上传；
+            // 传了 file 才覆盖 image，没传则保留原图（见 LandPlotServiceImpl.updateLandPlot）
+            @RequestParam(value = "file", required = false) MultipartFile file
     ) {
         LandPlotVO landPlotVO = JSON.to(LandPlotVO.class, json);
         validate(landPlotVO);

@@ -345,10 +345,10 @@
         <el-form-item label="测量方法" required><el-input v-model="landForm.measurementMethod" placeholder="如：无人机测绘 / RTK 打点" /></el-form-item>
         <el-form-item label="所属者" required><el-input v-model="landForm.ownerName" placeholder="权属人姓名" /></el-form-item>
         <el-form-item label="所属者电话" required><el-input v-model="landForm.ownerPhone" maxlength="20" placeholder="联系电话" /></el-form-item>
-        <el-form-item label="地块影像" required>
+        <el-form-item label="地块影像" :required="formMode === 'create'">
           <input ref="formFileInput" type="file" accept="image/*" style="display: none" @change="onPickFormFile" />
           <el-button :icon="Picture" @click="formFileInput?.click()">选择图片</el-button>
-          <span class="hint" style="margin-left: 8px">{{ formFileName || '后端 file 参数必填，不可省略' }}</span>
+          <span class="hint" style="margin-left: 8px">{{ formFileName || (formMode === 'create' ? '新增需上传地块影像' : '不选则保留原图') }}</span>
         </el-form-item>
       </el-form>
       <div class="hint-line">
@@ -600,7 +600,8 @@ function validateLandForm() {
   if (!landForm.measurementMethod.trim()) return '请填写测量方法'
   if (!landForm.ownerName.trim()) return '请填写所属者'
   if (!landForm.ownerPhone.trim()) return '请填写所属者联系电话'
-  if (!formFile.value) return '后端 landPlot 新增/修改接口的 file 参数为必填，请选择地块影像'
+  // 新增必须带影像；编辑可以不带——只改名称/面积/边界时不必重新上传（后端 file 已改为可选）
+  if (formMode.value === 'create' && !formFile.value) return '新增地块需要上传地块影像（后端 file 必填）'
   return ''
 }
 async function submitLandForm() {

@@ -3,6 +3,7 @@ package com.agri.cms.ai.agent;
 import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.system.domain.AgriculturalMachinery;
 import com.agri.cms.system.domain.AgriculturalMachineryLocation;
+import com.agri.cms.ai.agent.mapper.AgentTaskClaimMapper;
 import com.agri.cms.system.domain.FarmWork;
 import com.agri.cms.system.domain.FarmWorkLandPlot;
 import com.agri.cms.system.domain.LandPlot;
@@ -43,6 +44,7 @@ public class DispatchSuggestionService {
             List.of(WorkDispatch.STATUS_DISPATCHED, WorkDispatch.STATUS_ACCEPTED);
 
     private final FarmWorkInfoMapper farmWorkMapper;
+    private final AgentTaskClaimMapper claimMapper;
     private final FarmWorkLandPlotMapper workLandPlotMapper;
     private final LandPlotMapper landPlotMapper;
     private final WorkDispatchMapper dispatchMapper;
@@ -52,6 +54,7 @@ public class DispatchSuggestionService {
     private final DispatchService dispatchService;
 
     public DispatchSuggestionService(FarmWorkInfoMapper farmWorkMapper,
+                                     AgentTaskClaimMapper claimMapper,
                                      FarmWorkLandPlotMapper workLandPlotMapper,
                                      LandPlotMapper landPlotMapper,
                                      WorkDispatchMapper dispatchMapper,
@@ -60,6 +63,7 @@ public class DispatchSuggestionService {
                                      AgriculturalMachineryLocationMapper machineryLocationMapper,
                                      DispatchService dispatchService) {
         this.farmWorkMapper = farmWorkMapper;
+        this.claimMapper = claimMapper;
         this.workLandPlotMapper = workLandPlotMapper;
         this.landPlotMapper = landPlotMapper;
         this.dispatchMapper = dispatchMapper;
@@ -106,6 +110,14 @@ public class DispatchSuggestionService {
                     d -> OPEN_STATUSES.contains(d.getStatus())
                             || WorkDispatch.STATUS_COMPLETED.equals(d.getStatus()));
             if (occupied) {
+                continue;
+            }
+            // 已被机手认领（含派单写入的认领记录）的任务不再进入"待派"列表，
+            // 否则会出现"任务已经在跑还能再派一次"的错觉
+            Long claimedCount = claimMapper.selectCount(new LambdaQueryWrapper<AgentTaskClaim>()
+                    .eq(AgentTaskClaim::getFarmWorkId, work.getId())
+                    .eq(AgentTaskClaim::getStatus, "CLAIMED"));
+            if (claimedCount != null && claimedCount > 0) {
                 continue;
             }
             String historyNote = buildHistoryNote(workDispatches);

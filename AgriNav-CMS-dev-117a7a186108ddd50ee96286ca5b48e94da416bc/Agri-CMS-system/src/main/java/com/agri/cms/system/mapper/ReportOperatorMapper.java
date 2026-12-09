@@ -19,7 +19,9 @@ public interface ReportOperatorMapper {
                      WHERE x.del_flag = '0' AND x.phonenumber = u.phonenumber) AS phone_matches
             FROM sys_user u WHERE u.del_flag = '0' AND (
                 <if test="!ids.isEmpty()">
-                    u.user_id IN
+                    <!-- PostgreSQL：user_id 是 bigint，ids 是字符串参数，不显式转型会报
+                         "operator does not exist: bigint = character varying" -->
+                    CAST(u.user_id AS VARCHAR) IN
                     <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
                 </if>
                 <if test="!phones.isEmpty()">

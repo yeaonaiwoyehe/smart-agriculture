@@ -64,7 +64,6 @@
         <div class="role-avatar">{{ roleMeta.user.slice(0, 1) }}</div>
         <div class="role-info">
           <div class="role-name">{{ roleMeta.user }} · {{ roleMeta.short }}</div>
-          <div class="role-scope">数据范围 · {{ roleMeta.scope }}</div>
         </div>
       </div>
     </div>
