@@ -53,9 +53,10 @@ SELECT setval(pg_get_serial_sequence('sys_user','user_id'),
 
 MySQL 容器 `agrinav-mysql` 数据卷仍保留，未删除。回滚步骤：
 
-1. 恢复旧 jar：`cp app.jar.bak-<时间戳>-before-single-db app.jar`
-2. 恢复旧 `docker-compose.yml`（把 `depends_on` 与 `MYSQL_*` 环境变量加回）
-3. `docker compose build cms && docker compose up -d cms`
+1. 取回带 mysql 服务的历史 compose：`git show 3e23ae8:deploy/docker-compose.yml > docker-compose.rollback.yml`
+2. 恢复旧 jar：`cp app.jar.bak-<时间戳>-before-single-db app.jar`
+3. 恢复旧 `.env`（`MYSQL_*` 必需，否则 mysql 会用空密码启动）
+4. `docker compose -f docker-compose.rollback.yml up -d mysql && docker compose -f docker-compose.rollback.yml build cms && docker compose -f docker-compose.rollback.yml up -d cms`
 
 确认稳定后可执行 `docker compose stop mysql` 并清理 `deploy/.env` 中的 `MYSQL_*`。
 

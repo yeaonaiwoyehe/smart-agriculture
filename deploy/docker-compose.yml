@@ -5,33 +5,14 @@
 # ============================================================
 services:
 
-  # ---------------- MySQL：若依系统库 ----------------
-  mysql:
-    image: mysql:8.0
-    container_name: agrinav-mysql
-    restart: unless-stopped
-    command:
-      --character-set-server=utf8mb4
-      --collation-server=utf8mb4_general_ci
-      --innodb-buffer-pool-size=256M
-      --max-connections=120
-    environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${MYSQL_DB}
-    volumes:
-      - mysql-data:/var/lib/mysql
-    networks:
-      - agrinav
-    expose:
-      - "3306"
-    ports:
-      # 暴露公网，团队本地直连（root 强密码）
-      - "3306:3306"
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD}"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+  # ---------------- MySQL：已下线（保留数据卷用于回滚） ----------------
+  # 2026-12-09 起系统只用 PostgreSQL 单库，若依系统表已并入 PG，MySQL 不再参与运行。
+  # 服务定义已移除，避免误用空密码启动；数据卷 mysql-data 仍然保留（未删除）。
+  # 需要回滚时（含旧 jar）：
+  #   git show <单库改造之前提交>:deploy/docker-compose.yml > docker-compose.rollback.yml
+  #   docker compose -f docker-compose.rollback.yml up -d mysql
+  # 确认不再需要后彻底清理：
+  #   docker volume rm deploy_mysql-data
 
   # ---------------- PostgreSQL/PostGIS：农业业务库 ----------------
   postgres:
