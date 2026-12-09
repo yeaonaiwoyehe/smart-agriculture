@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import TaskCard from '@/components/TaskCard.vue'
 import AppTabBar from '@/components/AppTabBar.vue'
@@ -35,6 +35,14 @@ const tabs: Array<{ scope: string; label: string; filter: TaskFilter }> = [
   { scope: 'timeout', label: '已超时', filter: 'timeout' }
 ]
 const scope = ref('today')
+
+// 支持从首页统计卡片直接打开指定分类，例如 /pages/task/index?tab=pending
+onLoad((options: any) => {
+  const tab = options?.tab
+  if (tab && tabs.some((t) => t.scope === tab)) {
+    scope.value = String(tab)
+  }
+})
 
 const plots = ref<Plot[]>([])
 const plotLoading = ref(false)
