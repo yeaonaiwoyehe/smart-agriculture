@@ -6,6 +6,65 @@
 
 const BASE = (import.meta.env.VITE_APP_BASE_API || '/dev-api').trim().replace(/\/$/, '')
 
+/* ============================================================================
+ * UTC 时间统一转本地
+ * ----------------------------------------------------------------------------
+ * 现状：后端容器与 PostgreSQL 都跑在 UTC（/etc/localtime -> Etc/UTC），
+ * JVM 用 LocalDateTime.now() 写入，序列化出来是 "2026-12-09T12:50:43"（不带时区）。
+ * 前端 new Date() 会把它当成本地时间，导致页面上的时间比实际早 8 小时。
+ *
+ * 处理：在响应落地前，把「字段名以 time / date 结尾」且形如 YYYY-MM-DD HH:mm:ss 的
+ * 字符串按 UTC 解析，再格式化成本地时间。
+ * 只改结构化时间字段，不碰正文（回答里出现的日期是业务口径，不应偏移）。
+ * 已带时区（Z / +08:00）的值不匹配该正则，天然不会被重复转换。
+ * ==========================================================================*/
+const UTC_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?$/
+const TIME_KEY_RE = /(time|date)$/i
+const MAX_DEPTH = 10
+
+function pad2(n) {
+  return n < 10 ? '0' + n : String(n)
+}
+
+/** UTC 时间串 → 本地 "YYYY-MM-DD HH:mm:ss" */
+function utcTextToLocal(match) {
+  const millis = match[7] ? Number((match[7] + '000').slice(0, 3)) : 0
+  const instant = Date.UTC(
+    Number(match[1]), Number(match[2]) - 1, Number(match[3]),
+    Number(match[4]), Number(match[5]), Number(match[6]), millis
+  )
+  const d = new Date(instant)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
+    + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+}
+
+function normalizeUtcTimes(node, depth = 0) {
+  if (node === null || node === undefined || depth > MAX_DEPTH) return node
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i += 1) {
+      node[i] = normalizeUtcTimes(node[i], depth + 1)
+    }
+    return node
+  }
+  if (typeof node === 'object') {
+    const keys = Object.keys(node)
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i]
+      const value = node[key]
+      if (typeof value === 'string' && TIME_KEY_RE.test(key)) {
+        const matched = UTC_DATE_RE.exec(value)
+        if (matched) {
+          node[key] = utcTextToLocal(matched)
+          continue
+        }
+      }
+      node[key] = normalizeUtcTimes(value, depth + 1)
+    }
+    return node
+  }
+  return node
+}
+
 const TOKEN_KEY = 'Admin-Token'
 
 // Token 存 sessionStorage：关闭浏览器窗口/标签页后自动失效，
@@ -170,6 +229,9 @@ async function request({ url, method = 'GET', params, data, headers = {}, respon
   }
 
   const payload = await readJson(res)
+  // 后端容器与数据库均为 UTC，接口返回的时间串不带时区；统一按 UTC 解析后转本地显示，
+  // 否则页面上的时间会比实际早 8 小时（会话列表曾因此显示 12:50 而实际是 20:50）。
+  normalizeUtcTimes(payload)
   if (rawJson && Array.isArray(payload)) return payload
   const jsonObject = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null
   if (!jsonObject) {
