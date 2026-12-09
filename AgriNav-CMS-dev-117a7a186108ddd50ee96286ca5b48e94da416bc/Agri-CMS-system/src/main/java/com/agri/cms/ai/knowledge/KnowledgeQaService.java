@@ -1,6 +1,7 @@
 package com.agri.cms.ai.knowledge;
 
 import com.agri.cms.ai.client.LlmClient;
+import com.agri.cms.ai.knowledge.trace.KnowledgeTraceService;
 import com.agri.cms.ai.learning.LearningCollectService;
 import com.agri.cms.common.utils.SecurityUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -52,28 +53,39 @@ public class KnowledgeQaService {
     private final KnowledgeRetrievalService retrievalService;
     private final LlmClient llmClient;
     private final LearningCollectService learningCollectService;
+    private final KnowledgeTraceService traceService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public KnowledgeQaService(KnowledgeRetrievalService retrievalService,
                               LlmClient llmClient,
-                              LearningCollectService learningCollectService) {
+                              LearningCollectService learningCollectService,
+                              KnowledgeTraceService traceService) {
         this.retrievalService = retrievalService;
         this.llmClient = llmClient;
         this.learningCollectService = learningCollectService;
+        this.traceService = traceService;
     }
 
     /**
      * 基于知识库回答问题。
+     *
+     * 无论命中、未命中、模型判定不可答还是异常，都会在 finally 里落一条检索追溯
+     * （切片段 ID、文档编号、分数、名次、被丢弃切片），失败不影响问答返回。
      *
      * @param question 用户问题
      * @return 知识问答结果，带来源标注；未命中或异常时为兜底结果
      */
     public KnowledgeAnswer answer(String question) {
         log.info("[A-08] 知识问答：{}", question);
+        long start = System.currentTimeMillis();
+        KnowledgeRetrievalResult retrieval = KnowledgeRetrievalResult.empty();
+        AnswerState state = new AnswerState();
         try {
-            List<KnowledgeDocument> docs = retrievalService.retrieve(question);
+            retrieval = retrievalService.retrieveWithTrace(question);
+            List<KnowledgeDocument> docs = retrieval.documents();
             if (docs.isEmpty()) {
-                // 零词项命中：直接收集并兜底
+                // 零词项命中，或命中切片全部低于相关性阈值：直接收集并兜底
+                state.answerable = 0;
                 collectUnanswered(question);
                 return new KnowledgeAnswer(FALLBACK_TEXT, List.of(), true);
             }
@@ -95,16 +107,22 @@ public class KnowledgeQaService {
 
             if (!answerable || answerText == null || answerText.isBlank()) {
                 // 模型判定资料不足以回答：收集到自学习表并兜底
+                state.answerable = 0;
                 collectUnanswered(question);
                 return new KnowledgeAnswer(FALLBACK_TEXT, List.of(), true);
             }
 
+            state.answerable = 1;
             return new KnowledgeAnswer(answerText, buildSources(docs), true);
         } catch (Exception e) {
             log.error("[A-08] 知识问答处理失败", e);
             return new KnowledgeAnswer(
                     "抱歉，知识问答服务暂时不可用，请稍后再试，或联系人工客服。",
                     List.of(), false);
+        } finally {
+            traceService.record(question, retrieval, state.answerable,
+                    retrieval.documents().isEmpty() ? List.of() : buildSources(retrieval.documents()),
+                    System.currentTimeMillis() - start);
         }
     }
 
@@ -170,5 +188,15 @@ public class KnowledgeQaService {
             throw new IllegalStateException("大模型输出中未找到 JSON 对象");
         }
         return text.substring(firstBrace, lastBrace + 1);
+    }
+
+    /**
+     * 可变的判定状态容器：finally 里需要读到模型给出的 answerable 结论，
+     * 局部变量无法跨 try/catch/finally 传递，因此用一个小持有器。
+     */
+    private static final class AnswerState {
+
+        /** 1=可答，0=不可答，null=未走到判定（模型异常或输出无法解析） */
+        private Integer answerable;
     }
 }

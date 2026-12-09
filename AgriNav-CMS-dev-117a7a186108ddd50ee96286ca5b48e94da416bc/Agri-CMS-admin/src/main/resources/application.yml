@@ -116,3 +116,23 @@ debezium:
     sync-mysql.ry-vue.sys_change_log: com.agri.cms.system.domain.ChangeLog
     sync-mysql.ry-vue.sys_notification: com.agri.cms.common.core.domain.model.Notification
 #    "sync-pg-landPlot": "com.agri.cms.system.domain.landPlot"
+
+# 知识库检索参数（A-08 RAG），各环境共用，可用环境变量按需覆盖
+# 调整后无需改代码重新打包；修改生效需重启服务
+knowledge:
+  retrieval:
+    # 最终返回给问答环节的切片数量
+    top-k: ${KNOWLEDGE_TOP_K:4}
+    # 单次请求允许的 topK 上限，防止调用方放大模型调用成本
+    max-top-k: ${KNOWLEDGE_MAX_TOP_K:20}
+    # 每个 BM25 查询各自召回的候选数
+    per-query-size: ${KNOWLEDGE_PER_QUERY_SIZE:10}
+    # 向量 kNN 召回的候选数
+    vector-size: ${KNOWLEDGE_VECTOR_SIZE:10}
+    # RRF 平滑常数，经验值 60
+    rrf-k: ${KNOWLEDGE_RRF_K:60}
+    # 送入重排模型的候选数量
+    rerank-candidates: ${KNOWLEDGE_RERANK_CANDIDATES:10}
+    # 重排相关性阈值：低于该分数判为不相关并丢弃，全部丢弃时按"知识库未命中"兜底；0 表示不过滤
+    min-rerank-score: ${KNOWLEDGE_MIN_RERANK_SCORE:0.1}
+

@@ -6,7 +6,7 @@
 >
 > 状态定义：A=已完整接入；B=已接入不完整；C=未接入；D=契约不匹配；E=安全/业务阻塞；F=范围外排除；G=前端调用后端不存在（在阻塞清单中单列，不在本表）；H=接入但结果错误（待浏览器验证）。
 
-> 合计：344 个接口（69 个 Controller）。状态分布：A=87，B=4，C=191，E=17，F=45
+> 合计：345 个接口（69 个 Controller）。状态分布：A=87，B=4，C=192，E=17，F=45
 
 
 ## AI智能体（27 个）
@@ -26,6 +26,7 @@
 | E011 | KnowledgeBaseController | GET | `/knowledge/list` | public AjaxResult list() throws Exception | AjaxResult | 登录即可 | 否 | getKnowledge, remoteKnowledgeList | views/agent/KnowledgeBase.vue | A | - | - |
 | E012 | KnowledgeBaseController | GET | `/knowledge/search` | public AjaxResult search(@RequestParam String question, @RequestParam(defaultValue = "4") Integer topK) | AjaxResult | 登录即可 | 否 | remoteKnowledgeSearch, searchKnowledge | views/agent/KnowledgeBase.vue | A | - | - |
 | E013 | KnowledgeBaseController | GET | `/knowledge/ask` | public AjaxResult ask(@RequestParam String question) | AjaxResult | @ss.hasRole('admin | 否 | remoteKnowledgeAsk | - | C | 前端已有 API 封装（remoteKnowledgeAsk）但无页面调用 | 列入待接入清单，按模块排期 |
+| E345 | KnowledgeBaseController | GET | `/knowledge/trace` | public AjaxResult trace(@RequestParam(defaultValue = "20") Integer limit, @RequestParam(required = false) Integer onlyMiss) | AjaxResult | @ss.hasRole('admin | 否 | - | - | C | 2026-12 新增：知识问答切片级追溯查询（命中切片/分数/阈值丢弃），前端暂无封装与页面 | 列入待接入清单，按模块排期 |
 | E014 | KnowledgeBaseController | GET | `/knowledge/faq/list` | public AjaxResult faqList() throws Exception | AjaxResult | @ss.hasRole('admin | 否 | getKnowledgeFaqs, remoteKnowledgeFaqList | views/agent/KnowledgeBase.vue | A | - | - |
 | E015 | KnowledgeBaseController | POST | `/knowledge/faq/rebuild` | public AjaxResult faqRebuild() throws Exception | AjaxResult | @ss.hasRole('admin | 是(写) | remoteKnowledgeFaqRebuild | - | C | 前端已有 API 封装（remoteKnowledgeFaqRebuild）但无页面调用 | 列入待接入清单，按模块排期 |
 | E016 | KnowledgeBaseController | POST | `/knowledge/rebuild` | public AjaxResult rebuild() throws Exception | AjaxResult | 登录即可 | 是(写) | remoteKnowledgeRebuild | - | E | 同类接口 /faq/rebuild 有 admin 注解，此处缺失，权限不一致 | 后端先补权限/归属校验或改为 POST；前端暂缓接入 |
@@ -34,10 +35,10 @@
 | E019 | LearningController | POST | `/learning/approve/{id}` | }" | AjaxResult | @ss.hasRole('admin | 是(写) | - | - | C | 后端存在，前端无封装、无页面调用 | 列入待接入清单，按模块排期 |
 | E020 | LearningController | POST | `/learning/reject/{id}` | }" | AjaxResult | 登录即可 | 是(写) | - | - | E | 同类 approve/draft 有 admin 注解，此处缺失，权限不一致 | 后端先补权限/归属校验或改为 POST；前端暂缓接入 |
 | E021 | PermissionAuditController | GET | `/permission/audit` | jaxResult audit() | AjaxResult | @ss.hasRole('admin | 否 | getPermissionAudit, getPermissionAuditSnapshot | views/system/SystemManage.vue | A | - | - |
-| E339 | LlmTestController | GET | `/llm/chat` | public AjaxResult chat(@RequestParam String message) | AjaxResult | 登录即可 | 否 | getLlmChat | - | F | LLM 调试接口（/llm/*），开发调试用途 | - |
-| E340 | LlmTestController | GET | `/llm/agent` | public AjaxResult agent(@RequestParam String agent, @RequestParam String message) | AjaxResult | 登录即可 | 否 | getLlmAgent | - | F | LLM 调试接口（/llm/*），开发调试用途 | - |
+| E339 | LlmTestController | GET | `/llm/chat` | public AjaxResult chat(@RequestParam String message) | AjaxResult | @ss.hasRole('admin | 否 | getLlmChat | - | F | LLM 调试接口；2026-12 安全加固：收敛为管理员可用，并接入安全边界与农业范围守卫 | - |
+| E340 | LlmTestController | GET | `/llm/agent` | public AjaxResult agent(@RequestParam String agent, @RequestParam String message) | AjaxResult | @ss.hasRole('admin | 否 | getLlmAgent | - | F | LLM 调试接口；2026-12 安全加固：收敛为管理员可用，调用前过安全边界 | - |
 | E341 | LlmTestController | GET | `/llm/intent` | public AjaxResult intent(@RequestParam String message, @RequestParam(required = false) String side) | AjaxResult | 登录即可 | 否 | getLlmIntent | - | F | LLM 调试接口（/llm/*），开发调试用途 | - |
-| E342 | LlmTestController | GET | `/llm/tool` | public AjaxResult tool(@RequestParam String message, @RequestParam(required = false) String systemPrompt) | AjaxResult | 登录即可 | 否 | getLlmTool | - | F | LLM 调试接口（/llm/*），开发调试用途 | - |
+| E342 | LlmTestController | GET | `/llm/tool` | public AjaxResult tool(@RequestParam String message) | AjaxResult | @ss.hasRole('admin | 否 | getLlmTool | - | F | LLM 调试接口；2026-12 安全加固：移除客户端 systemPrompt 参数，固定服务端提示词，并收敛为管理员可用 | - |
 | E343 | LlmTestController | GET | `/llm/tool/confirm` | public AjaxResult toolConfirm(@RequestParam String token) | AjaxResult | 登录即可 | 否 | getLlmToolConfirm | - | F | LLM 调试接口（/llm/*），开发调试用途 | - |
 | E344 | LlmTestController | GET | `/llm/route` | public AjaxResult route(@RequestParam String message, @RequestParam(required = false) String side, @RequestParam(require | AjaxResult | 登录即可 | 是(GET写!) | getLlmRoute, remoteLlmRoute, routeQuestion | components/AgentChat.vue | E | GET 写副作用：每次调用新建/续写会话记录；已被 AgentChat.vue 使用，归属鉴权未确认 | 后端先补权限/归属校验或改为 POST；前端暂缓接入 |
 
