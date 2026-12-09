@@ -186,11 +186,26 @@ export interface StartWorkConfirmDetail {
   widthDefault?: number
 }
 
+/** 助手回复中的候选任务（多任务开工前由用户点选） */
+export interface WorkPickOption {
+  farmWorkId: string
+  workName?: string
+  workTypeName?: string
+  plotName?: string
+  plotAddress?: string
+  area?: number
+  unitPrice?: number
+  estimatedAmount?: number
+  deadline?: string
+}
+
 export interface AgentMessage {
   id: string
   role: AgentRole
   text: string
   time: number
+  /** 多任务开工时的候选任务卡片 */
+  pick?: WorkPickOption[]
   toolCall?: {
     name: string
     label: string

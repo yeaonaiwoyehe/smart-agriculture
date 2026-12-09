@@ -8,7 +8,7 @@ import { fetchTaskDetail } from '@/api/task'
 import { useTaskStore } from '@/stores/task'
 import { useWorkStore } from '@/stores/work'
 import { TASK_STATUS_TEXT } from '@/utils/constants'
-import { formatArea, formatMoney, formatTime, relativeTime } from '@/utils/format'
+import { formatArea, formatDate, formatMoney } from '@/utils/format'
 import { confirmAction, askWorkStartOptions, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import { showDialog } from '@/utils/dialog'
 import SfDialog from '@/components/SfDialog.vue'
@@ -263,7 +263,7 @@ function askAgent() {
           </view>
           <view class="info-row">
             <text>作业截止</text>
-            <text>{{ formatTime(task.deadline) }}</text>
+            <text>{{ formatDate(task.deadline) }}</text>
           </view>
           <view class="info-row">
             <text>任务编号</text>
@@ -275,7 +275,7 @@ function askAgent() {
           </view>
           <view class="info-row">
             <text>派单时间</text>
-            <text>{{ relativeTime(task.publishTime) }}</text>
+            <text>{{ formatDate(task.publishTime) }}</text>
           </view>
           <view v-if="task.claimedAt" class="info-row">
             <text>接收时间</text>

@@ -9,6 +9,7 @@ import com.agri.cms.common.utils.bean.BeanUtils;
 import com.agri.cms.system.domain.*;
 import com.agri.cms.system.domain.dto.FarmWorkDTO;
 import com.agri.cms.system.domain.vo.FarmWorkVO;
+import com.agri.cms.system.mapper.WorkDispatchMapper;
 import com.agri.cms.system.service.*;
 import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.dynamic.datasource.annotation.DSTransactional;
@@ -50,6 +51,8 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     private SysUserServiceImpl userService;
     @Autowired
     private DataScopeService dataScopeService;
+    @Autowired
+    private WorkDispatchMapper workDispatchMapper;
     private static final int DELETE = 2;
 
     @Override
@@ -261,10 +264,25 @@ public class FarmWorkServiceImpl implements FarmWorkService {
             }
             return;
         }
-        // 机手：平台发布的可认领任务（status=0）+ 自己发布的任务（若有权限发布）
-        wrapper.and(w -> w.eq(FarmWork::getStatus, Constants.AVAILABLE)
-                .or()
-                .eq(FarmWork::getCreateBy, userId));
+        // 机手：平台发布的可认领任务（status=0）+ 自己发布的 + 已派给我的农活（含已接收/作业中）
+        // 若不包含已派单农活，App 端派单任务会查不到农活，导致作业类型、面积、单价全部丢失
+        List<String> dispatchedWorkIds = workDispatchMapper.selectList(
+                        new LambdaQueryWrapper<WorkDispatch>()
+                                .eq(WorkDispatch::getAssigneeId, userId)
+                                .in(WorkDispatch::getStatus, "DISPATCHED", "ACCEPTED"))
+                .stream()
+                .map(WorkDispatch::getFarmWorkId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        wrapper.and(w -> {
+            w.eq(FarmWork::getStatus, Constants.AVAILABLE)
+                    .or()
+                    .eq(FarmWork::getCreateBy, userId);
+            if (!dispatchedWorkIds.isEmpty()) {
+                w.or().in(FarmWork::getId, dispatchedWorkIds);
+            }
+        });
     }
 
     /**

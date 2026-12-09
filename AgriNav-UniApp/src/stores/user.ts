@@ -30,7 +30,11 @@ export const useUserStore = defineStore('user', {
   }),
   getters: {
     isLoggedIn: (state) => !!state.token,
-    displayName: (state) => state.profile?.nickName || '机手',
+    displayName: (state) => {
+      const nick = state.profile?.nickName || '机手'
+      // 历史账号昵称是「智航xxxx」，统一显示为「农机手xxxx」
+      return nick.replace(/^智航/, '农机手')
+    },
     phone: (state) => state.profile?.phoneNumber || ''
   },
   actions: {

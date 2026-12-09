@@ -2,7 +2,8 @@ import type {
   AgentCard,
   AgentMessage,
   AgentSession,
-  StartWorkConfirmDetail
+  StartWorkConfirmDetail,
+  WorkPickOption
 } from '@/types'
 import { isMockEnabled } from '@/config'
 import * as mockAgent from '@/mock/agent'
@@ -36,6 +37,8 @@ export interface AgentReply {
   text: string
   card?: AgentCard
   confirm?: AgentConfirm
+  /** 多任务开工时的候选任务，App 端渲染成可选卡片 */
+  pick?: WorkPickOption[]
   link?: string
   /** 数据来源标注，如「数据来源：业务系统（工具：query_today_tasks）」 */
   source?: string
@@ -97,6 +100,17 @@ function mapRouteAnswer(data: any): AgentReply {
   const tool = toolName
     ? { name: toolName, label: label || toolName, params: {} as Record<string, any> }
     : undefined
+
+  // 多任务开工：后端下发候选任务，前端渲染成可选卡片
+  if (data?.confirmDetail?.type === 'select_work') {
+    return {
+      tool,
+      text: normalizeAnswer(String(data?.answer || '')) || '请选择要开始的任务：',
+      pick: (data.confirmDetail.options || []) as WorkPickOption[],
+      source,
+      conversationId
+    }
+  }
 
   if (status === 'NEED_CONFIRM') {
     const answerText = normalizeAnswer(String(data?.answer || ''))
@@ -166,6 +180,22 @@ export async function askAgent(text: string, opts: AskAgentOptions = {}): Promis
     timeout: 90000
   })
   return mapRouteAnswer(res.data)
+}
+
+/**
+ * 在助手内点选任务后，预生成开工确认卡片（含默认幅宽），
+ * 用户调整幅宽并确认后才真正开工。
+ */
+export async function prepareAgentStartWork(
+  farmWorkId: string,
+  widthCm = 200
+): Promise<AgentReply> {
+  const res = await request<any>({
+    url: '/llm/work/start/prepare',
+    method: 'POST',
+    data: { farmWorkId, widthCm }
+  })
+  return mapRouteAnswer(res.data || res)
 }
 
 /**
