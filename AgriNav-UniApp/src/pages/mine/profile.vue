@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
+import { fetchTeams, updateProfileDept, type TeamOption } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import { maskPhone } from '@/utils/format'
 import { go, goBack } from '@/utils/nav'
@@ -12,11 +13,21 @@ const nickName = ref('')
 const phone = ref('')
 const deptName = ref('')
 const saving = ref(false)
+const teams = ref<TeamOption[]>([])
+const switching = ref(false)
+
+const teamNames = computed(() => teams.value.map((t) => t.deptName))
+const pickerIndex = computed(() => {
+  const idx = teams.value.findIndex((t) => t.deptId === user.profile?.deptId)
+  return idx
+})
 
 const avatarText = computed(() => (nickName.value || user.displayName || '机').slice(0, 1))
 
 onLoad(async () => {
   bind()
+  // 作业队下拉数据来自后端部门表（公司下启用的片区）
+  void loadTeams()
   // 本地缓存可能是此前版本写入的空手机号，进入资料页时以服务端为准重新拉取
   if (!user.profile || !user.profile.phoneNumber) {
     try {
@@ -26,6 +37,35 @@ onLoad(async () => {
     }
   }
 })
+
+async function loadTeams() {
+  try {
+    teams.value = await fetchTeams()
+  } catch (e) {
+    // 拉取失败不阻塞资料页，保持只读展示当前值
+    teams.value = []
+  }
+}
+
+async function onTeamChange(e: any) {
+  const idx = Number(e?.detail?.value ?? -1)
+  const team = teams.value[idx]
+  if (!team || switching.value) return
+  switching.value = true
+  showLoading('切换中')
+  try {
+    await updateProfileDept(team.deptId)
+    // 重新拉取资料，让 mine 首页和本页的队组展示同步更新
+    await user.loadProfile()
+    hideLoading()
+    toast('已切换到' + team.deptName, 'success')
+  } catch (err) {
+    hideLoading()
+    toast(errorMessage(err, '切换作业队失败'))
+  } finally {
+    switching.value = false
+  }
+}
 
 watch(
   () => user.profile,
@@ -119,8 +159,19 @@ function changePhoneTip() {
         </view>
 
         <view class="field">
-          <view class="field-label"><text>所属作业队</text></view>
-          <view class="readonly"><text>{{ deptName || '未分配' }}</text></view>
+          <view class="field-label"><text>所属作业队</text><text class="tiny muted">点击选择</text></view>
+          <picker
+            mode="selector"
+            :range="teamNames"
+            :value="pickerIndex"
+            :disabled="!teamNames.length || switching"
+            @change="onTeamChange"
+          >
+            <view class="readonly">
+              <text>{{ deptName || '未分配 · 点击选择作业队' }}</text>
+              <SfIcon name="chevron" :size="30" color="#8d9c91" />
+            </view>
+          </picker>
         </view>
 
         <view class="field">

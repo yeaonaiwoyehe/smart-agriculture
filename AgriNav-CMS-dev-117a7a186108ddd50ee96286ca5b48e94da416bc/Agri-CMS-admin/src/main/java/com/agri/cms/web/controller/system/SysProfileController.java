@@ -3,8 +3,10 @@ package com.agri.cms.web.controller.system;
 import cn.hutool.core.util.PhoneUtil;
 import com.agri.cms.common.annotation.Log;
 import com.agri.cms.common.constant.Constants;
+import com.agri.cms.common.constant.UserConstants;
 import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
+import com.agri.cms.common.core.domain.entity.SysDept;
 import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.common.core.domain.model.LoginUser;
 import com.agri.cms.common.core.redis.RedisCache;
@@ -15,6 +17,7 @@ import com.agri.cms.common.utils.file.FileUploadUtils;
 import com.agri.cms.framework.web.service.ImageCaptchaService;
 import com.agri.cms.framework.web.service.SysLoginService;
 import com.agri.cms.framework.web.service.TokenService;
+import com.agri.cms.system.mapper.SysDeptMapper;
 import com.agri.cms.system.service.ISysUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,6 +27,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -50,6 +56,9 @@ public class SysProfileController extends BaseController {
 
     @Resource
     private RedisCache redisCache;
+
+    @Autowired
+    private SysDeptMapper deptMapper;
 
 
     /**
@@ -105,6 +114,61 @@ public class SysProfileController extends BaseController {
         return error("修改个人信息异常，请联系管理员");
     }
 
+
+    /**
+     * App 资料页「所属作业队」下拉数据：
+     * 公司（田界智航农业公司，deptId=200）下启用的片区/作业队列表。
+     * 直接走 mapper 查询、不经 @DataScope 切面，保证机手也能拉到全量队组。
+     */
+    @GetMapping("/teams")
+    @Operation(summary = "获取可选作业队列表")
+    public AjaxResult teams() {
+        SysDept query = new SysDept();
+        query.setParentId(200L);
+        query.setStatus(UserConstants.NORMAL);
+        List<SysDept> depts = deptMapper.selectDeptList(query);
+        List<Map<String, Object>> options = new ArrayList<>();
+        for (SysDept dept : depts) {
+            Map<String, Object> item = new HashMap<>();
+            item.put("deptId", dept.getDeptId());
+            item.put("deptName", dept.getDeptName());
+            options.add(item);
+        }
+        return success(options);
+    }
+
+    /**
+     * 更新本人所属作业队
+     */
+    @Log(title = "个人信息", businessType = BusinessType.UPDATE)
+    @Operation(summary = "更新所属作业队")
+    @PutMapping("/dept")
+    public AjaxResult updateDept(@RequestBody Map<String, Object> body) {
+        Object raw = body.get("deptId");
+        if (raw == null) {
+            return error("请选择作业队");
+        }
+        Long deptId;
+        try {
+            deptId = Long.valueOf(String.valueOf(raw));
+        } catch (NumberFormatException e) {
+            return error("作业队参数不正确");
+        }
+        SysDept dept = deptMapper.selectDeptById(deptId);
+        if (dept == null || !"0".equals(dept.getStatus())) {
+            return error("作业队不存在或已停用");
+        }
+        LoginUser loginUser = getLoginUser();
+        SysUser currentUser = loginUser.getUser();
+        currentUser.setDeptId(deptId);
+        currentUser.setDept(dept);
+        if (userService.updateUserProfile(currentUser) > 0) {
+            // 同步缓存登录用户，保证 /getInfo 立即返回新队组
+            tokenService.setLoginUser(loginUser);
+            return success();
+        }
+        return error("修改作业队异常，请联系管理员");
+    }
 
     /**
      * 重置密码

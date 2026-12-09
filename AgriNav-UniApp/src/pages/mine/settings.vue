@@ -97,17 +97,6 @@ async function checkGps() {
       <view class="card list-card">
         <view class="list-item">
           <view class="ico-box">
-            <SfIcon name="spark" :size="36" color="#14513d" />
-          </view>
-          <view class="grow">
-            <text class="list-title">使用演示数据</text>
-            <text class="list-desc">关闭后将请求真实后端接口</text>
-          </view>
-          <switch :checked="app.mockEnabled" color="#1c6a4f" @change="toggleMock" />
-        </view>
-
-        <view class="list-item">
-          <view class="ico-box">
             <SfIcon name="wifi" :size="36" color="#14513d" />
           </view>
           <view class="grow">
@@ -147,16 +136,6 @@ async function checkGps() {
         <text class="section-title">数据维护</text>
       </view>
       <view class="card list-card">
-        <view class="list-item" @tap="handleReset">
-          <view class="ico-box">
-            <SfIcon name="trash" :size="36" color="#14513d" />
-          </view>
-          <view class="grow">
-            <text class="list-title">重置演示数据</text>
-            <text class="list-desc">恢复任务、结算、消息初始状态</text>
-          </view>
-          <SfIcon name="chevron" :size="30" color="#8d9c91" />
-        </view>
         <view class="list-item" @tap="handleClear">
           <view class="ico-box">
             <SfIcon name="logout" :size="36" color="#14513d" />
@@ -176,14 +155,7 @@ async function checkGps() {
       </view>
       <view class="card" style="padding: 8rpx 30rpx">
         <view class="info-row"><text>版本</text><text>v1.0.0</text></view>
-        <view class="info-row"><text>技术栈</text><text>uni-app + Vue3 + TS + Pinia</text></view>
-        <view class="info-row"><text>当前模式</text><text>{{ app.mockEnabled ? '演示数据' : '真实后端' }}</text></view>
       </view>
-    </view>
-
-    <view class="notice" style="margin: 28rpx 36rpx 48rpx">
-      <SfIcon name="shield" :size="28" color="#6a7b70" />
-      <text>演示模式与真实模式严格隔离：演示数据不会上传服务器，真实请求也不会回落到演示数据。</text>
     </view>
     <SfDialog />
   </view>

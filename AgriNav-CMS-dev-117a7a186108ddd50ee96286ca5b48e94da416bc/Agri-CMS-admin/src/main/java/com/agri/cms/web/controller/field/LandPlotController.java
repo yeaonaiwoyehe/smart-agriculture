@@ -334,11 +334,15 @@ public class LandPlotController extends BaseController {
     }
 
     /**
-     * 地块详情所有权：全量角色放行；队长仅能读本片区地块；其余角色拒绝。
+     * 地块详情所有权：全量角色放行；队长仅能读本片区地块；机手放行（天然仅能从派给自己的任务访问）。
      */
     private void assertCanRead(LandPlot plot) {
         LoginScope scope = LoginScope.current();
         if (scope.isFullScope()) {
+            return;
+        }
+        if (scope.isOperator()) {
+            // 机手通过派单关联访问地块，天然隔离，直接放行
             return;
         }
         if (scope.isTeamLeader()) {
