@@ -29,7 +29,7 @@
           <el-button type="primary" @click="apply('users')">查询</el-button>
           <el-button @click="resetUsers">重置</el-button>
           <span v-if="userDeptError" class="filter-hint">{{ userDeptError }}</span>
-          <span class="filter-hint grow">数据范围由角色决定；本页暂不开放用户写操作，仅提供只读详情</span>
+          <span class="filter-hint grow">数据范围由角色决定；支持编辑昵称、手机号、部门、角色与状态</span>
         </div>
 
         <div v-if="state.users.error" class="state-block">
@@ -57,8 +57,9 @@
               <el-table-column label="登录IP" min-width="120">
                 <template #default="{ row }"><span class="mono">{{ row.loginIp || '—' }}</span></template>
               </el-table-column>
-              <el-table-column label="操作" width="80" fixed="right">
+              <el-table-column label="操作" width="130" fixed="right">
                 <template #default="{ row }">
+                  <el-button link type="primary" size="small" @click="openUserEdit(row)">编辑</el-button>
                   <el-button link type="primary" size="small" @click="openUserDetail(row)">详情</el-button>
                 </template>
               </el-table-column>
@@ -124,6 +125,62 @@
               本页不推断关联关系，也不展示 password、delFlag 等内部字段。
             </p>
           </div>
+        </el-drawer>
+
+        <!-- 编辑用户：PUT /system/user，仅提交基础信息、部门与角色（密码不在此修改） -->
+        <el-drawer v-model="userEdit.visible" title="编辑用户" size="520px" destroy-on-close>
+          <div v-loading="userEdit.loading">
+            <el-alert v-if="userEdit.error" :type="alertType(userEdit.error)" :closable="false" show-icon
+              :title="userEdit.error.message" style="margin-bottom: 12px" />
+            <el-form ref="userEditFormRef" :model="userEdit.form" :rules="userEditRules"
+              label-width="92px" size="default">
+              <el-form-item label="用户账号">
+                <el-input v-model="userEdit.form.userName" disabled />
+              </el-form-item>
+              <el-form-item label="用户昵称" prop="nickName">
+                <el-input v-model="userEdit.form.nickName" maxlength="30" show-word-limit />
+              </el-form-item>
+              <el-form-item label="手机号码" prop="phonenumber">
+                <el-input v-model="userEdit.form.phonenumber" maxlength="11" />
+              </el-form-item>
+              <el-form-item label="用户邮箱" prop="email">
+                <el-input v-model="userEdit.form.email" maxlength="50" />
+              </el-form-item>
+              <el-form-item label="所属部门" prop="deptId">
+                <el-tree-select v-model="userEdit.form.deptId" :data="userDeptTree" node-key="id"
+                  :props="{ label: 'label', children: 'children' }" check-strictly clearable
+                  placeholder="请选择部门" style="width: 100%" :loading="userDeptLoading" />
+              </el-form-item>
+              <el-form-item label="角色" prop="roleIds">
+                <el-select v-model="userEdit.form.roleIds" multiple collapse-tags collapse-tags-tooltip
+                  placeholder="请选择角色" style="width: 100%" :loading="roleOptionsLoading">
+                  <el-option v-for="item in roleOptions" :key="item.id" :value="item.id"
+                    :label="item.status === '1' ? item.roleName + '（停用）' : item.roleName" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="性别" prop="sex">
+                <el-radio-group v-model="userEdit.form.sex">
+                  <el-radio value="0">男</el-radio>
+                  <el-radio value="1">女</el-radio>
+                  <el-radio value="2">未知</el-radio>
+                </el-radio-group>
+              </el-form-item>
+              <el-form-item label="状态" prop="status">
+                <el-radio-group v-model="userEdit.form.status">
+                  <el-radio value="0">正常</el-radio>
+                  <el-radio value="1">停用</el-radio>
+                </el-radio-group>
+              </el-form-item>
+            </el-form>
+            <p class="drawer-tip">
+              保存调用 PUT /system/user；后端会按 roleIds 重建角色关联，因此角色为必填项。
+              用户账号是登录名，此处只读；密码请在「重置密码」等专用入口处理。
+            </p>
+          </div>
+          <template #footer>
+            <el-button @click="userEdit.visible = false">取消</el-button>
+            <el-button type="primary" :loading="userEdit.saving" @click="submitUserEdit">保存</el-button>
+          </template>
         </el-drawer>
       </el-tab-pane>
 
@@ -632,6 +689,7 @@ import {
 } from '@/services/api'
 import { roleMenuTreeselect } from '@/api/system/menu'
 import { getRole, updateRole } from '@/api/system/role'
+import { updateUser } from '@/api/system/user'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
@@ -725,6 +783,107 @@ function openUserDetail(row) {
   userDetail.error = null
   loadUserDetail(row.id)
 }
+/* ---------------- 编辑用户（PUT /system/user） ---------------- */
+const userEditFormRef = ref(null)
+const roleOptions = ref([])
+const roleOptionsLoading = ref(false)
+
+const userEditRules = {
+  nickName: [
+    { required: true, message: '昵称不能为空', trigger: 'blur' },
+    { max: 30, message: '昵称不能超过 30 个字符', trigger: 'blur' }
+  ],
+  phonenumber: [{ max: 11, message: '手机号不能超过 11 位', trigger: 'blur' }],
+  email: [{ type: 'email', message: '邮箱格式不正确', trigger: 'blur' }],
+  // 后端 updateUser 会先删后建角色关联，空数组会把用户角色清空，因此必填
+  roleIds: [{ type: 'array', required: true, message: '至少选择一个角色', trigger: 'change' }]
+}
+
+function emptyUserEditForm() {
+  return {
+    userId: '', userName: '', nickName: '', phonenumber: '', email: '',
+    sex: '2', status: '0', deptId: '', roleIds: [], postIds: []
+  }
+}
+
+const userEdit = reactive({
+  visible: false, loading: false, saving: false, error: null, form: emptyUserEditForm()
+})
+
+async function loadRoleOptions() {
+  if (roleOptions.value.length) return
+  roleOptionsLoading.value = true
+  try {
+    const { list } = await listSysRoles({ pageNum: 1, pageSize: 100 })
+    roleOptions.value = Array.isArray(list) ? list : []
+  } catch (err) {
+    roleOptions.value = []
+  } finally {
+    roleOptionsLoading.value = false
+  }
+}
+
+async function openUserEdit(row) {
+  userEdit.visible = true
+  userEdit.error = null
+  userEdit.loading = true
+  userEdit.form = emptyUserEditForm()
+  userEdit.form.userId = row.id
+  await loadRoleOptions()
+  try {
+    const detail = await getSysUserDetail(row.id)
+    userEdit.form = {
+      userId: detail.userId || String(row.id),
+      userName: detail.userName,
+      nickName: detail.nickName,
+      phonenumber: detail.phone,
+      email: detail.email,
+      sex: detail.sex || '2',
+      status: detail.status || '0',
+      // deptTree 的 id 是数字，详情里的 deptId 是字符串，类型不统一会导致部门回显空白
+      deptId: detail.deptId && Number.isFinite(Number(detail.deptId)) ? Number(detail.deptId) : '',
+      roleIds: Array.isArray(detail.roleIds) ? detail.roleIds : [],
+      postIds: Array.isArray(detail.postIds) ? detail.postIds : []
+    }
+  } catch (err) {
+    userEdit.error = toError(err)
+  } finally {
+    userEdit.loading = false
+  }
+}
+
+async function submitUserEdit() {
+  if (!userEditFormRef.value) return
+  try {
+    await userEditFormRef.value.validate()
+  } catch (invalid) {
+    return
+  }
+  userEdit.saving = true
+  userEdit.error = null
+  try {
+    await updateUser({
+      userId: userEdit.form.userId,
+      userName: userEdit.form.userName,
+      nickName: userEdit.form.nickName,
+      phonenumber: userEdit.form.phonenumber,
+      email: userEdit.form.email,
+      sex: userEdit.form.sex,
+      status: userEdit.form.status,
+      deptId: userEdit.form.deptId || null,
+      roleIds: userEdit.form.roleIds,
+      postIds: userEdit.form.postIds
+    })
+    ElMessage.success('用户信息已保存')
+    userEdit.visible = false
+    await loadUsers()
+  } catch (err) {
+    userEdit.error = toError(err)
+  } finally {
+    userEdit.saving = false
+  }
+}
+
 const roleFilters = reactive({ roleName: '', roleKey: '', status: '' })
 const loginFilters = reactive({ userName: '', ipaddr: '', status: '', dateRange: [] })
 const operFilters = reactive({ title: '', operName: '', businessType: '', status: '', dateRange: [] })
