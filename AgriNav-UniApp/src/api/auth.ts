@@ -85,6 +85,26 @@ export async function loginByPassword(
   return { token: res.token, rsa_public_key: res.rsa_public_key }
 }
 
+/**
+ * 注册农机手账号：POST /register（若依标准注册）。
+ * username=手机号，后端校验：用户名 2-20 位、密码 5-20 位、图形验证码。
+ * 注册成功不返回 token，需要用户再手动登录。
+ */
+export async function registerByCaptcha(
+  phoneNumber: string,
+  password: string,
+  code: string,
+  uuid: string
+): Promise<void> {
+  if (isMockEnabled()) return
+  await request<AjaxResult>({
+    url: '/register',
+    method: 'POST',
+    data: { username: phoneNumber, password, code, uuid },
+    auth: false
+  })
+}
+
 /** 用户信息：GET /getInfo */
 export async function getInfo(): Promise<UserProfile> {
   if (isMockEnabled()) {

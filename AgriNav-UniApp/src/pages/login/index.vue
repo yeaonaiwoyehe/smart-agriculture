@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
-import { fetchImageCaptcha, type ImageCaptcha } from '@/api/auth'
+import { fetchImageCaptcha, registerByCaptcha, type ImageCaptcha } from '@/api/auth'
 import { isMockEnabled } from '@/config'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
@@ -14,11 +14,14 @@ const app = useAppStore()
 
 const phone = ref('')
 const password = ref('')
+const regConfirm = ref('')
+const mode = ref<'login' | 'register'>('login')
 const showPwd = ref(false)
 const imgCode = ref('')
 const imgCaptcha = ref<ImageCaptcha | null>(null)
 const captchaLoading = ref(false)
 const logging = ref(false)
+const registering = ref(false)
 const error = ref('')
 const mock = isMockEnabled()
 
@@ -95,6 +98,59 @@ function fillDemo() {
   password.value = '123456'
   imgCode.value = '1234'
 }
+
+function switchMode(m: 'login' | 'register') {
+  if (mode.value === m) return
+  mode.value = m
+  error.value = ''
+  password.value = ''
+  regConfirm.value = ''
+  showPwd.value = false
+}
+
+/** 注册农机手：手机号 + 密码 + 确认密码 + 图形验证码（username 即手机号） */
+async function handleRegister() {
+  if (!phoneValid.value) {
+    error.value = '请输入正确的手机号'
+    return
+  }
+  if (password.value.length < 5 || password.value.length > 20) {
+    error.value = '密码长度需在5到20位之间'
+    return
+  }
+  if (regConfirm.value !== password.value) {
+    error.value = '两次输入的密码不一致'
+    return
+  }
+  if (mock) {
+    toast('演示模式：注册成功，请登录')
+    switchMode('login')
+    return
+  }
+  if (!imgCode.value.trim()) {
+    error.value = '请输入图形验证码'
+    return
+  }
+  if (!imgCaptcha.value?.uuid) {
+    error.value = '图形验证码未加载，请点击图片刷新'
+    return
+  }
+  registering.value = true
+  error.value = ''
+  try {
+    await registerByCaptcha(phone.value, password.value, imgCode.value.trim(), imgCaptcha.value!.uuid)
+    // 注册成功后切回登录表单，保留手机号方便直接登录
+    toast('注册成功，请登录')
+    switchMode('login')
+    // 注册已消费验证码，刷新一张新的
+    await loadImageCaptcha()
+  } catch (e) {
+    error.value = errorMessage(e, '注册失败')
+    await loadImageCaptcha()
+  } finally {
+    registering.value = false
+  }
+}
 </script>
 
 <template>
@@ -119,7 +175,7 @@ function fillDemo() {
       <text>{{ app.online ? '服务在线 · Agent 工具已连接' : '网络不可用 · 仅本地指令可用' }}</text>
     </view>
 
-    <text class="login-label">手机号登录</text>
+    <text class="login-label">{{ mode === 'login' ? '手机号登录' : '注册农机手账号' }}</text>
 
     <view class="login-form">
       <view class="login-field" :class="{ 'login-field--error': !!error && !phoneValid }">
@@ -142,10 +198,23 @@ function fillDemo() {
           :type="showPwd ? 'text' : 'password'"
           :password="!showPwd"
           maxlength="20"
-          placeholder="请输入登录密码"
+          :placeholder="mode === 'login' ? '请输入登录密码' : '请输入密码（5-20位）'"
           placeholder-class="login-ph"
         />
         <text class="pwd-eye" @tap="showPwd = !showPwd">{{ showPwd ? '隐藏' : '显示' }}</text>
+      </view>
+
+      <view v-if="mode === 'register'" class="login-field">
+        <SfIcon name="lock" :size="36" color="rgba(255,255,255,0.6)" />
+        <input
+          v-model="regConfirm"
+          class="login-input"
+          :type="showPwd ? 'text' : 'password'"
+          :password="!showPwd"
+          maxlength="20"
+          placeholder="请再次输入密码"
+          placeholder-class="login-ph"
+        />
       </view>
 
       <view class="login-field">
@@ -157,7 +226,7 @@ function fillDemo() {
           maxlength="4"
           placeholder="请输入图形验证码"
           placeholder-class="login-ph"
-          @confirm="handleLogin"
+          @confirm="mode === 'login' ? handleLogin() : handleRegister()"
         />
         <text v-if="mock" class="pwd-eye">演示随意填</text>
         <image
@@ -174,15 +243,26 @@ function fillDemo() {
 
       <text v-if="error" class="login-err">{{ error }}</text>
 
-      <button class="btn btn--lime login-submit" :disabled="logging" @tap="handleLogin">
-        {{ logging ? '登录中…' : '登 录' }}
+      <button
+        class="btn btn--lime login-submit"
+        :disabled="mode === 'login' ? logging : registering"
+        @tap="mode === 'login' ? handleLogin() : handleRegister()"
+      >
+        {{ mode === 'login' ? (logging ? '登录中…' : '登 录') : (registering ? '注册中…' : '注 册') }}
       </button>
 
-      <text v-if="mock" class="login-demo" @tap="fillDemo">
+      <text
+        class="login-switch"
+        @tap="mode === 'login' ? switchMode('register') : switchMode('login')"
+      >
+        {{ mode === 'login' ? '没有账号？注册农机手账号' : '已有账号？返回登录' }}
+      </text>
+
+      <text v-if="mock && mode === 'login'" class="login-demo" @tap="fillDemo">
         演示模式：点击这里一键填入演示账号<br />
         图形验证码可随意填写
       </text>
-      <text v-else class="login-demo">
+      <text v-else-if="!mock" class="login-demo">
         看不清验证码？点击图片即可刷新
       </text>
     </view>
@@ -214,5 +294,12 @@ function fillDemo() {
   height: 64rpx;
   border-radius: 10rpx;
   flex-shrink: 0;
+}
+
+.login-switch {
+  margin-top: 24rpx;
+  color: var(--lime);
+  font-size: 26rpx;
+  text-align: center;
 }
 </style>
