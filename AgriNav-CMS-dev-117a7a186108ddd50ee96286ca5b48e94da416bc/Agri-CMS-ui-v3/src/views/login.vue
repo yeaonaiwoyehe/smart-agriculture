@@ -100,6 +100,12 @@
 
         <div class="login-footer">
           <span>© {{ year }} 田野通 · 智慧农业作业管控平台</span>
+          <a
+            class="icp-link"
+            href="https://beian.miit.gov.cn"
+            target="_blank"
+            rel="noopener noreferrer"
+          >冀ICP备2026054930号</a>
         </div>
       </div>
     </div>
@@ -392,6 +398,20 @@ onMounted(() => {
   text-align: center;
   font-size: 12px;
   color: var(--text-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+
+.icp-link {
+  color: var(--text-3);
+  text-decoration: none;
+}
+
+.icp-link:hover {
+  color: var(--brand-600);
+  text-decoration: underline;
 }
 
 @media (max-width: 480px) {
