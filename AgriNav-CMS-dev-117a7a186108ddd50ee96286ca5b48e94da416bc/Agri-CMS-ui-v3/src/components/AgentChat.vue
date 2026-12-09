@@ -17,10 +17,6 @@
         <div class="msg-body">
           <template v-if="m.role === 'user'">
             <div class="bubble">{{ m.text }}</div>
-            <div v-if="m.context" class="msg-context">
-              <el-icon :size="11"><Location /></el-icon>
-              已结合当前页面：{{ m.context }}
-            </div>
           </template>
           <template v-else>
             <div v-if="m.steps && m.steps.length" class="steps">
@@ -119,6 +115,12 @@
             <div v-if="m.failed" class="retry-row">
               <span>本次调用未完成，请核实业务数据后再重试。</span>
               <button @click="retry(m)">重试</button>
+            </div>
+
+            <!-- 页面上下文提示：放在回答下方，避免挤在用户气泡右侧 -->
+            <div v-if="m.context" class="msg-context msg-context-after">
+              <el-icon :size="11"><Location /></el-icon>
+              已结合当前页面：{{ m.context }}
             </div>
 
             <div class="msg-meta">
@@ -271,7 +273,9 @@ async function send(text, skipUser = false) {
     steps: [],
     tools: [],
     open: true,
-    lastText: content
+    lastText: content,
+    // 页面上下文提示挂在回答下方（原先跟用户消息并排，视觉上很挤）
+    context: props.assistantMode ? props.pageContext?.title : ''
   })
   messages.value.push(msg)
   loading.value = true
@@ -567,6 +571,13 @@ defineExpose({ send, reset, newSession, loadConversation })
   justify-content: flex-end;
   font-size: 10px;
   color: var(--text-3);
+}
+/* 回答下方的上下文提示：左对齐、贴近气泡，弱化处理 */
+.msg-context-after {
+  justify-content: flex-start;
+  margin-top: 6px;
+  padding-left: 2px;
+  opacity: 0.85;
 }
 .retry-row {
   display: flex;
