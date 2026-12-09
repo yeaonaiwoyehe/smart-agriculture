@@ -215,8 +215,14 @@ public class ToolCallingService {
      * 执行一次带工具的模型交互。
      */
     private ToolConversation run(List<ChatMessage> messages) {
-        // 只把当前用户有权限的工具下发给大模型，模型看不到无权工具
-        List<AgentTool> accessible = accessControl.accessibleTools(toolRegistry.listTools());
+        // 只把当前用户有权限、且适用于当前端的工具下发给大模型，模型看不到无权/不适用的工具
+        // 例：query_operator_tasks 只声明 ma，App 端（ag）提问时它不会出现在工具列表里，
+        // 因此 App 端无法查询他人数据。
+        String side = AiSideContext.get();
+        List<AgentTool> accessible = accessControl.accessibleTools(toolRegistry.listTools())
+                .stream()
+                .filter(tool -> tool.sides() == null || tool.sides().isEmpty() || tool.sides().contains(side))
+                .toList();
         List<ToolDefinition> tools = toolRegistry.toDefinitions(accessible);
         ChatCompletionResponse response = llmClient.exchange(messages, tools);
         if (response == null) {
