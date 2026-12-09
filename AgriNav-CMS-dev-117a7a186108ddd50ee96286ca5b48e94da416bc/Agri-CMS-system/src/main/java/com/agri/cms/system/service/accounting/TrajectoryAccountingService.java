@@ -21,7 +21,6 @@ import static com.agri.cms.system.service.accounting.AccountingModels.*;
 
 /** B-10：只读幅宽试算，复用现有覆盖模型，不更新归档面积或结算。 */
 @Service
-@DS("pg")
 public class TrajectoryAccountingService {
     public static final int MAX_POINTS = 10000;
     public static final int MAX_SEGMENTS = 1000;

@@ -10,7 +10,6 @@ import java.util.UUID;
 /**
  * @author 姚锦伦
  */
-@DS("pg")
 public interface TrajectoryInfoService extends IService<TrajectoryInfo> {
     /**
      * 保存轨迹信息

@@ -67,7 +67,6 @@ import static com.agri.cms.common.utils.SecurityUtils.getUsername;
  */
 @Service
 //@Transactional(rollbackFor = Exception.class)
-@DS("pg")
 public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> implements LandPlotService {
 
 

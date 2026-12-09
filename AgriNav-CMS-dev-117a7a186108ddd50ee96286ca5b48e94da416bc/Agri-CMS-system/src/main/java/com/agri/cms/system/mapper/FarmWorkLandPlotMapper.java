@@ -7,6 +7,5 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 /**
  * @author 姚锦伦
  */
-@DS("pg")
 public interface FarmWorkLandPlotMapper extends BaseMapper<FarmWorkLandPlot> {
 }

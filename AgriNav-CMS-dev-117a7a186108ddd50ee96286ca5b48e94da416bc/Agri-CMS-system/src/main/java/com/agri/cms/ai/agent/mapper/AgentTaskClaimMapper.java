@@ -9,6 +9,5 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
  *
  * @author agrinav
  */
-@DS("pg")
 public interface AgentTaskClaimMapper extends BaseMapper<AgentTaskClaim> {
 }

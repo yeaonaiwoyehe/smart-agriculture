@@ -2,7 +2,6 @@ package com.agri.cms.system.mapper;
 import com.baomidou.dynamic.datasource.annotation.DS;
 import org.apache.ibatis.annotations.*;
 @Mapper
-@DS("pg")
 public interface BoundaryAccessMapper {
     @Select("""
         SELECT EXISTS(SELECT 1 FROM public.land_plot p WHERE p.id=#{plotId} AND p.is_deleted=0 AND

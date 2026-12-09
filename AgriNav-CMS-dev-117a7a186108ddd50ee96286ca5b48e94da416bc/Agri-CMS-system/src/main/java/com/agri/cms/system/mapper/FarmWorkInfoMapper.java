@@ -10,6 +10,5 @@ import org.apache.ibatis.annotations.Mapper;
  */
 
 @Mapper
-@DS("pg")
 public interface FarmWorkInfoMapper extends BaseMapper<FarmWork> {
 }

@@ -9,7 +9,6 @@ import org.apache.ibatis.annotations.Param;
 /**
  * 复核申请 Mapper
  */
-@DS("pg")
 public interface ReviewRequestMapper extends BaseMapper<ReviewRequest> {
 
     /**

@@ -22,7 +22,6 @@ import java.util.List;
  * 无用区域接口
  * @author mfr
  * @since 2024/11/25 */
-@DS("pg")
 @RestController
 @RequestMapping("/landPlotExclude")
 @Tag(name = "插花地无用区域接口")

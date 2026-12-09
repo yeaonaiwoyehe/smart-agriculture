@@ -41,7 +41,6 @@ import java.util.stream.Collectors;
  * @author agrinav
  */
 @Service
-@DS("pg")
 public class WorkOrderService {
 
     private static final Logger log = LoggerFactory.getLogger(WorkOrderService.class);

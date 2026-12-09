@@ -5,7 +5,6 @@ import com.baomidou.dynamic.datasource.annotation.DS;
 import org.apache.ibatis.annotations.*;
 import java.util.List;
 
-@DS("pg")
 public interface LandPlotMergeMapper {
     Calculation calculate(@Param("first") long first, @Param("second") long second, @Param("groups") boolean groups);
     int insertMerged(@Param("source") long source, @Param("id") long id, @Param("name") String name,

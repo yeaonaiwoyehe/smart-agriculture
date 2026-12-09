@@ -76,7 +76,7 @@ public interface SysLogininforMapper {
             "    FROM sys_logininfor " +
             "    WHERE login_time BETWEEN #{startTime} AND #{endTime} " +
             "    ORDER BY login_time DESC " +
-            "    LIMIT #{offset}, #{limit} ")
+            "    LIMIT #{limit} OFFSET #{offset} ")
     List<SysLogininfor> selectLoginRecordsWithPagination(
             @Param("startTime") Date startTime,
             @Param("endTime") Date endTime,

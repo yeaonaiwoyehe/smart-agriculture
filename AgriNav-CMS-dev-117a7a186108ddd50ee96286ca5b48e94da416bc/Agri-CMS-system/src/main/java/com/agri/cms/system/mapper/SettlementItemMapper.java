@@ -12,7 +12,6 @@ import java.util.List;
 /**
  * 结算明细 Mapper
  */
-@DS("pg")
 public interface SettlementItemMapper extends BaseMapper<SettlementItem> {
 
     /**

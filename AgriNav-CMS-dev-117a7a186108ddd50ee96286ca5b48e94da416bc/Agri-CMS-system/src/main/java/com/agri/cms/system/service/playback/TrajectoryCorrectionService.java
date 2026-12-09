@@ -16,7 +16,6 @@ import java.util.*;
 import static com.agri.cms.system.service.playback.PlaybackModels.*;
 
 @Service
-@DS("pg")
 public class TrajectoryCorrectionService {
     public enum Action { MARK, EXCLUDE, RESTORE }
     public record PointInput(Double longitude, Double latitude, String time) { }

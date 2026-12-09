@@ -22,7 +22,6 @@ import java.util.Map;
  * @since 2024/10/22
  */
 @Mapper
-@DS("pg")
 public interface LandPlotMapper extends BaseMapper<LandPlot> {
 
     @Select("SELECT id,land_name,is_deleted FROM public.land_plot WHERE id=#{id} FOR SHARE")

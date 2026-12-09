@@ -9,6 +9,5 @@ import org.apache.ibatis.annotations.Mapper;
  * @author 李鸿麟
  */
 
-@DS("pg")
 public interface LandAddressMapper extends BaseMapper<LandAddress> {
 }

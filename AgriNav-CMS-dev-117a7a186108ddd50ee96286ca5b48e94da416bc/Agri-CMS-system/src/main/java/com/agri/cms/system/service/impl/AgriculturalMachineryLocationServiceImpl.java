@@ -12,6 +12,5 @@ import org.springframework.stereotype.Service;
  * @author 姚锦伦
  */
 @Service
-@DS("pg")
 public class AgriculturalMachineryLocationServiceImpl extends ServiceImpl<AgriculturalMachineryLocationMapper, AgriculturalMachineryLocation> implements AgriculturalMachineryLocationService {
 }

@@ -76,14 +76,13 @@
             AND u.phonenumber like concat('%', #{phonenumber}, '%')
         </if>
         <if test="params.beginTime != null and params.beginTime != ''"><!-- 开始时间检索 -->
-            AND date_format(u.create_time,'%Y%m%d') &gt;= date_format(#{params.beginTime},'%Y%m%d')
+            AND to_char(,'YYYYMMDD') &gt;= to_char(,'YYYYMMDD')
         </if>
         <if test="params.endTime != null and params.endTime != ''"><!-- 结束时间检索 -->
-            AND date_format(u.create_time,'%Y%m%d') &lt;= date_format(#{params.endTime},'%Y%m%d')
+            AND to_char(,'YYYYMMDD') &lt;= to_char(,'YYYYMMDD')
         </if>
         <if test="deptId != null and deptId != 0">
-            AND (u.dept_id = #{deptId} OR u.dept_id IN ( SELECT t.dept_id FROM sys_dept t WHERE find_in_set(#{deptId},
-            ancestors) ))
+            AND (u.dept_id = #{deptId} OR u.dept_id IN ( SELECT t.dept_id FROM sys_dept t WHERE #{deptId} = ANY(string_to_array(ancestors, ',')::bigint[]) ))
         </if>
         <!-- 数据范围过滤 -->
         ${params.dataScope}
@@ -180,7 +179,7 @@
         <if test="status != null and status != ''">#{status},</if>
         <if test="createBy != null and createBy != ''">#{createBy},</if>
         <if test="remark != null and remark != ''">#{remark},</if>
-        sysdate()
+        now()
         )
     </insert>
 
@@ -200,7 +199,7 @@
             <if test="loginDate != null">login_date = #{loginDate},</if>
             <if test="updateBy != null and updateBy != ''">update_by = #{updateBy},</if>
             <if test="remark != null">remark = #{remark},</if>
-            update_time = sysdate()
+            update_time = now()
         </set>
         where user_id = #{userId}
     </update>
@@ -236,15 +235,11 @@
         SELECT dept_name
         FROM sys_dept
         WHERE dept_id IN (
-        SELECT DISTINCT SUBSTRING_INDEX(SUBSTRING_INDEX(total_depts, ',', numbers.n), ',', -1) AS dept_id
-        FROM (
-        SELECT CONCAT(ancestors,',',dept_id) AS total_depts
-        FROM sys_dept
-        WHERE dept_id = #{dept_id}
-        ) AS subquery,
-        (SELECT 1 n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) numbers
-        WHERE LENGTH(total_depts) - LENGTH(REPLACE(total_depts, ',', '')) >= numbers.n - 1
-        ) order by parent_id asc;
+            SELECT unnest(string_to_array(concat(ancestors, ',', dept_id), ','))::bigint
+            FROM sys_dept
+            WHERE dept_id = #{dept_id}
+        )
+        ORDER BY parent_id asc
     </select>
     <update id="deleteByUsername">
         update sys_user set del_flag = '2' where user_name = #{username}

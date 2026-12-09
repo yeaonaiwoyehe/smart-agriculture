@@ -7,7 +7,6 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 /**
  * @author 姚锦伦
  */
-@DS("pg")
 public interface AgriculturalMachineryInfoMapper extends BaseMapper<AgriculturalMachinery> {
 
 

@@ -7,7 +7,6 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import java.util.List;
 
-@DS("pg")
 public interface LandPlotSplitMapper {
     Source source(@Param("id") long id, @Param("creator") String creator, @Param("lock") boolean lock);
     List<Piece> cut(@Param("id") long id, @Param("line") String line);

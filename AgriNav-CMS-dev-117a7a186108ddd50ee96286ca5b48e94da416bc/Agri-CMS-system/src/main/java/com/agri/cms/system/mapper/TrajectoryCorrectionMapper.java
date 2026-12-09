@@ -7,7 +7,6 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 @Mapper
-@DS("pg")
 public interface TrajectoryCorrectionMapper {
     record Event(String id, String requestId, String pointKey, double longitude, double latitude,
                  String pointTime, String action, String reason, String actorId, OffsetDateTime createdAt) { }

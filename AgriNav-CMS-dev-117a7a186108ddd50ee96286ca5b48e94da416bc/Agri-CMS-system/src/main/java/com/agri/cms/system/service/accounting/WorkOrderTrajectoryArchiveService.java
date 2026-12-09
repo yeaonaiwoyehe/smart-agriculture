@@ -19,7 +19,6 @@ import java.time.Duration;
 import java.util.List;
 
 @Service
-@DS("pg")
 public class WorkOrderTrajectoryArchiveService {
     public record Result(String trajectoryId, BigDecimal areaMu, boolean alreadyArchived) { }
 

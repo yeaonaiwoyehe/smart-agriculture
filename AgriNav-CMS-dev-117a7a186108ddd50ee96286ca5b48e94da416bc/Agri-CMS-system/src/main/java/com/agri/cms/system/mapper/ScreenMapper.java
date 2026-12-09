@@ -18,7 +18,6 @@ import java.util.Map;
  * 大屏展示mapper
  */
 
-@DS("pg")
 public interface ScreenMapper extends BaseMapper<ScreenStatistics> {
     @Select("SELECT " +
             "    CAST(ti.work_type AS BIGINT) as work_id, " +

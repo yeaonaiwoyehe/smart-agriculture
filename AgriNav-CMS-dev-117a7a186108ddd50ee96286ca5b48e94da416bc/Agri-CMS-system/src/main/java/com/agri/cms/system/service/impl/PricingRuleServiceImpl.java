@@ -16,7 +16,6 @@ import java.util.List;
  * 作业单价规则 Service 实现
  */
 @Service
-@DS("pg")
 public class PricingRuleServiceImpl implements PricingRuleService {
 
     @Resource

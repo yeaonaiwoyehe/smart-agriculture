@@ -21,7 +21,6 @@ import java.util.List;
 import static com.agri.cms.system.service.merge.LandPlotMergeModels.*;
 
 @Service
-@DS("pg")
 public class LandPlotMergeService {
     private static final Logger log = LoggerFactory.getLogger(LandPlotMergeService.class);
     private final LandPlotMergeMapper mapper;

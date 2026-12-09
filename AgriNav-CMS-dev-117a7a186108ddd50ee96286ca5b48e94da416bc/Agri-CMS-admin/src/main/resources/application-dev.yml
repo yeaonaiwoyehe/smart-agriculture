@@ -16,7 +16,7 @@ spring:
         socketTimeout: 60000
         timeBetweenEvictionRunsMillis: 60000
         minEvictableIdleTimeMillis: 300000
-        validationQuery: SELECT 1 FROM DUAL
+        validationQuery: SELECT 1
         testWhileIdle: true
         testOnBorrow: false
         testOnReturn: false
@@ -25,17 +25,9 @@ spring:
         filters: stat,slf4j
         connectionProperties: druid.stat.mergeSql\=true;druid.stat.slowSqlMillis\=5000
       datasource:
-        # 主库数据源（MySQL，若依系统表）
+        # 单库：若依系统表与农业业务表统一放在 PostgreSQL/PostGIS 的 AgriNav 库
         master:
           type: com.alibaba.druid.pool.DruidDataSource
-          driver-class-name: com.mysql.cj.jdbc.Driver
-          url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DB:ry-vue}?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&useSSL=false&serverTimezone=GMT%2B8&allowPublicKeyRetrieval=true
-          username: ${MYSQL_USER:root}
-          password: ${MYSQL_PASSWORD:root}
-        # 从库数据源（PostgreSQL/PostGIS，农业业务表）
-        pg:
-          type: com.alibaba.druid.pool.DruidDataSource
-          lazy: true
           driver-class-name: org.postgis.DriverWrapper
           url: jdbc:postgresql_postGIS://${PG_HOST:localhost}:${PG_PORT:5432}/${PG_DB:AgriNav}
           username: ${PG_USER:postgres}

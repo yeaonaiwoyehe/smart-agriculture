@@ -7,7 +7,6 @@ import java.util.List;
 import java.util.Map;
 
 @Mapper
-@DS("pg")
 public interface LandPlotGroupingMapper {
     @Select("SELECT to_regclass('public.land_plot_group') IS NOT NULL AND to_regclass('public.land_plot_group_assignment') IS NOT NULL")
     boolean isReady();

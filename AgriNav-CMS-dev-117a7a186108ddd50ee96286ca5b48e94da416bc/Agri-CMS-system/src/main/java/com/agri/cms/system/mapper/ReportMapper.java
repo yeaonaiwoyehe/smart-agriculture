@@ -11,7 +11,6 @@ import java.util.Map;
 
 /** B-13 只读统计。所有来源先限定日期和登录账号的数据范围。 */
 @Mapper
-@DS("pg")
 public interface ReportMapper {
     record Scope(boolean admin, String userId, String phone,
                  boolean deptScoped, List<String> deptPhones, List<String> deptUserIds) { }

@@ -14,7 +14,6 @@ import org.springframework.stereotype.Service;
  * @Description:
  * @Version: 1.0
  */
-@DS("pg")
 public interface TrajectoryPointsMapper extends BaseMapper<TrajectoryPoints> {
 
     @Select("SELECT ST_NPoints(points::geometry) FROM trajectory_points WHERE points = #{points}")

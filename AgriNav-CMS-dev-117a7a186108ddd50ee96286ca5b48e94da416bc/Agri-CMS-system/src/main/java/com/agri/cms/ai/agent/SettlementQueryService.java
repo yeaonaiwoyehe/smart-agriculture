@@ -24,7 +24,6 @@ import java.util.List;
  * @author agrinav
  */
 @Service
-@DS("pg")
 public class SettlementQueryService {
 
     private final SettlementMapper settlementMapper;

@@ -12,7 +12,6 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 
 @Service
-@DS("pg")
 public class LearningApprovalStore {
     private final AgentLearningPendingMapper pendingMapper;
     private final KbDocumentMapper documents;

@@ -20,7 +20,6 @@ import java.util.stream.Collectors;
 /**
  * @author 李鸿麟
  */
-@DS("pg")
 @Service
 public class CropWorkServiceImpl extends ServiceImpl<CropWorkMapper, CropWork> implements ICropWorkService {
 

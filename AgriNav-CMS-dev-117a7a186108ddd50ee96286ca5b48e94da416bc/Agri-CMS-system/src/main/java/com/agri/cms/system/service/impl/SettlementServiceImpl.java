@@ -32,7 +32,6 @@ import java.util.concurrent.ThreadLocalRandom;
  * 结算单 Service 实现
  */
 @Service
-@DS("pg")
 public class SettlementServiceImpl implements SettlementService {
 
     @Resource

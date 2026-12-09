@@ -9,6 +9,5 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
  *
  * @author agrinav
  */
-@DS("pg")
 public interface WorkDispatchMapper extends BaseMapper<WorkDispatch> {
 }

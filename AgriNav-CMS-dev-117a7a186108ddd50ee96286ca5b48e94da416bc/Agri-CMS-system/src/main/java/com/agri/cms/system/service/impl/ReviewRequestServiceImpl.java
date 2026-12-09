@@ -25,7 +25,6 @@ import java.util.concurrent.ThreadLocalRandom;
  * 复核申请 Service 实现
  */
 @Service
-@DS("pg")
 public class ReviewRequestServiceImpl implements ReviewRequestService {
 
     @Resource
