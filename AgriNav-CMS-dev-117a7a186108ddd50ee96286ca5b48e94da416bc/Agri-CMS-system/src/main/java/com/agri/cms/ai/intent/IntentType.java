@@ -46,6 +46,18 @@ public enum IntentType {
     POLICY_QA("POLICY_QA", "制度口径问答", "ma",
             List.of(), "制度、规则、流程口径问答"),
 
+    // 管理端也需要查询业务数据（此前缺失，导致「今天有哪些任务」只能回 UNKNOWN）
+    QUERY_TASK_LIST("QUERY_TASK_LIST", "查询任务列表", "ma",
+            List.of(), "查询作业任务清单与进度，如：今天有哪些任务、还剩哪些没做"),
+    QUERY_ORDER_LIST("QUERY_ORDER_LIST", "查询作业单", "ma",
+            List.of(), "查询作业单状态或明细，如：作业单做到哪了、这单面积多少"),
+    QUERY_SETTLEMENT_LIST("QUERY_SETTLEMENT_LIST", "查询结算", "ma",
+            List.of(), "查询结算单与金额，如：这周结算多少、为什么扣减"),
+    QUERY_LAND_LIST("QUERY_LAND_LIST", "查询地块", "ma",
+            List.of(), "查询地块面积、位置与分布，如：这个片区有多少亩"),
+    QUERY_ALERT_LIST("QUERY_ALERT_LIST", "查询异常", "ma",
+            List.of(), "查询异常告警与复核，如：有哪些异常工单"),
+
     // ===== 通用 =====
     CHITCHAT("CHITCHAT", "闲聊问候", "common",
             List.of(), "打招呼或无业务含义的闲聊"),
