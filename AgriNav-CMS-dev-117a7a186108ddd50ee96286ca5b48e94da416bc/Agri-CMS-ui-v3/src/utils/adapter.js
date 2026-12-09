@@ -237,6 +237,13 @@ export function machineFromBackend(row = {}, index = 0) {
     // 后端返回的全部图片 URL（后端无图片时为空数组，页面按示意图标注处理）
     images: backendImages,
     imageSource: backendImage ? 'backend' : 'local',
+    // 适用作业类型（work 表 ID，逗号分隔）与作业量统计：后端有值才展示，缺省为 null/空，不造假
+    workTypeIds: row.workTypeIds || '',
+    workTypeNames: row.workTypeNames || '',
+    workStatus: row.workStatus || '',
+    todayArea: row.todayArea ?? null,
+    efficiency: row.efficiency ?? null,
+    totalArea: row.totalArea ?? null,
     raw: row
   }
 }

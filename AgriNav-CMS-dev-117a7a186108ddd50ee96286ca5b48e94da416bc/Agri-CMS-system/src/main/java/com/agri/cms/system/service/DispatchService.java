@@ -86,7 +86,7 @@ public class DispatchService {
             throw new ServiceException("派单需要指定农活");
         }
         return doDispatch(request.getFarmWorkId(), request.getAssigneeId(),
-                request.getDeadline(), request.getRemark(), operatorId);
+                request.getDeadline(), request.getRemark(), request.getUnitPrice(), operatorId);
     }
 
     /**
@@ -105,7 +105,7 @@ public class DispatchService {
         for (String farmWorkId : request.getFarmWorkIds()) {
             try {
                 result.add(doDispatch(farmWorkId, request.getAssigneeId(),
-                        request.getDeadline(), request.getRemark(), operatorId));
+                        request.getDeadline(), request.getRemark(), null, operatorId));
             } catch (ServiceException e) {
                 // 批量中个别农活失败不影响其余，收集后统一提示
                 failed.add(farmWorkId + "（" + e.getMessage() + "）");
@@ -122,7 +122,8 @@ public class DispatchService {
      * 派单核心逻辑：校验农活、机手，防重复，落库。
      */
     private WorkDispatch doDispatch(String farmWorkId, Long assigneeId,
-                                    LocalDateTime deadline, String remark, String operatorId) {
+                                    LocalDateTime deadline, String remark,
+                                    java.math.BigDecimal unitPrice, String operatorId) {
         // 校验农活存在且未结束
         FarmWork work = farmWorkMapper.selectById(farmWorkId);
         if (work == null) {
@@ -176,6 +177,7 @@ public class DispatchService {
         dispatch.setDispatchBy(operatorId);
         dispatch.setDispatchTime(now);
         dispatch.setRemark(remark);
+        dispatch.setUnitPrice(unitPrice);
         dispatchMapper.insert(dispatch);
         // 派单即锁定任务：写一条认领记录，App 端其他机手再认领会提示"已被认领"
         lockTaskToAssignee(farmWorkId, assignee, dispatch.getDispatchNo());

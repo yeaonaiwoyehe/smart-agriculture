@@ -71,6 +71,16 @@ public class AgriculturalMachineryDTO {
      * 省市前缀
      */
     private String addressPrefix;
+    /** 适用作业类型（work 表 ID 多选）：派单时按任务类型筛选可用农机 */
+    private List<Long> workTypeIds;
+
+    public List<Long> getWorkTypeIds() {
+        return workTypeIds;
+    }
+
+    public void setWorkTypeIds(List<Long> workTypeIds) {
+        this.workTypeIds = workTypeIds;
+    }
 
     public Boolean getMyAgriculturalMachinery() {
         return myAgriculturalMachinery;
@@ -317,6 +327,12 @@ public class AgriculturalMachineryDTO {
         agriculturalMachinery.setEndTime(this.getEndTime());
         //省市前缀
         agriculturalMachinery.setAddressPrefix(this.getAddressPrefix());
+        //适用作业类型：多选 ID 以逗号拼接存库
+        if (this.getWorkTypeIds() != null && !this.getWorkTypeIds().isEmpty()) {
+            agriculturalMachinery.setWorkTypeIds(this.getWorkTypeIds().stream()
+                    .map(String::valueOf)
+                    .collect(java.util.stream.Collectors.joining(",")));
+        }
         return agriculturalMachinery;
     }
 
@@ -340,6 +356,12 @@ public class AgriculturalMachineryDTO {
         agriculturalMachinery.setEndTime(this.getEndTime());
         //省市前缀
         agriculturalMachinery.setAddressPrefix(this.getAddressPrefix());
+        //适用作业类型：编辑时传空数组表示清空
+        if (this.getWorkTypeIds() != null) {
+            agriculturalMachinery.setWorkTypeIds(this.getWorkTypeIds().stream()
+                    .map(String::valueOf)
+                    .collect(java.util.stream.Collectors.joining(",")));
+        }
         return agriculturalMachinery;
     }
 

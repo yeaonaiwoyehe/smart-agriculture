@@ -2,6 +2,7 @@ package com.agri.cms.system.domain.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
@@ -23,6 +24,9 @@ public class DispatchRequest {
 
     /** 备注（可选） */
     private String remark;
+
+    /** 派单单价（元/亩，可选）：同一农活派给不同机手可以给不同价，结算按此价 × 核算面积 */
+    private BigDecimal unitPrice;
 
     public String getFarmWorkId() {
         return farmWorkId;
@@ -54,5 +58,13 @@ public class DispatchRequest {
 
     public void setRemark(String remark) {
         this.remark = remark;
+    }
+
+    public BigDecimal getUnitPrice() {
+        return unitPrice;
+    }
+
+    public void setUnitPrice(BigDecimal unitPrice) {
+        this.unitPrice = unitPrice;
     }
 }

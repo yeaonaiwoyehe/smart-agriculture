@@ -42,6 +42,11 @@
             <el-option v-for="t in machineTypes" :key="t.id" :label="t.name" :value="t.id" />
           </el-select>
         </el-form-item>
+        <el-form-item label="适用作业类型">
+          <el-select v-model="machineForm.workTypeIds" multiple filterable placeholder="这台车能干的活（可多选）" style="width: 100%">
+            <el-option v-for="w in workTypeOptions" :key="w.id" :label="w.name" :value="String(w.id)" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="适配作物" required>
           <el-select v-model="machineForm.cropId" multiple filterable placeholder="选择作物（可多选）" style="width: 100%">
             <el-option v-for="c in crops" :key="c.id" :label="c.name" :value="c.id" />
@@ -115,6 +120,12 @@
             </el-table-column>
             <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
             <el-table-column prop="type" label="类型" width="72" />
+            <el-table-column label="适用作业" min-width="120" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="workTypeLabel(row)" style="font-size: 11px">{{ workTypeLabel(row) }}</span>
+                <span v-else class="hint" style="font-size: 11px">未设置</span>
+              </template>
+            </el-table-column>
             <el-table-column label="地址" width="110" show-overflow-tooltip>
               <template #default="{ row }"><span>{{ row.address || '—' }}</span></template>
             </el-table-column>
@@ -337,7 +348,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Picture, Plus, Refresh } from '@element-plus/icons-vue'
-import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
+import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, listWorkTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
 import { listCrops } from '@/api/crop'
 import { get } from '@/utils/request'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
@@ -483,12 +494,31 @@ const existingImages = ref([])
 const editingId = ref('')
 const machineForm = reactive({
   name: '', typeId: null, cropId: [], location: [], havingGrainCarrier: false,
-  phoneNumber: '', endTime: ''
+  phoneNumber: '', endTime: '', workTypeIds: []
 })
+// 适用作业类型候选（后端 work 表 4001-4006）
+const workTypeOptions = ref([])
+// 适用作业类型显示：优先用后端回传名称，否则按候选字典把 ID 映射成名称
+function workTypeLabel(row) {
+  if (row?.workTypeNames) return row.workTypeNames
+  const ids = String(row?.workTypeIds || '').split(',').map((s) => s.trim()).filter(Boolean)
+  if (!ids.length) return ''
+  const byId = new Map(workTypeOptions.value.map((w) => [w.id, w.name]))
+  return ids.map((id) => byId.get(id) || id).join('、')
+}
+async function loadWorkTypeOptions() {
+  if (workTypeOptions.value.length) return
+  try {
+    const list = await listWorkTypes()
+    workTypeOptions.value = (Array.isArray(list) ? list : []).map((w) => ({ id: String(w.id ?? w.workId), name: w.name || w.workName || String(w.id) }))
+  } catch (e) {
+    workTypeOptions.value = []
+  }
+}
 function resetMachineForm() {
   Object.assign(machineForm, {
     name: '', typeId: null, cropId: [], location: [], havingGrainCarrier: false,
-    phoneNumber: '', endTime: ''
+    phoneNumber: '', endTime: '', workTypeIds: []
   })
   formImages.value = []
   imageNames.value = ''
@@ -604,6 +634,7 @@ function openCreate() {
   formVisible.value = true
   if (!crops.value.length) loadCrops()
   if (!machineTypes.value.length) loadTypes()
+  loadWorkTypeOptions()
 }
 function openEdit(row) {
   resetMachineForm()
@@ -612,6 +643,7 @@ function openEdit(row) {
   formVisible.value = true
   if (!crops.value.length) loadCrops()
   if (!machineTypes.value.length) loadTypes()
+  loadWorkTypeOptions()
   const raw = row?.raw || row || {}
   existingImages.value = Array.isArray(raw.image) ? raw.image.filter(Boolean) : []
   const toLocal = (v) => (typeof v === 'string' && v.includes('T') ? v.replace('T', ' ').slice(0, 19) : (v || ''))
@@ -622,7 +654,8 @@ function openEdit(row) {
     location: Array.isArray(raw.location) ? raw.location : [],
     havingGrainCarrier: raw.havingGrainCarrier === true || raw.havingGrainCarrier === 1,
     phoneNumber: raw.phoneNumber || '',
-    endTime: toLocal(raw.endTime)
+    endTime: toLocal(raw.endTime),
+    workTypeIds: String(raw.workTypeIds || '').split(',').map((s) => s.trim()).filter(Boolean)
   })
 }
 function onPickImages(e) {
@@ -656,7 +689,9 @@ async function submitMachineForm() {
     location: machineForm.location,
     havingGrainCarrier: machineForm.havingGrainCarrier,
     phoneNumber: machineForm.phoneNumber.trim(),
-    endTime: machineForm.endTime
+    endTime: machineForm.endTime,
+    // 适用作业类型：work 表 ID 多选
+    workTypeIds: machineForm.workTypeIds.map((v) => Number(v))
   }
   if (formMode.value === 'edit') {
     dto.id = editingId.value

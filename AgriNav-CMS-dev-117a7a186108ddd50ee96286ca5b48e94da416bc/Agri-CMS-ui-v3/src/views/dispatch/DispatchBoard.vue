@@ -230,6 +230,9 @@
             <el-table-column label="状态" width="88">
               <template #default="{ row }"><span class="tag" :class="dispatchTone(row.status)">{{ row.statusLabel || row.status || '-' }}</span></template>
             </el-table-column>
+            <el-table-column label="单价(元/亩)" width="104" align="right">
+              <template #default="{ row }"><span class="mono">{{ row.unitPrice ?? '—' }}</span></template>
+            </el-table-column>
             <el-table-column label="派单时间" width="126">
               <template #default="{ row }"><span class="mono" style="font-size: 11px">{{ fmtTime(row.dispatchTime) }}</span></template>
             </el-table-column>
@@ -418,6 +421,11 @@
         </el-form-item>
         <el-form-item label="截止时间" required>
           <el-date-picker v-model="assignForm.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm" placeholder="必须晚于当前时间" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="单价">
+          <el-input v-model="assignForm.unitPrice" placeholder="元/亩，可空；同一任务派给不同机手可不同价" style="width: 100%">
+            <template #append>元/亩</template>
+          </el-input>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="assignForm.remark" maxlength="120" show-word-limit placeholder="可选" />
@@ -1207,7 +1215,7 @@ async function refreshTimeout() {
 const assignVisible = ref(false)
 const assignMode = ref('single')
 const assignSubmitting = ref(false)
-const assignForm = reactive({ farmWorkId: '', farmWorkIds: [], assigneeId: '', deadline: '', remark: '' })
+const assignForm = reactive({ farmWorkId: '', farmWorkIds: [], assigneeId: '', deadline: '', unitPrice: '', remark: '' })
 const assignTaskOptions = computed(() => {
   const fromSuggestions = pendingTasks.value.map((t) => ({ id: t.farmWorkId, name: t.name || t.farmWorkId }))
   if (fromSuggestions.length) return fromSuggestions
@@ -1218,7 +1226,7 @@ const assignTaskOptions = computed(() => {
 
 function openAssign(mode, presetFarmWorkId) {
   assignMode.value = mode
-  Object.assign(assignForm, { farmWorkId: '', farmWorkIds: [], assigneeId: '', deadline: '', remark: '' })
+  Object.assign(assignForm, { farmWorkId: '', farmWorkIds: [], assigneeId: '', deadline: '', unitPrice: '', remark: '' })
   // 从「农田作业管理」行内“派单”跳转过来时，直接预选该条作业需求
   if (presetFarmWorkId) assignForm.farmWorkId = String(presetFarmWorkId)
   assignVisible.value = true
@@ -1257,6 +1265,8 @@ async function submitAssign() {
         farmWorkId: assignForm.farmWorkId,
         assigneeId: assignForm.assigneeId,
         deadline: assignForm.deadline,
+        // 单价可空；填了必须是非负数字
+        unitPrice: assignForm.unitPrice === '' ? null : Number(assignForm.unitPrice),
         remark: assignForm.remark
       })
       ElMessage.success(res.message || '派单成功')

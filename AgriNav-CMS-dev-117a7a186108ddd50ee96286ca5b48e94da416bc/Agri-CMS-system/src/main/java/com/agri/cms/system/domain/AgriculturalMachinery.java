@@ -57,6 +57,18 @@ public class AgriculturalMachinery {
      * 省市前缀
      */
     private String addressPrefix;
+    /**
+     * 适用作业类型（work 表 ID，逗号分隔，如 "4001,4002"）：派单时按任务作业类型筛选可用农机
+     */
+    private String workTypeIds;
+
+    public String getWorkTypeIds() {
+        return workTypeIds;
+    }
+
+    public void setWorkTypeIds(String workTypeIds) {
+        this.workTypeIds = workTypeIds;
+    }
 
     public String getAddressPrefix() {
         return addressPrefix;

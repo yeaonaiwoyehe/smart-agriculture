@@ -213,6 +213,68 @@ public class AgriculturalMachineryVO {
         this.crop = crop;
     }
 
+    /** 适用作业类型 ID，逗号分隔（如 "4001,4002"），对应 work 表 */
+    private String workTypeIds;
+    /** 适用作业类型名称，逗号分隔（由前端或服务端按 ID 映射） */
+    private String workTypeNames;
+    /** 今日作业面积（亩）：该机手手机号下今天已结束作业单的核算面积合计 */
+    private java.math.BigDecimal todayArea;
+    /** 今日作业效率（亩/小时） */
+    private java.math.BigDecimal efficiency;
+    /** 累计作业面积（亩） */
+    private java.math.BigDecimal totalArea;
+
+    /** 作业状态：作业中 / 闲置（按该手机号是否存在进行中的作业单推导） */
+    private String workStatus;
+
+    public String getWorkStatus() {
+        return workStatus;
+    }
+
+    public void setWorkStatus(String workStatus) {
+        this.workStatus = workStatus;
+    }
+
+    public java.math.BigDecimal getTodayArea() {
+        return todayArea;
+    }
+
+    public void setTodayArea(java.math.BigDecimal todayArea) {
+        this.todayArea = todayArea;
+    }
+
+    public java.math.BigDecimal getEfficiency() {
+        return efficiency;
+    }
+
+    public void setEfficiency(java.math.BigDecimal efficiency) {
+        this.efficiency = efficiency;
+    }
+
+    public java.math.BigDecimal getTotalArea() {
+        return totalArea;
+    }
+
+    public void setTotalArea(java.math.BigDecimal totalArea) {
+        this.totalArea = totalArea;
+    }
+
+    public String getWorkTypeIds() {
+        return workTypeIds;
+    }
+
+    public void setWorkTypeIds(String workTypeIds) {
+        this.workTypeIds = workTypeIds;
+    }
+
+    public String getWorkTypeNames() {
+        return workTypeNames;
+    }
+
+    public void setWorkTypeNames(String workTypeNames) {
+        this.workTypeNames = workTypeNames;
+    }
+
     @Override
     public String toString() {
         return "AgriculturalMachineryVO{" +
