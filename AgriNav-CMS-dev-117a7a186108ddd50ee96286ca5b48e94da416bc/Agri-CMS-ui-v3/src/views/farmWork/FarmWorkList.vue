@@ -172,12 +172,20 @@
         <el-table-column label="状态" width="88">
           <template #default="{ row }"><StatusTag :status="statusText(row.status)" /></template>
         </el-table-column>
-        <el-table-column label="操作" width="168" align="right">
+        <el-table-column label="操作" width="208" align="right">
           <template #default="{ row }">
+            <!-- 派单入口收敛到这里：任务在台账维护，派单动作跳到调度页并预选本条需求 -->
+            <el-button
+              v-if="canDispatchTask(row)"
+              link
+              type="primary"
+              size="small"
+              @click.stop="goDispatch(row)"
+            >派单</el-button>
             <el-button link type="primary" size="small" @click.stop="openDetail(row)">查看</el-button>
-            <el-button v-if="canUpdate" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
-            <!-- 后端 deleteById 是逻辑下架（status→1），不是物理删除；已结束的记录不再给可点入口。
-                 S14.59B：仅具备 home:farmWork:delete 时展示（与后端 @PreAuthorize 对齐）。 -->
+            <el-button v-if="canUpdate && !isWorkEnded(row.status)" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
+            <!-- 后端 deleteById 是逻辑下架（status→1），不是"完工"，也不是物理删除；
+                 已结束/已下架/已完成的任务不再给可点入口。 -->
             <el-button
               v-if="canDelete && !isWorkEnded(row.status)"
               link
@@ -187,9 +195,9 @@
               :disabled="endingRowId !== '' && endingRowId !== String(row.id)"
               @click.stop="handleEndWork(row)"
             >
-              结束作业
+              下架
             </el-button>
-            <span v-else-if="isWorkEnded(row.status)" class="cell-sub">已结束</span>
+            <span v-else-if="isWorkEnded(row.status)" class="cell-sub">{{ statusText(row.status) }}</span>
           </template>
         </el-table-column>
         <template #empty>
@@ -399,6 +407,7 @@ import { listCrops } from '@/api/crop'
 import { listFieldWorkOptions } from '@/api/fieldWork'
 // S14.59B：写操作统一走 services/api.js 封装（createTask / updateTask / revokeTask），
 // 不再直连 @/api/farmWork/farmWork；底层 API 文件与其函数全部保留，仅本页不再引用。
+import { useRouter } from 'vue-router'
 import { createTask, listTasks, revokeTask, updateTask } from '@/services/api'
 import { checkPermi } from '@/utils/permission'
 import { imageUrl } from '@/utils/adapter'
@@ -410,13 +419,14 @@ import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import Pagination from '@/components/Pagination/index.vue'
 
-// 状态取值来自后端 Common Constants：AVAILABLE=0（可接单）、NO_LONGER_AVAILABLE=1（已下架/过期），
-// list 查询固定排除 DELETE=2。未在字典表中找到对应的 label 定义，此处按后端常量标注。
+// 状态取值来自后端 Common Constants：AVAILABLE=0（可接单）、NO_LONGER_AVAILABLE=1（已下架/过期，
+// 由"下架"操作或截止时间到期写入）、COMPLETED=3（机手完工后自动写入），list 查询固定排除 DELETE=2。
 const STATUS_OPTIONS = [
   { value: '0', label: '可接单' },
-  { value: '1', label: '已结束' }
+  { value: '1', label: '已下架' },
+  { value: '3', label: '已完成' }
 ]
-const STATUS_TEXT = { 0: '可接单', 1: '已结束' }
+const STATUS_TEXT = { 0: '可接单', 1: '已下架', 3: '已完成' }
 
 const loading = ref(false)
 const loadError = ref('')
@@ -444,15 +454,14 @@ const isAdmin = computed(() => isAdminUser())
  * finance 及未识别角色拒绝加载。仅 admin 保留原功能。 */
 const tlUser = computed(() => !isAdmin.value && isTeamLeader())
 const financeUser = computed(() => isFinance())
-const roleLimited = computed(() => !isAdmin.value)
+// 页面可见范围：管理员 + 片区队长（队长由后端按本片区数据范围过滤），其余角色只看到无权限提示
+const roleLimited = computed(() => !isAdmin.value && !isTeamLeader())
 
-/* S14.59B：写操作按后端权限标识门禁，与 FarmWorkController 的注解一一对应
- * （add -> home:farmWork:add、update -> home:farmWork:update、delete -> home:farmWork:delete）。
- * 页面访问范围仍是 roleLimited（仅 admin），这里只在其之上再加一层，不放开 team_leader/finance；
- * checkPermi 含 *:*:* 通配，与后端 PermissionService#hasPermissions 同口径。 */
-const canCreate = computed(() => !roleLimited.value && checkPermi(['home:farmWork:add']))
-const canUpdate = computed(() => !roleLimited.value && checkPermi(['home:farmWork:update']))
-const canDelete = computed(() => !roleLimited.value && checkPermi(['home:farmWork:delete']))
+/* 写操作门禁：管理员与片区队长可发布/修改/下架任务；队长只能操作本片区数据，
+ * 由后端 assertCanManage 兜底校验。checkPermi 保留给 future 的按钮级授权。 */
+const canCreate = computed(() => !roleLimited.value && (isAdmin.value || isTeamLeader() || checkPermi(['home:farmWork:add'])))
+const canUpdate = computed(() => !roleLimited.value && (isAdmin.value || isTeamLeader() || checkPermi(['home:farmWork:update'])))
+const canDelete = computed(() => !roleLimited.value && (isAdmin.value || isTeamLeader() || checkPermi(['home:farmWork:delete'])))
 // 三个写权限是否至少有一个：仅用于“只有查看权限”的提示，不参与任何写操作判断。
 const canWrite = computed(() => canCreate.value || canUpdate.value || canDelete.value)
 
@@ -548,11 +557,20 @@ function statusText(status) {
   return STATUS_TEXT[Number(status)] || String(status)
 }
 
-// 2 = DELETE 是后端软删除标记，list 查询已排除，列表不会出现；这里一并视为不可再操作的终态。
+/* 派单：管理员/队长可把未结束的任务派给机手，跳转到调度页并预选该条需求 */
+const router = useRouter()
+function canDispatchTask(row) {
+  return !isWorkEnded(row.status) && (isAdmin.value || isTeamLeader())
+}
+function goDispatch(row) {
+  router.push({ path: '/dispatch', query: { farmWorkId: String(row.id) } })
+}
+
+// 2 = DELETE 是后端软删除标记，list 查询已排除，列表不会出现；3 = 已完成，由完工自动写入。
 function isWorkEnded(status) {
   if (status === null || status === undefined || status === '') return false
   const num = Number(status)
-  return num === 1 || num === 2
+  return num === 1 || num === 2 || num === 3
 }
 
 /* ---------------- 列表查询 ---------------- */
@@ -847,9 +865,20 @@ const EMPTY_FORM = () => ({
 
 const form = reactive(EMPTY_FORM())
 
-// 表单内可选的作物 / 作业类型 / 地块：现有选项 + 回显时保留的原始选项（按 id 去重）。
-const formCropOptions = computed(() => mergeOptions(cropOptions.value, formExtraCropOptions.value))
-const formWorkTypeSelectOptions = computed(() => mergeOptions(formWorkTypeOptions.value, formExtraWorkTypeOptions.value))
+// 表单内的可选作物 / 作业类型 / 地块：现有选项 + 回显时保留的原始选项（按 id 去重）。
+// 注意：cropOptions / formWorkTypeOptions 里存的是后端原始行（id + cropName / workName），
+// 而 el-option 与 mergeOptions 都要求 {value,label}；不做这层转换，下拉会永远显示"无数据"。
+function toSelectOption(item) {
+  if (!item) return null
+  if (item.value !== undefined && item.value !== null) return item
+  const id = item.id ?? item.cropId ?? item.workTypeId
+  if (id === undefined || id === null) return null
+  return { value: String(id), label: item.cropName || item.workName || `#${id}` }
+}
+const formCropOptions = computed(() => mergeOptions(
+  cropOptions.value.map(toSelectOption).filter(Boolean), formExtraCropOptions.value))
+const formWorkTypeSelectOptions = computed(() => mergeOptions(
+  formWorkTypeOptions.value.map(toSelectOption).filter(Boolean), formExtraWorkTypeOptions.value))
 const formLandPlotOptions = computed(() => mergeOptions(landPlotOptions.value, formExtraLandPlotOptions.value))
 // 仅用于提示：这些关联项不在“本人可选”的范围内。
 const formDetachedCrops = computed(() => formExtraCropOptions.value)
@@ -1067,6 +1096,9 @@ function openCreate() {
   resetForm()
   formVisible.value = true
   // 打开时并行准备下拉数据，失败不阻塞填写。
+  // 作物选项只在页面挂载时加载过一次；若那次失败（或后端刚修好），弹窗里会一直是"无数据"，
+  // 因此这里兜底重试一次。
+  if (!cropOptions.value.length) loadCrops()
   loadFormWorkTypeOptions()
   loadLandPlots()
 }
@@ -1234,9 +1266,10 @@ function handleFormClosed() {
 const endingRowId = ref('')
 
 async function handleEndWork(row) {
-  // S14.53C-7C：结束作业 = DELETE /farmWork/{id}，写操作 fail-closed
-  // S14.59B：再校验后端权限标识 home:farmWork:delete
-  if (!canDelete.value) return ElMessage.warning('当前账号无权结束农田作业（需要 home:farmWork:delete 权限）')
+  // 说明：这里是"下架"（DELETE /farmWork/{id} → status=1），不是"完工"。
+  // 完工是机手在 App 结束时产生的（作业单结束 + 任务变已完成），两者不要混用。
+  // S14.53C-7C：写操作 fail-closed；S14.59B：再校验 home:farmWork:delete
+  if (!canDelete.value) return ElMessage.warning('当前账号无权下架农田作业（需要 home:farmWork:delete 权限）')
   if (!row || typeof row !== 'object' || Array.isArray(row)) return
   const id = isEmptyId(row.id) ? '' : String(row.id)
   if (!id) {
@@ -1253,14 +1286,15 @@ async function handleEndWork(row) {
 
   try {
     await ElMessageBox.confirm(
-      `确认结束农田作业「${row.name || id}」？<br/><br/>`
-      + '结束后该作业状态将变为「已结束」，不再作为可接单任务展示给农机手。<br/>'
-      + '该操作<strong>不是物理删除</strong>：作业记录、作物关联、作业类型关联、地块关联都会保留，可随时在台账中查看。',
-      '结束作业确认',
+      `确认下架任务「${row.name || id}」？<br/><br/>`
+      + '下架后该任务不再出现在农机手的可认领列表里；'
+      + '<strong>已认领或正在作业的单子不会被自动结束</strong>，需要另行通知机手完工，或到调度页取消派单。<br/>'
+      + '该操作<strong>不是物理删除</strong>：任务记录、作物/作业类型/地块关联都会保留，可随时在台账中查看。',
+      '下架任务确认',
       {
         dangerouslyUseHTMLString: true,
         type: 'warning',
-        confirmButtonText: '确认结束',
+        confirmButtonText: '确认下架',
         cancelButtonText: '取消',
         confirmButtonClass: 'el-button--warning'
       }
@@ -1274,11 +1308,11 @@ async function handleEndWork(row) {
   try {
     // S14.59B：统一走 services/api.js 封装（内部 remote.remoteFarmWorkDelete -> DELETE /farmWork/{id}）
     await revokeTask(id)
-    ElMessage.success('已结束该农田作业，列表已按后端最新状态刷新。')
-    // 重新查询列表，状态显示完全以服务端为准；结束后记录仍在列表中展示为「已结束」。
+    ElMessage.success('已下架该任务，列表已按后端最新状态刷新。')
+    // 重新查询列表，状态显示完全以服务端为准；下架后记录仍在列表中展示为「已下架」。
     await getList()
   } catch (error) {
-    ElMessage.error(writeErrorText('结束作业', error, 'home:farmWork:delete'))
+    ElMessage.error(writeErrorText('下架任务', error, 'home:farmWork:delete'))
   } finally {
     endingRowId.value = ''
   }

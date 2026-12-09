@@ -35,7 +35,7 @@ public class FarmWorkController extends BaseController {
      */
     @Operation(summary = "新增寻找农机")
     @PostMapping("/add")
-    @PreAuthorize("@ss.hasPermi('home:farmWork:add')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
     public AjaxResult add(@Valid @RequestBody FarmWorkDTO farmWorkDTO) {
         //判断截止时间是否大于当前时间
         if (farmWorkDTO.getEndTime().isBefore(LocalDateTime.now())) {
@@ -55,7 +55,7 @@ public class FarmWorkController extends BaseController {
      */
     @Operation(summary = "下架寻找农机")
     @DeleteMapping("{id}")
-    @PreAuthorize("@ss.hasPermi('home:farmWork:delete')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
     public AjaxResult delete(@PathVariable String id) {
         farmWorkService.deleteById(id);
         return AjaxResult.success();
@@ -71,7 +71,7 @@ public class FarmWorkController extends BaseController {
      */
     @PutMapping
     @Operation(summary = "更新寻找农机")
-    @PreAuthorize("@ss.hasPermi('home:farmWork:update')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
     public AjaxResult update(@Valid @RequestBody FarmWorkDTO farmWorkDTO) {
         //判断截止时间是否大于当前时间
         if (farmWorkDTO.getEndTime().isBefore(LocalDateTime.now())) {

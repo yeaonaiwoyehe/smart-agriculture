@@ -1,5 +1,7 @@
 package com.agri.cms.web.controller.trajectory;
 
+import com.agri.cms.ai.agent.WorkOrderResult;
+import com.agri.cms.ai.agent.WorkOrderService;
 import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.common.core.domain.model.LoginUser;
@@ -35,6 +37,22 @@ public class TrajectoryInfoController extends BaseController {
 
     @Autowired
     private DataScopeService dataScopeService;
+
+    @Autowired
+    private WorkOrderService workOrderService;
+
+    /**
+     * 管理员强制结束进行中的作业单（机手失联、设备损坏等无法自行完工的场景）。
+     * 与机手完工的区别：会记录强制原因，便于事后追溯。
+     */
+    @Operation(summary = "强制结束作业单（管理员/队长）")
+    @PutMapping("/{id}/force-end")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
+    public AjaxResult forceEnd(@PathVariable String id,
+                               @RequestParam(required = false) String reason) {
+        WorkOrderResult result = workOrderService.forceEnd(id, reason, String.valueOf(getUserId()));
+        return result.success() ? AjaxResult.success(result.message()) : AjaxResult.error(result.message());
+    }
 
     /**
      * 根据轨迹信息上传轨迹信息

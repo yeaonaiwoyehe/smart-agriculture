@@ -11,7 +11,9 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/landPlot/{id}/split")
-@PreAuthorize("@ss.hasPermi('field:square:update')")
+// field:square:update 在 sys_menu 中没有对应按钮，除 admin 外所有角色都会被 403 拦掉；
+// 这里按"谁来管地块"放行：管理员/公司管理员/片区队长（队长只能拆本片区地块，由 service 的 creator 归属校验兜底）
+@PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
 public class LandPlotSplitController extends BaseController {
     private final LandPlotSplitService service;
 

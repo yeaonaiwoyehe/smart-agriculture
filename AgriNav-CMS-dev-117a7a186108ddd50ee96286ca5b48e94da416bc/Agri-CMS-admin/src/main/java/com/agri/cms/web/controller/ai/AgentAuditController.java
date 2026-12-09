@@ -7,6 +7,7 @@ import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.common.core.page.TableDataInfo;
 import com.agri.cms.common.exception.ServiceException;
 import com.agri.cms.common.utils.LoginScope;
+import com.agri.cms.common.utils.SecurityUtils;
 import com.agri.cms.system.service.DataScopeService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.swagger.v3.oas.annotations.Operation;
@@ -45,7 +46,7 @@ public class AgentAuditController extends BaseController {
 
     @Operation(summary = "分页查询审计记录")
     @GetMapping("/list")
-    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,operator')")
     public TableDataInfo list(AgentAuditLog query,
                               @RequestParam(required = false) String beginTime,
                               @RequestParam(required = false) String endTime) {
@@ -66,7 +67,7 @@ public class AgentAuditController extends BaseController {
 
     @Operation(summary = "查询审计记录详情")
     @GetMapping("/{id}")
-    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,operator')")
     public AjaxResult getInfo(@PathVariable Long id) {
         AgentAuditLog auditLog = auditLogMapper.selectById(id);
         if (auditLog != null) {
@@ -76,7 +77,7 @@ public class AgentAuditController extends BaseController {
     }
 
     /**
-     * 审计数据范围：全量角色不加条件；队长限本片区用户。
+     * 审计数据范围：全量角色不加条件；队长限本片区用户；机手等其他角色仅限本人。
      */
     private void applyScope(QueryWrapper<AgentAuditLog> wrapper) {
         LoginScope scope = LoginScope.current();
@@ -90,11 +91,15 @@ public class AgentAuditController extends BaseController {
             } else {
                 wrapper.in("user_id", userIds);
             }
+            return;
         }
+        // 机手（operator）等其余角色：只能看自己的记录
+        // App 端用 /agent/audit/list 读取本人认领结果，因此必须放行但限定本人
+        wrapper.eq("user_id", String.valueOf(SecurityUtils.getUserId()));
     }
 
     /**
-     * 审计详情所有权：全量角色放行；队长仅能读本片区用户的记录。
+     * 审计详情所有权：全量角色放行；队长仅能读本片区用户；其余角色仅限本人。
      */
     private void assertCanRead(AgentAuditLog auditLog) {
         LoginScope scope = LoginScope.current();
@@ -106,6 +111,11 @@ public class AgentAuditController extends BaseController {
                 return;
             }
             throw new ServiceException("无权查看其他片区的审计记录", 403);
+        }
+        // 机手等其余角色：只能读自己的
+        if (auditLog.getUserId() != null
+                && auditLog.getUserId().equals(String.valueOf(SecurityUtils.getUserId()))) {
+            return;
         }
         throw new ServiceException("无权查看审计记录", 403);
     }

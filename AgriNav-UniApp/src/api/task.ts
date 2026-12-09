@@ -24,15 +24,15 @@ export interface ClaimResult {
 
 /**
  * 真实后端数据来源：
- * - POST /farmWork/list      可认领的农活（farm_work）
- * - GET  /dispatch/list      派给我的作业单（work_dispatch）
- * - PUT  /dispatch/{id}/accept  机手接单
- * - GET  /dispatch/{id}      派单详情
+ * - GET  /dispatch/list      派给我的作业单（work_dispatch，后端按当前机手强制过滤）
+ * - PUT  /dispatch/{id}/accept  机手自己接收任务（不经智能助手）
+ * - POST /farmWork/list      农活列表（仅用于补充「已在助手中认领」的历史记录和地块/单价回填）
  * - GET  /pricingRule/list   作业单价规则（4001-4006）
  * - GET  /landPlot           地块（经 fetchPlots 解析 WKT）
  *
- * 说明：农活（F00x）本身没有 REST 接单接口，认领需通过智能助手「帮我接 F00x」；
- * 派单（work_dispatch）有真实接单接口。
+ * 可见性规则（2026-12 与队长确认）：后端存在农活/地块 ≠ 农机手可见；
+ * 只有队长派单（work_dispatch 派给我）后，机手才能在「待接收」里看到任务并自己接收；
+ * 未派单的农活一律不展示。
  */
 
 /** work_type(2001-2008) → 单价规则类型(4001-4006)，与后端 TaskQueryService 保持一致 */
@@ -185,7 +185,8 @@ async function fetchMyClaims(): Promise<Map<string, ClaimInfo>> {
 function mapDispatchStatus(status?: string): TaskStatus | null {
   switch (status) {
     case 'DISPATCHED':
-      return 'claimed'
+      // 队长已派给我、我还没接收 → 待接收
+      return 'pending'
     case 'ACCEPTED':
       return 'working'
     case 'COMPLETED':
@@ -229,7 +230,7 @@ function farmWorkToTask(
     contactPhone: work.phoneNumber || '',
     claimedAt: claim?.claimedAt,
     receiptNo: claim?.receiptNo,
-    // 农活没有 REST 接单接口，接单入口走智能助手
+    // 历史助手认领记录仅作展示（已认领待作业），不提供接单入口
     claimable: false
   }
 }
@@ -270,8 +271,8 @@ function dispatchToTask(
     claimedAt: toTime(dispatch.acceptTime) || claim?.claimedAt,
     receiptNo: claim?.receiptNo,
     finishedAt: toTime(dispatch.completeTime) || undefined,
-    // 已在助手中认领过的，不再提供重复接单入口
-    claimable: status === 'claimed' && !claim
+    // 待接收的派单可以直接自己接收（PUT /dispatch/{id}/accept），不走助手
+    claimable: status === 'pending'
   }
 }
 
@@ -310,26 +311,23 @@ async function buildAllTasks(force = false): Promise<Task[]> {
 
   const tasks: Task[] = []
   const listedWorkIds = new Set<string>()
-  works.forEach((w) => {
-    const claim = claims.get(w.id)
-    if (claim) {
-      listedWorkIds.add(w.id)
-      tasks.push(farmWorkToTask(w, plotMap, units, claim))
-      return
-    }
-    if (w.status === undefined || w.status === 0) {
-      listedWorkIds.add(w.id)
-      tasks.push(farmWorkToTask(w, plotMap, units))
-    }
-  })
-  // 派单只补充「已完成 / 已超时」这两类农活列表里看不到的历史记录；
-  // 进行中的派单与农活本身重复，跳过以免同一任务出现两次、口径与助手不一致。
+  // 1) 派单为主：/dispatch/list 后端已按当前机手过滤，只返回派给我的单。
+  //    DISPATCHED → 待接收（可自己接收）；ACCEPTED → 进行中；COMPLETED/TIMEOUT → 历史。
   dispatches.forEach((d) => {
-    if (d.status !== 'COMPLETED' && d.status !== 'TIMEOUT') return
-    if (d.farmWorkId && listedWorkIds.has(d.farmWorkId)) return
-    const task = dispatchToTask(d, workMap, plotMap, units)
-    if (task) tasks.push(task)
+    const task = dispatchToTask(d, workMap, plotMap, units, d.farmWorkId ? claims.get(d.farmWorkId) : undefined)
+    if (task) {
+      tasks.push(task)
+      if (d.farmWorkId) listedWorkIds.add(d.farmWorkId)
+    }
   })
+  // 2) 补充：仅在助手里认领过、但还没有派单记录的农活（保持与助手口径一致）
+  works.forEach((w) => {
+    if (listedWorkIds.has(w.id)) return
+    const claim = claims.get(w.id)
+    if (claim) tasks.push(farmWorkToTask(w, plotMap, units, claim))
+  })
+  // 3) 未派单且未认领的农活不展示：后端存在地块 ≠ 农机手可见，
+  //    只有派给机手之后才会出现在「待接收」列表里。
   cache = { at: Date.now(), tasks }
   return tasks
 }

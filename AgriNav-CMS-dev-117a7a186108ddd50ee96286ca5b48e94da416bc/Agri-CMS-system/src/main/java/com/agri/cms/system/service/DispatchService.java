@@ -1,5 +1,8 @@
 package com.agri.cms.system.service;
 
+import com.agri.cms.ai.agent.AgentTaskClaim;
+import com.agri.cms.ai.agent.TaskQueryService;
+import com.agri.cms.ai.agent.mapper.AgentTaskClaimMapper;
 import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.common.exception.ServiceException;
 import com.agri.cms.common.utils.LoginScope;
@@ -52,17 +55,21 @@ public class DispatchService {
     private final FarmWorkLandPlotMapper workLandPlotMapper;
     private final SysUserMapper sysUserMapper;
     private final DataScopeService dataScopeService;
+    /** 认领记录：派单时同步写入，把任务锁定给被派机手，防止 App 端被他人认领 */
+    private final AgentTaskClaimMapper claimMapper;
 
     public DispatchService(WorkDispatchMapper dispatchMapper,
                            FarmWorkInfoMapper farmWorkMapper,
                            FarmWorkLandPlotMapper workLandPlotMapper,
                            SysUserMapper sysUserMapper,
-                           DataScopeService dataScopeService) {
+                           DataScopeService dataScopeService,
+                           AgentTaskClaimMapper claimMapper) {
         this.dispatchMapper = dispatchMapper;
         this.farmWorkMapper = farmWorkMapper;
         this.workLandPlotMapper = workLandPlotMapper;
         this.sysUserMapper = sysUserMapper;
         this.dataScopeService = dataScopeService;
+        this.claimMapper = claimMapper;
     }
 
     /**
@@ -170,6 +177,8 @@ public class DispatchService {
         dispatch.setDispatchTime(now);
         dispatch.setRemark(remark);
         dispatchMapper.insert(dispatch);
+        // 派单即锁定任务：写一条认领记录，App 端其他机手再认领会提示"已被认领"
+        lockTaskToAssignee(farmWorkId, assignee, dispatch.getDispatchNo());
 
         log.info("[A-19] 派单成功：{} 农活={} 机手={} 时限={}",
                 dispatch.getDispatchNo(), farmWorkId, assigneeId, deadline);
@@ -223,6 +232,8 @@ public class DispatchService {
         }
         dispatch.setStatus(WorkDispatch.STATUS_CANCELLED);
         dispatchMapper.updateById(dispatch);
+        // 取消派单同时释放任务锁定，任务回到可认领状态
+        releaseTaskClaim(dispatch);
         log.info("[A-19] 管理员 {} 取消派单 {}", operatorId, dispatch.getDispatchNo());
     }
 
@@ -241,6 +252,8 @@ public class DispatchService {
             // 仅命中仍处于开放状态的单并更新为 TIMEOUT；已超时单不在 OPEN_STATUSES，重复执行不会重复处理，天然幂等。
             dispatch.setStatus(WorkDispatch.STATUS_TIMEOUT);
             dispatchMapper.updateById(dispatch);
+            // 超时同样释放任务锁定，避免任务被超时单长期占住
+            releaseTaskClaim(dispatch);
             log.info("[A-19] 超时状态变更：派单={} {}->{} 操作人={}",
                     dispatch.getId(), previousStatus, WorkDispatch.STATUS_TIMEOUT, operator);
         }
@@ -410,5 +423,45 @@ public class DispatchService {
             case WorkDispatch.STATUS_CANCELLED -> "已取消";
             default -> status;
         };
+    }
+
+    /**
+     * 派单时把任务锁定给被派机手：写一条 CLAIMED 认领记录。
+     *
+     * 认领与派单原来是两套互不感知的机制（agent_task_claim / work_dispatch），
+     * 会出现"派给了张三、李四却还能在 App 认领"的冲突。这里以认领记录作为唯一锁，
+     * 已存在认领记录时直接跳过（幂等）。
+     */
+    private void lockTaskToAssignee(String farmWorkId, SysUser assignee, String dispatchNo) {
+        Long claimed = claimMapper.selectCount(new LambdaQueryWrapper<AgentTaskClaim>()
+                .eq(AgentTaskClaim::getFarmWorkId, farmWorkId)
+                .eq(AgentTaskClaim::getStatus, TaskQueryService.ClaimStatus.CLAIMED.code()));
+        if (claimed != null && claimed > 0) {
+            return;
+        }
+        AgentTaskClaim claim = new AgentTaskClaim();
+        claim.setFarmWorkId(farmWorkId);
+        claim.setUserId(String.valueOf(assignee.getUserId()));
+        claim.setUserName(assignee.getUserName());
+        claim.setNickName(assignee.getNickName());
+        // 派单号同时作为认领回执号，便于两个页面对账
+        claim.setReceiptNo(dispatchNo);
+        claim.setStatus(TaskQueryService.ClaimStatus.CLAIMED.code());
+        claim.setCreateTime(LocalDateTime.now());
+        claimMapper.insert(claim);
+        log.info("[A-19] 派单锁定任务：农活={} 机手={} 回执={}", farmWorkId, assignee.getUserId(), dispatchNo);
+    }
+
+    /**
+     * 取消/超时派单时释放任务锁定，让任务重新回到可认领状态。
+     */
+    private void releaseTaskClaim(WorkDispatch dispatch) {
+        if (dispatch.getFarmWorkId() == null || dispatch.getAssigneeId() == null) {
+            return;
+        }
+        claimMapper.delete(new LambdaQueryWrapper<AgentTaskClaim>()
+                .eq(AgentTaskClaim::getFarmWorkId, dispatch.getFarmWorkId())
+                .eq(AgentTaskClaim::getUserId, dispatch.getAssigneeId())
+                .eq(AgentTaskClaim::getStatus, TaskQueryService.ClaimStatus.CLAIMED.code()));
     }
 }

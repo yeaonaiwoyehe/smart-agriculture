@@ -152,8 +152,8 @@ const router = createRouter({
 
 router.afterEach((to) => {
   document.title = to.meta?.title
-    ? `${to.meta.title} · 田界智航`
-    : '田界智航 · 农机作业管控智能管理平台'
+    ? `${to.meta.title} · 田野通`
+    : '田野通 · 农机作业管控平台'
 })
 
 export default router

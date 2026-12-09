@@ -213,7 +213,7 @@ public class StartWorkTool implements AgentTool {
 
         WorkOrderResult result = workOrderService.startWork(
                 plotId, workType, width, reportedArea, longitude, latitude,
-                String.valueOf(userId), userName);
+                String.valueOf(userId), userName, workNo);
 
         if (!result.success()) {
             return ToolResult.fail(result.message());

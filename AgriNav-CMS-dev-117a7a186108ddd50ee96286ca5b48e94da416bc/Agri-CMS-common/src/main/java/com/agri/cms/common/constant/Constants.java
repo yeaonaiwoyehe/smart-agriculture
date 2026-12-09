@@ -271,6 +271,8 @@ public class Constants {
     public static final Integer CODE_SUCCESS = 200;
     public static final int AVAILABLE = 0;
     public static final int NO_LONGER_AVAILABLE = 1;
+    /** 任务已完成：关联作业单结束后写入，用于自动释放地块占用 */
+    public static final int COMPLETED = 3;
     public static final String MATH = "math";
     public static final String CHAR = "char";
     public static final String CODE_OK = "Ok";

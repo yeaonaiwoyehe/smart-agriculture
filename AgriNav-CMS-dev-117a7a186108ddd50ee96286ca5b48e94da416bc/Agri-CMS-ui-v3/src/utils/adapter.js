@@ -871,7 +871,10 @@ export function sysUserDetailFromBackend(payload = {}) {
     loginIp: str(user.loginIp),
     remark: str(user.remark),
     roles,
-    posts
+    posts,
+    // 编辑表单回填需要原始关联 ID：roles/posts 只保留了展示字段
+    roleIds,
+    postIds
   }
 }
 

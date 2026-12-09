@@ -3,7 +3,7 @@
     <!-- 应用启动加载壳（S14.29B）：mount 后初始导航完成前显示加载提示，避免纯白屏 -->
     <div v-if="!routerReady && !appStore.bootFailed" class="boot-loading">
       <div class="boot-loading__spinner"></div>
-      <div>田界智航 · 正在加载</div>
+      <div>田野通 · 正在加载</div>
     </div>
 
     <!-- 初始化瞬时失败（超时/网络异常/服务端 5xx）：保留 Token 与目标路由，提供手动重试 -->

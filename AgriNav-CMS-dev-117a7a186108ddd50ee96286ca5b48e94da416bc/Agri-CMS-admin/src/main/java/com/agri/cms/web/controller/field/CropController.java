@@ -34,11 +34,14 @@ public class CropController {
      * @since 2024/9/22
      */
     @GetMapping("/getCrop")
-    @PreAuthorize("@ss.hasPermi('field:crop:check')")
     @Operation(summary = "查看数据库中可用的作物列表")
     public AjaxResult getCrops() {
+        // 只读字典接口，登录即可读取：原先 hasPermi('field:crop:check') 在 sys_menu 中没有对应按钮，
+        // 除 admin（*:*:*）外所有角色都被 403 拦掉，导致新增任务时"作物"下拉为空。
         QueryWrapper<Crop> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq(Constants.IS_STILL_AVAILABLE, Constants.IS_AVAILABLE);
+        // 修正：is_deleted 与"可用"语义相反，必须查 false；原写 Constants.IS_AVAILABLE(=TRUE)
+        // 只会查出已删除作物，正常作物永远返回空列表。
+        queryWrapper.eq(Constants.IS_STILL_AVAILABLE, Boolean.FALSE);
         return AjaxResult.success(cropService.list(queryWrapper));
     }
 

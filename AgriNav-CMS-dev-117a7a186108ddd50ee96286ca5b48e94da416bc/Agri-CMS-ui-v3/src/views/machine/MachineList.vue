@@ -186,6 +186,48 @@
           </el-table>
         </PanelCard>
       </el-tab-pane>
+
+      <!-- 机手作业进度：谁负责哪块地、进行到哪一步（数据由认领/派单→任务→地块→作业单推导） -->
+      <el-tab-pane label="机手进度" name="progress">
+        <PanelCard title="机手作业进度" sub="谁负责哪块地、进行到哪一步">
+          <template #extra>
+            <el-select v-model="progressFilter" size="small" style="width: 136px" @change="loadProgress">
+              <el-option label="全部进度" value="" />
+              <el-option label="已分配待开工" value="ASSIGNED" />
+              <el-option label="进行中" value="IN_PROGRESS" />
+              <el-option label="已完成" value="COMPLETED" />
+              <el-option label="已取消" value="CANCELLED" />
+            </el-select>
+            <el-button size="small" :icon="Refresh" :loading="progressLoading" @click="loadProgress">刷新</el-button>
+          </template>
+          <el-alert v-if="progressError" type="error" :closable="false" show-icon class="mb-2" :title="progressError" />
+          <el-empty v-else-if="!progressLoading && !progressRows.length" description="暂无已分配或已认领的任务" />
+          <el-table v-else v-loading="progressLoading" :data="progressRows" size="small" border stripe>
+            <el-table-column label="机手" min-width="150">
+              <template #default="{ row }">
+                <div>{{ row.operatorNick || row.operatorName || row.operatorId }}</div>
+                <div class="cell-sub mono">{{ row.operatorName }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="taskName" label="任务" min-width="130" show-overflow-tooltip />
+            <el-table-column label="地块" min-width="150" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.plotName || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="面积(亩)" width="92" align="right">
+              <template #default="{ row }">{{ row.area ?? '—' }}</template>
+            </el-table-column>
+            <el-table-column label="进度" width="130">
+              <template #default="{ row }"><StatusTag :status="row.progressText" /></template>
+            </el-table-column>
+            <el-table-column label="作业单" width="160">
+              <template #default="{ row }"><span class="mono">{{ row.workOrderId || '—' }}</span></template>
+            </el-table-column>
+            <el-table-column label="最近更新" width="140">
+              <template #default="{ row }">{{ formatTime(row.updateTime) || '—' }}</template>
+            </el-table-column>
+          </el-table>
+        </PanelCard>
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 农机类型字典 Dialog -->
@@ -297,6 +339,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Picture, Plus, Refresh } from '@element-plus/icons-vue'
 import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
 import { listCrops } from '@/api/crop'
+import { get } from '@/utils/request'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -324,6 +367,37 @@ const WORK_LOCATION_STALE_HOURS = 48
 const WORK_LOCATION_RETRY = 1
 
 const tab = ref('machines')
+
+/* ---------------- 机手作业进度（第三个页签） ----------------
+ * GET /operatorProgress/list：按机手列出「哪块地 + 干到哪一步」，
+ * 进度由后端从认领/派单 → 任务 → 地块 → 作业单推导，不在前端拼接。
+ * 首次切到该页签才请求，避免进入页面就多发一次。
+ */
+const progressRows = ref([])
+const progressLoading = ref(false)
+const progressError = ref('')
+const progressFilter = ref('')
+let progressLoaded = false
+
+async function loadProgress() {
+  progressLoading.value = true
+  progressError.value = ''
+  try {
+    const res = await get('/operatorProgress/list', progressFilter.value ? { progress: progressFilter.value } : undefined)
+    const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : [])
+    progressRows.value = list
+    progressLoaded = true
+  } catch (error) {
+    progressRows.value = []
+    progressError.value = `机手进度加载失败：${error?.response?.data?.msg || error?.message || '未知错误'}`
+  } finally {
+    progressLoading.value = false
+  }
+}
+
+watch(tab, (name) => {
+  if (name === 'progress' && !progressLoaded) loadProgress()
+})
 
 const allMachines = ref([])
 const baseError = ref('')
