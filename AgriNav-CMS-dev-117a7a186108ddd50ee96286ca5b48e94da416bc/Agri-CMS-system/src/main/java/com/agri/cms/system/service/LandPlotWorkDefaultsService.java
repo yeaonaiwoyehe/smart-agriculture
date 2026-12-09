@@ -4,7 +4,6 @@ import com.agri.cms.common.exception.ServiceException;
 import com.agri.cms.system.mapper.LandPlotWorkDefaultsMapper;
 import com.agri.cms.system.service.accounting.TrajectoryAccountingService;
 import com.agri.cms.system.service.boundary.BoundaryQueryService.Actor;
-import com.baomidou.dynamic.datasource.annotation.DS;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,7 +11,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 @Service
-@DS("pg")
 public class LandPlotWorkDefaultsService {
     public record Defaults(BigDecimal unitPrice, Integer widthCm, String qualityRequirement) { }
     public record Request(BigDecimal unitPrice, BigDecimal widthCm, String qualityRequirement) { }

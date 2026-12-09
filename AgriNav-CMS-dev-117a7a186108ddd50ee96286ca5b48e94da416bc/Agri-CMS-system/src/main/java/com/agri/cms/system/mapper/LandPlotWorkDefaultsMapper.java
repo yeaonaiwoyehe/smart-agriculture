@@ -1,12 +1,10 @@
 package com.agri.cms.system.mapper;
 
 import com.agri.cms.system.service.LandPlotWorkDefaultsService.Defaults;
-import com.baomidou.dynamic.datasource.annotation.DS;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
-@DS("pg")
 public interface LandPlotWorkDefaultsMapper {
     @Select("""
             <script>

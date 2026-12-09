@@ -6,7 +6,6 @@ import com.agri.cms.common.exception.ServiceException;
 import com.agri.cms.system.mapper.LandPlotBoundaryEditMapper;
 import com.agri.cms.system.mapper.LandPlotSplitMapper;
 import com.agri.cms.system.service.boundary.BoundaryQueryService.Actor;
-import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
@@ -27,7 +26,6 @@ import java.util.List;
 import static com.agri.cms.system.service.boundary.LandPlotBoundaryEditModels.*;
 
 @Service
-@DS("pg")
 public class LandPlotBoundaryEditService {
     private static final Logger log = LoggerFactory.getLogger(LandPlotBoundaryEditService.class);
     private static final GeometryFactory GEOMETRY = new GeometryFactory();
