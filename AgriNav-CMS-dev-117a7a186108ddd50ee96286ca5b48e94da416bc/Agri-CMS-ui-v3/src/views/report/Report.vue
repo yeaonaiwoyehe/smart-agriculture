@@ -122,7 +122,7 @@
           <span v-if="region.errors.provinceTopWork" class="tw-err">加载失败：{{ region.errors.provinceTopWork.message }}</span>
           <span v-else-if="region.regionMeta?.topWorkProvince" class="tw-value">
             {{ region.regionMeta.topWorkProvince.name }}
-            <small class="tw-sub"> · {{ num(region.regionMeta.topWorkProvince.value) }} 条任务</small>
+            <small class="tw-sub"> · {{ region.regionMeta.topWorkProvince.value == null ? '—' : num(region.regionMeta.topWorkProvince.value) }} 条任务</small>
           </span>
           <span v-else class="tw-muted">后端未返回数据</span>
         </div>
@@ -149,7 +149,7 @@
               <el-option
                 v-for="p in region.series.provincePlots"
                 :key="p.name"
-                :label="`${p.name}（${p.value ?? 0} 块）`"
+                :label="`${p.name}（${p.value == null ? '—' : num(p.value)} 块）`"
                 :value="p.name"
               />
             </el-select>
@@ -162,7 +162,7 @@
           />
           <div v-else-if="drilldownLoading" class="drilldown-loading">加载中…</div>
           <el-alert v-else-if="drilldownError" type="error" :closable="false" show-icon
-            title="下钻加载失败" :description="drilldownError.message" />
+            :title="drilldownError.title || '下钻加载失败'" :description="drilldownError.message" />
           <el-empty v-else-if="drilldownProvinceName && !drilldownLoading" description="后端无该省行政区划地块数据（可能返回 null）" />
           <div v-else class="tw-muted" style="padding: 20px 0">等待触发下钻</div>
         </template>
@@ -197,12 +197,10 @@
             </div>
             <el-table v-if="trajPlotRows.length" :data="trajPlotRows" size="small" max-height="220" style="width: 100%">
               <el-table-column prop="plotId" label="地块ID" min-width="90" />
-              <el-table-column prop="total" label="轨迹数" width="80" align="right" />
-              <el-table-column prop="valid" label="有效" width="70" align="right" />
-              <el-table-column prop="invalid" label="无效" width="70" align="right" />
-              <el-table-column label="质量分" width="90" align="right">
-                <template #default="{ row }">{{ row.score == null ? '—' : row.score }}</template>
-              </el-table-column>
+              <el-table-column prop="total" label="轨迹数" width="80" align="right" :formatter="cellOrDash" />
+              <el-table-column prop="valid" label="有效" width="70" align="right" :formatter="cellOrDash" />
+              <el-table-column prop="invalid" label="无效" width="70" align="right" :formatter="cellOrDash" />
+              <el-table-column prop="score" label="质量分" width="90" align="right" :formatter="cellOrDash" />
             </el-table>
             <el-empty v-else description="所选范围内无地块轨迹质量数据" :image-size="60" />
           </template>
@@ -379,7 +377,13 @@ const assistantRef = ref(null)
 const opSort = reactive({ prop: 'area', order: 'descending' })
 const sampleQuestions = ['本月哪个片区作业效率最高？', '近 7 天识别到多少异常作业？', '各机手作业面积排行前 3 是谁？']
 
-const num = (n = 0) => Number(n).toLocaleString('zh-CN', { maximumFractionDigits: 1 })
+// S15.5A：只格式化后端返回的真实数值；缺失、空串、非数值统一显示「—」，
+// 不把数据结构异常或空值伪装成 0（原 num(n = 0) 会把 null 显示成 0、undefined 显示成 NaN）。
+const num = (n) => {
+  if (n === null || n === undefined || n === '') return '—'
+  const v = Number(n)
+  return Number.isFinite(v) ? v.toLocaleString('zh-CN', { maximumFractionDigits: 1 }) : '—'
+}
 const visibleDistricts = computed(() => report.value.district || [])
 const visibleOperators = computed(() => report.value.operator || [])
 const sortedOperators = computed(() => {
@@ -434,14 +438,24 @@ const drilldownLoading = ref(false)
 const drilldownError = ref(null)
 const drilldownData = ref([])
 const drilldownProvinceName = ref('')
+let drilldownSeq = 0
 
 async function loadRegion() {
   // S14.53C-6B：全国省份统计为全局指标，仅管理员加载（面板已对其他角色隐藏）
   if (!adminAll.value) return
   try {
-    region.value = await getRegionStats()
-  } catch {
-    // getRegionStats 内部已分项降级；此处保底，避免影响主报表。
+    const result = await getRegionStats()
+    if (analysisAlive.value) region.value = result
+  } catch (e) {
+    // S15.5A：getRegionStats 内部已分项降级；若聚合函数本身仍抛错，必须显式写入失败态，
+    // 不能保持初始空 region —— 否则模板会显示「后端暂无省份地块数据」，把请求失败伪装成空数据。
+    if (!analysisAlive.value) return
+    const error = classifyApiError(e, '区域统计加载失败')
+    region.value = {
+      series: { provincePlots: [] },
+      regionMeta: { topWorkProvince: null, provinceMap: {}, provincesError: error },
+      errors: { provincePlots: error, provinceTopWork: error }
+    }
   }
 }
 
@@ -456,16 +470,21 @@ async function handleProvinceClick(provinceName) {
     ElMessage.warning(`未获取到「${provinceName}」的行政区划编码，无法下钻（可能缺少 field:address:check 权限）`)
     return
   }
+  // S15.5A：连续点击不同省份时，用序号丢弃过期响应，避免旧请求后返回覆盖新省份的下钻结果。
+  const seq = ++drilldownSeq
   drilldownProvinceName.value = provinceName
   drilldownLoading.value = true
   drilldownError.value = null
   drilldownData.value = []
   try {
-    drilldownData.value = await getProvinceDetailed(code)
+    const data = await getProvinceDetailed(code)
+    if (!analysisAlive.value || seq !== drilldownSeq) return
+    drilldownData.value = data
   } catch (e) {
-    drilldownError.value = e
+    if (!analysisAlive.value || seq !== drilldownSeq) return
+    drilldownError.value = apiErrorOf(e, '省份下钻加载失败。')
   } finally {
-    drilldownLoading.value = false
+    if (analysisAlive.value && seq === drilldownSeq) drilldownLoading.value = false
   }
 }
 
@@ -487,14 +506,16 @@ const traj = reactive({ loading: false, error: null, data: null })
 let trajSeq = 0
 const trajPlotRows = computed(() => {
   const map = traj.data?.plotQualityMap || {}
+  // S15.5A：后端字段缺失/非数值时保留 null，由表格显示「—」，不回退成真实的 0。
   return Object.entries(map).map(([plotId, q]) => ({
     plotId,
-    total: q?.totalTrajectories ?? 0,
-    valid: q?.validTrajectoryCount ?? 0,
-    invalid: q?.invalidTrajectoryCount ?? 0,
+    total: q?.totalTrajectories ?? null,
+    valid: q?.validTrajectoryCount ?? null,
+    invalid: q?.invalidTrajectoryCount ?? null,
     score: q?.qualityScore ?? null
   }))
 })
+const cellOrDash = (row, column, value) => (value == null ? '—' : value)
 async function runTraj(task) {
   const seq = ++trajSeq
   traj.loading = true
@@ -513,9 +534,22 @@ async function runTraj(task) {
   }
 }
 const loadTrajOverview = () => runTraj(getTrajectoryAnalysisOverviewData)
-const loadTrajByRange = () => runTraj(() => getTrajectoryAnalysisByTimeRange({
-  startTime: trajRange.value?.[0], endTime: trajRange.value?.[1]
-}))
+const loadTrajByRange = () => {
+  // S15.5A：后端 /analysis/trajectory/time-range 用
+  // @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") 解析 LocalDateTime；
+  // 该格式是零填充的定长时间串，可直接按字典序比较先后。
+  // 前端先拦住不完整或倒置的区间，避免把无效参数发给后端（后端空集合还会触发 SQL 异常 B11）。
+  const [startTime, endTime] = trajRange.value || []
+  if (!startTime || !endTime) {
+    ElMessage.warning('请选择完整的开始与结束时间')
+    return
+  }
+  if (String(startTime) > String(endTime)) {
+    ElMessage.warning('开始时间不能晚于结束时间')
+    return
+  }
+  runTraj(() => getTrajectoryAnalysisByTimeRange({ startTime, endTime }))
+}
 
 /* --- 地块轨迹质量：选择地块后查询聚合，不含原始轨迹点 --- */
 const plotQual = reactive({ loading: false, error: null, data: null, plotId: '' })
@@ -537,8 +571,14 @@ async function loadPlotQuality() {
   // S14.53C-6B：地块轨迹质量为全局分析，仅管理员可查询（面板已对其他角色隐藏）
   if (!adminAll.value) return
   const plotId = plotQual.plotId
-  if (!plotId) { plotQual.data = null; plotQual.error = null; return }
+  // S15.5A：清空选择也要让在途请求失效，否则旧请求返回后会把已清空的面板重新填回数据。
   const seq = ++plotSeq
+  if (!plotId) {
+    plotQual.data = null
+    plotQual.error = null
+    plotQual.loading = false
+    return
+  }
   plotQual.loading = true
   plotQual.error = null
   try {
@@ -608,8 +648,13 @@ async function loadLocationStats() {
   try {
     const data = await getStaticUserLocationStats()
     if (!analysisAlive.value || seq !== locSeq) return
+    // S15.5A：visitCount 缺失/非法时保留 null（图表显示缺口），不转换成真实的 0 次访问。
     locStats.list = (data || [])
-      .map((r) => ({ name: r?.location || '未知', value: Number(r?.visitCount) || 0, pct: r?.percentage || '' }))
+      .map((r) => {
+        const raw = r?.visitCount
+        const n = raw == null || raw === '' ? null : Number(raw)
+        return { name: r?.location || '未知', value: n !== null && Number.isFinite(n) ? n : null, pct: r?.percentage || '' }
+      })
       .filter((r) => r.name)
   } catch (err) {
     if (!analysisAlive.value || seq !== locSeq) return
@@ -620,7 +665,7 @@ async function loadLocationStats() {
   }
 }
 const locationOption = computed(() => {
-  const list = [...locStats.list].sort((a, b) => b.value - a.value).slice(0, 10)
+  const list = [...locStats.list].sort((a, b) => (b.value ?? 0) - (a.value ?? 0)).slice(0, 10)
   return {
     grid: { left: 44, right: 36, top: 16, bottom: 40, containLabel: true },
     tooltip: {
@@ -630,7 +675,7 @@ const locationOption = computed(() => {
         const p = params?.[0]
         if (!p) return ''
         const row = list[p.dataIndex]
-        return `${row.name}<br/>访问次数：${row.value}${row.pct ? `（${row.pct}）` : ''}`
+        return `${row.name}<br/>访问次数：${row.value == null ? '—' : row.value}${row.pct ? `（${row.pct}）` : ''}`
       }
     },
     xAxis: {
@@ -770,7 +815,7 @@ const trend7Option = computed(() => {
 
 /* S13.30 区域统计图表 */
 const provinceOption = computed(() => {
-  const list = [...region.value.series.provincePlots].sort((a, b) => (b.value || 0) - (a.value || 0))
+  const list = [...region.value.series.provincePlots].sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
   return {
     grid: { left: 44, right: 36, top: 16, bottom: 64, containLabel: true },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
@@ -785,13 +830,13 @@ const provinceOption = computed(() => {
       name: '地块数量',
       type: 'bar',
       barWidth: 14,
-      data: list.map((d) => d.value ?? 0),
+      data: list.map((d) => d.value),
       itemStyle: { borderRadius: [3, 3, 0, 0], color: '#146b45' }
     }]
   }
 })
 const provinceDetailOption = computed(() => {
-  const list = [...drilldownData.value].sort((a, b) => (b.value || 0) - (a.value || 0))
+  const list = [...drilldownData.value].sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
   return {
     grid: { left: 80, right: 36, top: 16, bottom: 24, containLabel: true },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
@@ -801,7 +846,7 @@ const provinceDetailOption = computed(() => {
       name: '地块数量',
       type: 'bar',
       barWidth: 12,
-      data: list.map((d) => d.value ?? 0),
+      data: list.map((d) => d.value),
       itemStyle: { borderRadius: [0, 4, 4, 0], color: '#1fae6b' }
     }]
   }
