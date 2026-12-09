@@ -408,7 +408,7 @@
       </el-alert>
       <el-form label-width="92px">
         <el-form-item v-if="assignMode === 'single'" label="作业需求" required>
-          <el-select v-model="assignForm.farmWorkId" filterable placeholder="选择待派作业需求" style="width: 100%">
+          <el-select v-model="assignForm.farmWorkId" filterable placeholder="选择待派作业需求" no-data-text="暂无可派作业（已认领/已派单/进行中的任务不会出现在这里）" style="width: 100%">
             <el-option v-for="t in assignTaskOptions" :key="t.id" :label="t.name" :value="t.id" />
           </el-select>
         </el-form-item>
@@ -1249,11 +1249,9 @@ async function loadMachineOptions() {
   }
 }
 const assignTaskOptions = computed(() => {
-  const fromSuggestions = pendingTasks.value.map((t) => ({ id: t.farmWorkId, name: t.name || t.farmWorkId }))
-  if (fromSuggestions.length) return fromSuggestions
-  return tasks.value
-    .filter((t) => Number(t.status) === 0)
-    .map((t) => ({ id: t.id, name: t.name || t.id }))
+  // 只使用后端下发的「待派作业」：已排除已认领、已派单、进行中、已完成的任务。
+  // 不再回退到全部 status=0 任务，否则"正在跑的任务"照样能被选中再派一次。
+  return pendingTasks.value.map((t) => ({ id: t.farmWorkId, name: t.name || t.farmWorkId }))
 })
 
 function openAssign(mode, presetFarmWorkId) {
