@@ -58,6 +58,16 @@ public interface AgentTool {
     }
 
     /**
+     * 该工具适用的端：ag=App 机手端，ma=管理端 Web。
+     *
+     * 默认两端都可用。涉及查看他人数据的工具应只声明 ma，
+     * App 端提问时会因工具不存在而只能回答本人数据。
+     */
+    default java.util.List<String> sides() {
+        return java.util.List.of(AiSideContext.APP, AiSideContext.ADMIN);
+    }
+
+    /**
      * 写操作的确认摘要，面向农机手的口语化文案（如"确认开始作业？地块：XX，类型：旋耕。"）。
      * 返回 null 时框架使用通用格式。
      */
