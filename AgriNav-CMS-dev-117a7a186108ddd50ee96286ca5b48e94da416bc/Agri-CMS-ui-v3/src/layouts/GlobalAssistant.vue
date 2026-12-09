@@ -94,18 +94,53 @@
           <span class="ga-size-hint">{{ Math.round(displayW) }} × {{ Math.round(displayH) }} · 拖动标题栏可移动</span>
         </div>
 
-        <div class="ga-chat">
-          <AgentChat
-            ref="chatRef"
-            :key="agentId"
-            :agent-id="agentId"
-            :page-context="pageContext"
-            :welcome-title="welcomeTitle"
-            :welcome-desc="welcomeDesc"
-            :preset-quick-asks="quickAsks"
-            compact
-            assistant-mode
-          />
+        <div class="ga-body">
+          <!-- 左侧会话栏：窗口够宽（或放大）时出现，窄窗口用头部的历史按钮 -->
+          <aside v-if="showRail" class="ga-rail">
+            <button class="ga-rail-new" @click="newChat">
+              <el-icon :size="14"><Plus /></el-icon>
+              新会话
+            </button>
+            <div class="ga-rail-title">历史会话</div>
+            <div class="ga-rail-list">
+              <div v-if="sessions.loading" class="ga-rail-empty">加载中…</div>
+              <div v-else-if="sessions.error" class="ga-rail-empty">{{ sessions.error }}</div>
+              <div v-else-if="!sessions.rows.length" class="ga-rail-empty">暂无历史会话</div>
+              <template v-else>
+                <div
+                  v-for="s in sessions.rows"
+                  :key="s.id"
+                  class="ga-rail-item"
+                  :class="{ active: String(s.id) === String(activeSessionId) }"
+                  @click="openSession(s)"
+                >
+                  <div class="ga-rail-t">{{ s.title || '未命名会话' }}</div>
+                  <div class="ga-rail-m">
+                    {{ s.messageCount === null || s.messageCount === undefined ? '—' : s.messageCount }} 条 ·
+                    {{ (s.lastMessageTime || s.createTime || '').slice(5, 16) }}
+                  </div>
+                </div>
+              </template>
+            </div>
+            <div v-if="sessions.rows.length && sessions.rows.length < sessions.total" class="ga-rail-more" @click="loadMore">
+              加载更多（{{ sessions.rows.length }}/{{ sessions.total }}）
+            </div>
+          </aside>
+
+          <div class="ga-chat">
+            <AgentChat
+              ref="chatRef"
+              :key="agentId"
+              :agent-id="agentId"
+              :page-context="pageContext"
+              :welcome-title="welcomeTitle"
+              :welcome-desc="welcomeDesc"
+              :preset-quick-asks="quickAsks"
+              compact
+              assistant-mode
+              @conversation-change="onConversationChange"
+            />
+          </div>
         </div>
 
         <!-- 右下角拖拽缩放 -->
@@ -189,6 +224,15 @@ function clamp(v, min, max) {
 
 const displayW = computed(() => (maximized.value ? viewport.w * 0.94 : size.w))
 const displayH = computed(() => (maximized.value ? viewport.h * 0.9 : size.h))
+
+// 窗口够宽（或放大）时展示左侧会话栏；窄窗口仍用头部的历史按钮
+const showRail = computed(() => maximized.value || size.w >= 760)
+const activeSessionId = ref(null)
+
+/** AgentChat 建会话/切会话时回传，用于高亮左侧列表 */
+function onConversationChange(id) {
+  activeSessionId.value = id ? String(id) : null
+}
 
 const panelStyle = computed(() => {
   if (maximized.value) {
@@ -310,6 +354,7 @@ async function openSession(s) {
       id: String(detail.conversation?.id ?? s.id),
       messages: detail.messages || []
     })
+    activeSessionId.value = String(detail.conversation?.id ?? s.id)
     ElMessage.success('已载入历史会话，后续提问将续接该会话')
   } catch (err) {
     ElMessage.error(classifyApiError(err).message || '会话载入失败')
@@ -337,6 +382,15 @@ function newChat() {
 function onKeydown(e) {
   if (e.key === 'Escape' && open.value) open.value = false
 }
+
+// 面板打开且会话栏可见时拉一次列表（放在 sessions 定义之后，避免 TDZ）
+watch(open, (v) => {
+  if (v && showRail.value) loadSessions(true)
+})
+watch(showRail, (v) => {
+  if (v && open.value) loadSessions(true)
+})
+
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onWindowResize)
@@ -522,11 +576,106 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.ga-chat {
+.ga-body {
   flex: 1;
   min-height: 0;
   display: flex;
+}
+/* 左侧会话栏 */
+.ga-rail {
+  width: 212px;
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-right: 1px solid var(--border);
+  padding: 10px 8px;
+}
+.ga-rail-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text-1);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.ga-rail-new:hover {
+  border-color: var(--brand-600);
+  color: var(--brand-700);
+  background: #f2f9f5;
+}
+.ga-rail-title {
+  margin: 12px 4px 6px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  letter-spacing: 0.3px;
+}
+.ga-rail-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ga-rail-item {
+  padding: 7px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  margin-bottom: 2px;
+}
+.ga-rail-item:hover {
+  background: #f2f9f5;
+  border-color: #d8e9e0;
+}
+.ga-rail-item.active {
+  background: #e8f6ee;
+  border-color: #b9e3cb;
+}
+.ga-rail-t {
+  font-size: 12px;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ga-rail-m {
+  font-size: 10px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+.ga-rail-empty {
+  padding: 8px 6px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.ga-rail-more {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  text-align: center;
+  font-size: 11px;
+  color: var(--brand-700);
+  cursor: pointer;
+}
+
+.ga-chat {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
   padding: 10px 12px 0;
+}
+/* AgentChat 根节点没有宽度，作为 flex 子项会按内容收缩；这里强制铺满 */
+.ga-chat :deep(.chat-wrap) {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
 }
 
 /* 右下角缩放手柄 */
