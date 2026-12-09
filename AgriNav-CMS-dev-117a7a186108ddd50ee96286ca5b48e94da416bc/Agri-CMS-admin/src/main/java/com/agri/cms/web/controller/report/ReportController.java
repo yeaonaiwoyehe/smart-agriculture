@@ -43,7 +43,11 @@ public class ReportController extends BaseController {
                                  @RequestParam(required = false) String workType,
                                  @RequestParam(required = false) String operator) {
         long userId = getUserId();
-        boolean admin = SecurityUtils.isAdmin(userId) || SecurityUtils.hasRole("admin");
+        // 报表内的异常判定要读取作业单归档轨迹，Actor.admin 决定能否跨机手读取。
+        // 财务与管理员同属全量报表范围（ReportServiceImpl.fullScope 已含 finance），
+        // 这里同步放开，仅作用于本报表计算链，不放宽其他业务接口。
+        boolean admin = SecurityUtils.isAdmin(userId) || SecurityUtils.hasRole("admin")
+                || SecurityUtils.hasRole("finance");
         return success(reportService.buildReport(dimension, start, end, new Actor(userId, getUsername(), admin),
                 new Criteria(district, workType, operator)));
     }
