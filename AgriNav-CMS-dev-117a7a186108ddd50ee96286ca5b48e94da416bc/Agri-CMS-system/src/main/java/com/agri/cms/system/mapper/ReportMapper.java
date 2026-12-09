@@ -113,7 +113,8 @@ public interface ReportMapper {
                        COALESCE(NULLIF(BTRIM(ti.phone_number), ''), '') AS operator_key
                 FROM public.trajectory_info ti
                 WHERE ti.status = 1 AND ti.start_time >= #{window.from} AND ti.start_time &lt; #{window.until}
-                  AND (#{window.scope.admin} OR ti.created_by = #{window.scope.userId}
+                  AND (#{window.scope.admin} OR #{window.scope.deptScoped}
+                       OR ti.created_by = #{window.scope.userId}
                        OR ti.phone_number = #{window.scope.phone,jdbcType=VARCHAR})
             """ + PHONE_DEPT_SCOPE + """
             ), trajectory_dimensions AS (
@@ -135,7 +136,8 @@ public interface ReportMapper {
                 FROM public.work_dispatch wd
                 WHERE wd.status IN ('DISPATCHED', 'ACCEPTED', 'COMPLETED', 'TIMEOUT')
                   AND wd.dispatch_time >= #{window.from} AND wd.dispatch_time &lt; #{window.until}
-                  AND (#{window.scope.admin} OR wd.assignee_id = #{window.scope.userId}
+                  AND (#{window.scope.admin} OR #{window.scope.deptScoped}
+                       OR wd.assignee_id = #{window.scope.userId}
                        OR wd.dispatch_by = #{window.scope.userId})
             """ + USER_DEPT_SCOPE + """
             ), dispatch_types AS (
@@ -161,7 +163,8 @@ public interface ReportMapper {
                 SELECT s.id, s.create_time, s.total_amount, s.phone_number
                 FROM public.settlement s
                 WHERE s.create_time >= #{window.from} AND s.create_time &lt; #{window.until}
-                  AND (#{window.scope.admin} OR s.phone_number = #{window.scope.phone,jdbcType=VARCHAR})
+                  AND (#{window.scope.admin} OR #{window.scope.deptScoped}
+                       OR s.phone_number = #{window.scope.phone,jdbcType=VARCHAR})
             """ + PHONE_DEPT_SCOPE + """
             )
             """;
@@ -175,7 +178,8 @@ public interface ReportMapper {
                 FROM settlement_source s
                 JOIN public.settlement_item si ON si.settlement_id = s.id
                 LEFT JOIN public.trajectory_info ti ON ti.trajectory_info_id = si.trajectory_info_id
-                WHERE (#{window.scope.admin} OR ti.trajectory_info_id IS NULL
+                WHERE (#{window.scope.admin} OR #{window.scope.deptScoped}
+                       OR ti.trajectory_info_id IS NULL
                        OR ti.created_by = #{window.scope.userId}
                        OR ti.phone_number = #{window.scope.phone,jdbcType=VARCHAR})
               <if test="window.scope.deptScoped">
