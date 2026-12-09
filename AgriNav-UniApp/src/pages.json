@@ -100,6 +100,8 @@
     "navigationBarTitleText": "田野通",
     "navigationBarBackgroundColor": "#0e3b2e",
     "backgroundColor": "#eff2e6",
-    "backgroundColorContent": "#eff2e6"
+    "backgroundColorContent": "#eff2e6",
+    "rpxCalcMaxDeviceWidth": 430,
+    "rpxCalcBaseDeviceWidth": 430
   }
 }

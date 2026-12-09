@@ -5,6 +5,6 @@ export default defineConfig({
   plugins: [uni()],
   server: {
     host: true,
-    port: 5180
+    port: 3000
   }
 })
