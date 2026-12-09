@@ -80,8 +80,9 @@ public class ReportServiceImpl implements ReportService {
         String type = filterValue(criteria.workType(), 100);
         String operator = filterValue(criteria.operator(), 80);
         LoginScope loginScope = LoginScope.current();
-        // 全量：仅超管/公司管理员；队长走片区；其余角色（含 finance、机手）走本人。
-        boolean fullScope = loginScope.isFullScope();
+        // 全量：超管/公司管理员；财务：全量（PRD「报表与效率分析：受限」指只读、不含下钻，
+        // 数据范围与 sys_role.data_scope=1 及结算/单价口径一致）；队长走片区；其余角色走本人。
+        boolean fullScope = loginScope.isFullScope() || loginScope.isFinance();
         boolean deptScoped = loginScope.isTeamLeader();
         List<String> deptPhones = deptScoped
                 ? dataScopeService.listPhonesByDept(loginScope.getDeptId()) : List.of();

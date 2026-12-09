@@ -1325,13 +1325,13 @@ export async function createPriceRule(rule = {}) {
 
 /* ================= 报表（B-13/B-14 主报表） ================= */
 export async function getReport(dimension = 'week', range, filters = {}) {
-  // S14.53C-6B：报表数据范围门禁。后端 /report/statistics 对 finance 直接返回全平台数据
-  // （ReportServiceImpl fullScope 含 finance，BE-14 待后端收敛），且主报表混合作业面积、
-  // 异常率、复核率、派单完成率等非财务指标；无法确认财务数据范围前，finance 不加载。
-  // 仅 admin 与 team_leader（后端 ReportServiceImpl 对 team_leader 按片区手机号过滤）放行，
-  // 其余未识别角色 fail-closed。此门禁同时覆盖 agentEngine.js 的报表旁路调用。
-  if (!isAdminUser() && !isTeamLeader()) {
-    throw new Error('当前角色没有统计报表数据权限（仅管理员与片区负责人可用）')
+  // 报表数据范围门禁。后端 /report/statistics 的口径：
+  //   admin / company_admin → 全平台；team_leader → 本片区手机号集合；
+  //   finance → 全平台（与 sys_role.data_scope=1 及结算/单价口径一致，方案 A 已确认）；
+  //   其余未识别角色 fail-closed。财务按 PRD「报表与效率分析：受限」可见主报表，
+  //   但 Report.vue 的全国省份下钻仍仅 admin 加载。
+  if (!isAdminUser() && !isTeamLeader() && !isFinance()) {
+    throw new Error('当前角色没有统计报表数据权限（仅管理员、片区负责人与财务可用）')
   }
   // S14.23B：已删除原演示兜底分支。该分支在 VITE_APP_USE_REAL_API=false 时执行，
   // 引用了未定义的 wait/scope/db（clone 虽存在但整体不可达）；

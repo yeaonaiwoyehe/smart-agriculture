@@ -340,13 +340,14 @@ import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const loading = ref(false)
 
-/* S14.53C-6B：三角色数据范围标志（与 api.js getReport 门禁口径一致，双层防御）。
- * admin：全部报表与全局统计。team_leader：仅主报表（后端按片区手机号过滤）。
- * finance 及未识别角色：不加载主报表与全局统计（后端数据范围未收敛，fail-closed）。 */
+/* 报表数据范围标志（与 api.js getReport 门禁口径一致，双层防御）。
+ * admin：全部报表与全局统计（含全国省份下钻）。team_leader：仅主报表（后端按片区手机号过滤）。
+ * finance：主报表（后端按全量返回，与结算/单价口径一致），不加载全国省份下钻。
+ * 其余未识别角色：不加载，fail-closed。 */
 const adminAll = computed(() => isAdminUser())
 const financeUser = computed(() => isFinance())
 const tlUser = computed(() => !adminAll.value && isTeamLeader())
-const canLoadReport = computed(() => adminAll.value || tlUser.value)
+const canLoadReport = computed(() => adminAll.value || tlUser.value || financeUser.value)
 const emptyReport = () => ({ kpi: {}, trend7: {}, trend6m: {}, district: [], machineEff: [], operator: [], anomalyRate: [], warnings: [] })
 const report = ref(emptyReport())
 const reportError = ref('')
