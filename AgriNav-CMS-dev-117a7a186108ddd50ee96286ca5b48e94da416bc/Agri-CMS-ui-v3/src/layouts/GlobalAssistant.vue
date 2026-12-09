@@ -57,7 +57,7 @@
                       <div class="ga-hist-title">{{ s.title || '未命名会话' }}</div>
                       <div class="ga-hist-meta">
                         {{ s.messageCount === null || s.messageCount === undefined ? '—' : s.messageCount }} 条 ·
-                        {{ (s.lastMessageTime || s.createTime || '').slice(5, 16) }}
+                        {{ fmtTime(s.lastMessageTime || s.createTime) }}
                       </div>
                     </div>
                   </div>
@@ -118,7 +118,7 @@
                     <div class="ga-rail-t">{{ s.title || '未命名会话' }}</div>
                     <div class="ga-rail-m">
                       {{ s.messageCount === null || s.messageCount === undefined ? '—' : s.messageCount }} 条 ·
-                      {{ (s.lastMessageTime || s.createTime || '').slice(5, 16) }}
+                      {{ fmtTime(s.lastMessageTime || s.createTime) }}
                     </div>
                   </div>
                   <div class="ga-rail-ops">
@@ -392,6 +392,26 @@ async function openSession(s) {
   }
 }
 
+/**
+ * 会话时间格式化。
+ *
+ * 后端容器与数据库都跑在 UTC（容器 /etc/localtime -> Etc/UTC），返回的时间形如
+ * "2026-12-09T12:50:43"（不带时区）；直接用 new Date() 会被当成浏览器本地时间，
+ * 于是列表显示 12:50 而实际是 20:50（差 8 小时）。
+ * 这里统一按 UTC 解析，再转成浏览器本地时间显示。
+ */
+function fmtTime(value) {
+  if (!value) return ''
+  const text = String(value).trim()
+  if (!text) return ''
+  // 已带时区（Z 或 +08:00）就原样解析，否则补 Z 视为 UTC
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)
+  const iso = text.includes('T') ? text : text.replace(' ', 'T')
+  const date = new Date(hasZone ? iso : iso + 'Z')
+  if (Number.isNaN(date.getTime())) return text.slice(5, 16)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`
+}
 /* -------- 重命名 / 删除 -------- */
 async function renameSession(s) {
   try {
