@@ -12,11 +12,11 @@
       </template>
     </PageHeader>
 
-    <!-- S14.53C-6B：角色数据范围提示 -->
-    <el-alert v-if="financeUser" title="当前角色为财务人员，统计报表暂不可用" type="info" :closable="false" show-icon class="mt-3"
-      description="统计报表包含作业面积、异常率、复核率、派单完成率等非财务指标，且后端数据范围尚未按财务职责收敛，按角色规则不加载、不展示。结算相关统计待后端确认数据范围后开放。" />
+    <!-- 角色数据范围提示 -->
+    <el-alert v-if="financeUser" title="财务视角：已按全平台数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
+      description="数据范围与结算、单价口径一致（全平台）。全国省份地块分布、轨迹分析、用户活跃/位置统计为管理员专用，财务不加载。" />
     <el-alert v-else-if="!canLoadReport" title="当前角色数据范围受限，统计报表暂不可用" type="info" :closable="false" show-icon class="mt-3"
-      description="统计报表仅面向管理员与片区负责人开放。" />
+      description="统计报表仅面向管理员、片区负责人与财务开放。" />
     <el-alert v-else-if="!adminAll" title="已按片区数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
       description="主报表仅统计所属片区数据；全国省份地块分布、轨迹分析、用户活跃/位置统计为全局指标，需管理员权限，暂不可用。" />
 

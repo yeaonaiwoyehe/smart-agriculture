@@ -12,7 +12,6 @@ import org.springframework.stereotype.Service;
  * @author 姚锦伦
  */
 @Service
-@DS("pg")
 public class WorkTypeServiceImpl extends ServiceImpl<WorkTypeMapper, WorkType> implements WorkTypeService {
     @Autowired
     private WorkTypeMapper workTypeMapper;

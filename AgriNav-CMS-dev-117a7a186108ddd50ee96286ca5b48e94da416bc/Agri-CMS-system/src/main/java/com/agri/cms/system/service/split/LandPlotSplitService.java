@@ -24,7 +24,6 @@ import java.util.List;
 import static com.agri.cms.system.service.split.LandPlotSplitModels.*;
 
 @Service
-@DS("pg")
 public class LandPlotSplitService {
     private static final Logger log = LoggerFactory.getLogger(LandPlotSplitService.class);
     private static final BigDecimal MU_PER_M2 = new BigDecimal("0.0015");

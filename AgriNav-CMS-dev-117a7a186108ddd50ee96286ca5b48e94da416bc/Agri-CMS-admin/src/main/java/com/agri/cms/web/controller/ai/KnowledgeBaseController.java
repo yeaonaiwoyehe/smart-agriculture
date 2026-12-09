@@ -5,6 +5,7 @@ import com.agri.cms.ai.knowledge.KnowledgeDocument;
 import com.agri.cms.ai.knowledge.KnowledgeIndexService;
 import com.agri.cms.ai.knowledge.KnowledgeQaService;
 import com.agri.cms.ai.knowledge.KnowledgeRetrievalService;
+import com.agri.cms.ai.knowledge.trace.KnowledgeTraceService;
 import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -35,15 +36,18 @@ public class KnowledgeBaseController extends BaseController {
     private final KnowledgeRetrievalService retrievalService;
     private final KnowledgeQaService knowledgeQaService;
     private final FaqIndexService faqIndexService;
+    private final KnowledgeTraceService traceService;
 
     public KnowledgeBaseController(KnowledgeIndexService indexService,
                                    KnowledgeRetrievalService retrievalService,
                                    KnowledgeQaService knowledgeQaService,
-                                   FaqIndexService faqIndexService) {
+                                   FaqIndexService faqIndexService,
+                                   KnowledgeTraceService traceService) {
         this.indexService = indexService;
         this.retrievalService = retrievalService;
         this.knowledgeQaService = knowledgeQaService;
         this.faqIndexService = faqIndexService;
+        this.traceService = traceService;
     }
 
     @Operation(summary = "知识库统计")
@@ -74,6 +78,14 @@ public class KnowledgeBaseController extends BaseController {
     @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
     public AjaxResult ask(@RequestParam String question) {
         return success(knowledgeQaService.answer(question));
+    }
+
+    @Operation(summary = "知识问答检索追溯（最近记录，管理员）")
+    @GetMapping("/trace")
+    @PreAuthorize("@ss.hasRole('admin')")
+    public AjaxResult trace(@RequestParam(defaultValue = "20") Integer limit,
+                            @RequestParam(required = false) Integer onlyMiss) {
+        return success(traceService.latest(limit, onlyMiss != null && onlyMiss == 1));
     }
 
     @Operation(summary = "常见问题话术列表")

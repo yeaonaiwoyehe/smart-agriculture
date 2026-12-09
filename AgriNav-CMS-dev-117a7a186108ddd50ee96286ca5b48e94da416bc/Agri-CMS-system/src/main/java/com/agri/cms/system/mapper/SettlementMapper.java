@@ -7,6 +7,5 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 /**
  * 结算单 Mapper
  */
-@DS("pg")
 public interface SettlementMapper extends BaseMapper<Settlement> {
 }

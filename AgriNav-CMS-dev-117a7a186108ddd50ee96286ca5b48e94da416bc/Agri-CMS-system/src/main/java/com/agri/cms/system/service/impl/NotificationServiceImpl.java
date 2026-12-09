@@ -137,7 +137,6 @@ public class NotificationServiceImpl extends ServiceImpl<NotificationMapper, Not
         return camel.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase();
     }
 
-    @DS("pg")
     public Notification relatedToPostgreSQL(Notification notification){
         return null;
     }

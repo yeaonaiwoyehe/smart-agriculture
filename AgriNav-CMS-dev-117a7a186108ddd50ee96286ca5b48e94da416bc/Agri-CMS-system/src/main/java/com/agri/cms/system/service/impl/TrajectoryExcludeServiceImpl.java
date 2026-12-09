@@ -29,7 +29,6 @@ import java.util.stream.Collectors;
 @Service
 public class TrajectoryExcludeServiceImpl extends ServiceImpl<TrajectoryExcludeMapper, TrajectoryExclude> implements TrajectoryExcludeService {
     @Override
-    @DS("pg")
     public void saveTrajectoryExclude(Map<Long, List<Point>> longListMap, UUID uuid) {
         if (ObjectUtil.isEmpty(longListMap)){
             return;
@@ -82,7 +81,6 @@ public class TrajectoryExcludeServiceImpl extends ServiceImpl<TrajectoryExcludeM
     }
 
     @Override
-    @DS("pg")
     public List<TrajectoryExclude> queryTrajectaryExcludes(TrajectoryInfo info) {
 
          LambdaQueryWrapper<TrajectoryExclude> excludeQueryWrapper = new LambdaQueryWrapper<>();

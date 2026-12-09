@@ -14,7 +14,6 @@ import java.util.List;
  *
  * @author AgriNav
  */
-@DS("pg")
 public interface EffectivePointBufferMapper extends BaseMapper<EffectivePointBuffer> {
     @Select("""
         SELECT id, phone_number, plot_id, work_type, width, longitude, latitude, device_time

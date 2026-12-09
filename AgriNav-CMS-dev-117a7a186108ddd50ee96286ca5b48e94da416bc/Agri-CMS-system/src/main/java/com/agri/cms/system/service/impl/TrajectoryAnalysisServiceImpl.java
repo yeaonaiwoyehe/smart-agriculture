@@ -110,7 +110,6 @@ implements ITrajectoryAnalysisService {
     }
 
     @Override
-    @DS("pg")
     public TrajectoryAnalysisDTO analyzeTrajectoryByTimeRange(LocalDateTime startTime, LocalDateTime endTime) {
         // 查询时间范围内的有效轨迹
         List<TrajectoryInfo> trajectories = trajectoryInfoMapper.selectList(

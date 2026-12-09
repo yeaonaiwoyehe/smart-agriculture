@@ -290,7 +290,6 @@ public class ScreenServiceImpl extends ServiceImpl<ScreenMapper, ScreenStatistic
      * @return List<ProvinceVO>
      */
     @Override
-    @DS("pg")
     public List<ProvinceVO> getTrajectoryCountsByMonth() {
 
         List<ProvinceVO> cacheList = redisCache.getCacheObject(Constants.EVERY_MONTH_TRAJECTORY_COUNT);
@@ -705,7 +704,6 @@ public class ScreenServiceImpl extends ServiceImpl<ScreenMapper, ScreenStatistic
      * @since 2024/10/31
      */
     @Scheduled(cron = "0 0 1 * * ?")
-    @DS("pg")
     public List<ScreenTaskVO> getFarmWorkTaskVO() {
 
         // 1. 多表查询
@@ -835,7 +833,6 @@ public class ScreenServiceImpl extends ServiceImpl<ScreenMapper, ScreenStatistic
 
 //    @Scheduled(fixedDelay = 60000)
     @Scheduled(cron = "0 0 1 * * ?", zone = "Asia/Shanghai")
-    @DS("pg")
     @DSTransactional
     public void updateScreenStatistics() {
 

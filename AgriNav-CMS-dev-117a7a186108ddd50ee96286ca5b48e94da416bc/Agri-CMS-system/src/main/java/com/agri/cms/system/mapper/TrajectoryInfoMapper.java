@@ -12,7 +12,6 @@ import java.math.BigDecimal;
 /**
  * @author 姚锦伦
  */
-@DS("pg")
 public interface TrajectoryInfoMapper extends BaseMapper<TrajectoryInfo> {
     @Select("SELECT * FROM public.trajectory_info WHERE trajectory_info_id = #{id} FOR UPDATE")
     TrajectoryInfo lockForArchive(@Param("id") String id);

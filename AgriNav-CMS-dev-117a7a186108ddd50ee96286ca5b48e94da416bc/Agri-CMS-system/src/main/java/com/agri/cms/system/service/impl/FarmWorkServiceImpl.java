@@ -53,7 +53,6 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     private static final int DELETE = 2;
 
     @Override
-    @DS("pg")
     @Transactional(rollbackFor = Exception.class)
     public void insert(FarmWorkDTO farmWorkDTO, String userId) {
         UUID uuid = UUID.fastUUID();
@@ -78,7 +77,6 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     }
 
     @Override
-    @DS("pg")
     public void deleteById(String id) {
         // 写操作所有权校验，防止越权下架他人农活
         assertCanManage(id);
@@ -91,7 +89,6 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     }
 
     @Override
-    @DS("pg")
     public void update(FarmWorkDTO farmWorkDTO, String userId) {
         // 写操作所有权校验，防止越权修改他人农活
         assertCanManage(farmWorkDTO.getId());

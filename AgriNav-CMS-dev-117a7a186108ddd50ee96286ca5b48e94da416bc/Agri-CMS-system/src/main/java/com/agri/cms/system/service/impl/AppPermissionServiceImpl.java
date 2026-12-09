@@ -26,7 +26,6 @@ import java.util.List;
  * @author 李鸿麟
  */
 @Service
-@DS("pg")
 public class AppPermissionServiceImpl extends ServiceImpl<AppPermissionMapper, AppPermission> implements IAppPermissionService {
 
     @Resource

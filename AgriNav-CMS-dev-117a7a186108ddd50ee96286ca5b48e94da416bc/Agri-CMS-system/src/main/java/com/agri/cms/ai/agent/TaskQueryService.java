@@ -91,7 +91,6 @@ public class TaskQueryService {
      * @param latitude      可选，农机手当前纬度
      * @return 分组后的任务卡片
      */
-    @DS("pg")
     public TaskQueryResult queryTasks(String currentUserId, Double longitude, Double latitude) {
         boolean hasLocation = longitude != null && latitude != null;
         log.info("[A-11] queryTasks 入口 currentUserId={}", currentUserId);

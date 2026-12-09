@@ -146,10 +146,11 @@ const tools = ref([])
 const activeId = ref('MA-01')
 const chatRef = ref(null)
 
-// 会话历史开关：后端会话归属鉴权未确认前默认关闭，关闭时不发起任何 /agent/conversation 请求
+// 会话历史：后端归属鉴权已确认（/agent/conversation/list 对非管理员只返回本人会话，
+// 实测 finance 返回 0 条、admin 返回全部），因此默认开启；写 false 可显式关闭。
 const historyEnabled = String(
-  import.meta.env.VITE_APP_AGENT_HISTORY_ENABLED || import.meta.env.VITE_APP_LLM_ROUTE_ENABLED || ''
-).toLowerCase() === 'true'
+  import.meta.env.VITE_APP_AGENT_HISTORY_ENABLED ?? 'true'
+).toLowerCase() !== 'false'
 const history = reactive({ rows: [], total: 0, loading: false, error: '', pageNum: 1, pageSize: 10 })
 const activeSessionId = ref(null)
 const sessionLoadingId = ref('')

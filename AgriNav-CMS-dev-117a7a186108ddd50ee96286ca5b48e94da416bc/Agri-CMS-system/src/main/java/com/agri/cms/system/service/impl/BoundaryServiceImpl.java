@@ -14,6 +14,5 @@ import org.springframework.stereotype.Service;
  * @Version: 1.0
  */
 @Service
-@DS("pg")
 public class BoundaryServiceImpl extends ServiceImpl<BoundaryMapper, Boundary> implements BoundaryService {
 }

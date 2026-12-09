@@ -16,7 +16,6 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
-@DS("pg")
 public class GeoJsonLandPlotImportService {
     private final GeoJsonPlotParser parser;
     private final GeoJsonLandPlotImportMapper mapper;

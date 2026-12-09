@@ -43,7 +43,13 @@ public class ReportController extends BaseController {
                                  @RequestParam(required = false) String workType,
                                  @RequestParam(required = false) String operator) {
         long userId = getUserId();
-        boolean admin = SecurityUtils.isAdmin(userId) || SecurityUtils.hasRole("admin");
+        // 报表内的异常判定要逐单读取归档轨迹，Actor.admin 决定能否跨机手读取。
+        // 作业单范围已由 buildReport 内的 Scope 在 SQL 层按角色收敛（全量/本片区/本人），
+        // 因此凡是被允许访问报表的角色都应放行逐单读取，否则异常率会随作业单归属而残缺
+        // （实测：财务完全判不出、队长只有季度有值）。此标志仅作用于报表计算链。
+        boolean admin = SecurityUtils.isAdmin(userId) || SecurityUtils.hasRole("admin")
+                || SecurityUtils.hasRole("company_admin") || SecurityUtils.hasRole("team_leader")
+                || SecurityUtils.hasRole("finance");
         return success(reportService.buildReport(dimension, start, end, new Actor(userId, getUsername(), admin),
                 new Criteria(district, workType, operator)));
     }

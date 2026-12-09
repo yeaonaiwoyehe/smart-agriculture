@@ -14,7 +14,6 @@ import org.apache.ibatis.annotations.Select;
  * @author agrinav
  */
 @Mapper
-@DS("pg")
 public interface WorkOrderGeoMapper {
 
     /**

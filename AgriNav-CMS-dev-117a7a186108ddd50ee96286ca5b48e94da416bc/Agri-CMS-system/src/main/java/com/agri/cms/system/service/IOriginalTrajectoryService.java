@@ -8,7 +8,6 @@ import com.baomidou.dynamic.datasource.annotation.DS;
 import java.time.LocalDateTime;
 import java.util.List;
 
-@DS("pg")
 public interface IOriginalTrajectoryService {
 
 

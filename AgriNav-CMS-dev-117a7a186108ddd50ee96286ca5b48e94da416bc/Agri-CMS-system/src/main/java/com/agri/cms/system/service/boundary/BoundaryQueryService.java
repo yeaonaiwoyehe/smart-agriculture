@@ -11,7 +11,6 @@ import org.springframework.stereotype.Service;
 import java.util.*;
 import static com.agri.cms.system.service.boundary.BoundaryModels.*;
 @Service
-@DS("pg")
 public class BoundaryQueryService {
     public record Actor(long userId,String username,boolean admin) { }
     private final LandPlotMapper plots;

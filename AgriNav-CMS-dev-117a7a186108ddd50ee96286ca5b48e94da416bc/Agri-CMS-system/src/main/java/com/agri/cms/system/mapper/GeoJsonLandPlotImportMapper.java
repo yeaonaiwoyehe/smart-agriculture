@@ -7,7 +7,6 @@ import java.util.List;
 
 /** 所有空间运算由 PostGIS 完成；面积转亩后写入现有 land_area。 */
 @Mapper
-@DS("pg")
 public interface GeoJsonLandPlotImportMapper {
     @Select("SELECT to_regclass('public.land_plot_import_code') IS NOT NULL")
     boolean hasCodeTable();

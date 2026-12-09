@@ -7,7 +7,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.*;
 
 @Service
-@DS("pg")
 public class LandPlotGroupingService {
     private final LandPlotGroupingMapper mapper;
     public LandPlotGroupingService(LandPlotGroupingMapper mapper) { this.mapper=mapper; }

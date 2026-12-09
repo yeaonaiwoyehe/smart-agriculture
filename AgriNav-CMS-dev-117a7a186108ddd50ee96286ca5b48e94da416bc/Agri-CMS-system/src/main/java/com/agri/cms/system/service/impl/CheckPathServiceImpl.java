@@ -25,7 +25,6 @@ import java.util.List;
  * @Version: 1.0
  */
 @Service
-@DS("pg")
 public class CheckPathServiceImpl {
     @Autowired
     @Lazy

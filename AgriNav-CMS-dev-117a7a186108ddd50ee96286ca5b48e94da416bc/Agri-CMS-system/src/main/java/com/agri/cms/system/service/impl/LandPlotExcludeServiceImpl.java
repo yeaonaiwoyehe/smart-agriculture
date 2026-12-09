@@ -30,7 +30,6 @@ import java.util.stream.Collectors;
  * @author mfr
  * @since 2024/11/18 */
 @Service
-@DS("pg")
 public class LandPlotExcludeServiceImpl extends ServiceImpl<LandPlotExcludeMapper, LandPlotExclude> implements ILandPlotExcludeService {
     @Resource
     LandPlotMapper landPlotMapper;

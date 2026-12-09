@@ -23,7 +23,6 @@ import java.util.stream.Collectors;
  * @author 李鸿麟
  */
 @Service
-@DS("pg")
 public class CropServiceImpl extends ServiceImpl<CropMapper, Crop> implements ICropService {
 
     @Resource

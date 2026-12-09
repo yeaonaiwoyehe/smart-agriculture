@@ -2,6 +2,7 @@ package com.agri.cms.ai.controller;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import com.agri.cms.ai.client.LlmClient;
+import com.agri.cms.ai.guard.AiScopeGuard;
 import com.agri.cms.ai.intent.IntentRecognitionService;
 import com.agri.cms.ai.intent.IntentResult;
 import com.agri.cms.ai.knowledge.KnowledgeDocument;
@@ -15,6 +16,7 @@ import com.agri.cms.ai.tool.ToolCallingService;
 import com.agri.cms.ai.tool.ToolConversation;
 import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -30,9 +32,12 @@ import java.util.Map;
 /**
  * 大模型对话测试接口。
  *
- * /llm/chat：不携带系统提示词的原始对话（A-01）；
+ * /llm/chat：不携带系统提示词的原始对话（A-01），仅管理员可用且受安全边界约束；
  * /llm/agent：按指定智能体加载系统提示词后对话（A-03）；
  * /llm/intent：输出结构化意图与参数，缺参时返回追问话术（A-04）。
+ *
+ * 生产主入口仍是 /llm/route，App / CMS 前端只对接 route 与 tool/confirm，
+ * 这里的调试接口不对普通登录用户开放，避免被当成通用大模型入口。
  *
  * @author agrinav
  */
@@ -51,6 +56,7 @@ public class LlmTestController extends BaseController {
     private final QuestionRoutingService questionRoutingService;
     private final KnowledgeRetrievalService knowledgeRetrievalService;
     private final KnowledgeQaService knowledgeQaService;
+    private final AiScopeGuard scopeGuard;
 
     public LlmTestController(LlmClient llmClient,
                              PromptTemplateManager promptTemplateManager,
@@ -58,7 +64,8 @@ public class LlmTestController extends BaseController {
                              ToolCallingService toolCallingService,
                              QuestionRoutingService questionRoutingService,
                              KnowledgeRetrievalService knowledgeRetrievalService,
-                             KnowledgeQaService knowledgeQaService) {
+                             KnowledgeQaService knowledgeQaService,
+                             AiScopeGuard scopeGuard) {
         this.llmClient = llmClient;
         this.promptTemplateManager = promptTemplateManager;
         this.intentRecognitionService = intentRecognitionService;
@@ -66,24 +73,43 @@ public class LlmTestController extends BaseController {
         this.questionRoutingService = questionRoutingService;
         this.knowledgeRetrievalService = knowledgeRetrievalService;
         this.knowledgeQaService = knowledgeQaService;
+        this.scopeGuard = scopeGuard;
     }
 
     /**
      * 原始对话：不携带系统提示词，保持 A-01 链路验证方式。
+     *
+     * 该接口没有任何业务提示词兜底，若对普通用户开放等同于开放的通用大模型，
+     * 因此限制为管理员，并在调用前过一遍安全边界与农业服务范围校验。
      */
     @GetMapping("/chat")
+    @PreAuthorize("@ss.hasRole('admin')")
     public AjaxResult chat(@RequestParam String message) {
+        String refusal = scopeGuard.hardRefusal(message);
+        if (refusal == null && !scopeGuard.isInScope(message)) {
+            refusal = scopeGuard.outOfScopeReply();
+        }
+        if (refusal != null) {
+            return AjaxResult.success("操作成功", refusal);
+        }
         return AjaxResult.success("操作成功", llmClient.chat(message));
     }
 
     /**
      * 智能体对话：根据 agent 编号加载对应系统提示词，再与用户消息一起发给大模型。
+     *
+     * 系统提示词由服务端按编号加载，不接受客户端传入，避免提示词被篡改。
      */
     @GetMapping("/agent")
+    @PreAuthorize("@ss.hasRole('admin')")
     public AjaxResult agent(@RequestParam String agent, @RequestParam String message) {
         AgentType type = AgentType.fromCode(agent);
         if (type == null) {
             return AjaxResult.error("未知的智能体编号：" + agent);
+        }
+        String refusal = scopeGuard.hardRefusal(message);
+        if (refusal != null) {
+            return AjaxResult.success("操作成功", refusal);
         }
 
         Map<String, Object> variables = new HashMap<>();
@@ -121,11 +147,18 @@ public class LlmTestController extends BaseController {
 
     /**
      * 工具调用：携带工具清单请求大模型，读工具直接执行，写工具返回确认令牌。
+     *
+     * 系统提示词固定使用服务端模板（prompts/common/tool-orchestration.txt），
+     * 不再接受客户端传入的 systemPrompt，防止通过参数改写模型行为绕过安全约束。
      */
     @GetMapping("/tool")
-    public AjaxResult tool(@RequestParam String message,
-                           @RequestParam(required = false) String systemPrompt) {
-        ToolConversation result = toolCallingService.handle(systemPrompt, message);
+    @PreAuthorize("@ss.hasRole('admin')")
+    public AjaxResult tool(@RequestParam String message) {
+        String refusal = scopeGuard.hardRefusal(message);
+        if (refusal != null) {
+            return AjaxResult.success("操作成功", ToolConversation.reply(refusal));
+        }
+        ToolConversation result = toolCallingService.handle(null, message);
         return AjaxResult.success("操作成功", result);
     }
 

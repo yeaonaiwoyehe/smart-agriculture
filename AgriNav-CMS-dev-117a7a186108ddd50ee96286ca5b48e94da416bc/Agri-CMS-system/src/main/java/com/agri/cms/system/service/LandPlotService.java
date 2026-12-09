@@ -20,7 +20,6 @@ import java.util.List;
  * @author simon
  * @since 2024/9/19
  */
-@DS("pg")
 public interface LandPlotService extends IService<LandPlot> {
 
     /**

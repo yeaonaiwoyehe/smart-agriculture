@@ -79,7 +79,6 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     }
 
     @Override
-    @DS("pg")
     @Transactional(rollbackFor = Exception.class)
     public void delete(String id) {
         // 写操作所有权校验，防止越权下架他人农机
@@ -165,7 +164,6 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
         //删除该用户的农机信息
         deleteAgriculturalMachinery(userId.toString());
     }
-    @DS("pg")
     private void deleteAgriculturalMachinery(String userId) {
         LambdaUpdateWrapper<AgriculturalMachinery> wrapper = new LambdaUpdateWrapper<>();
         //设置删除状态
@@ -176,7 +174,6 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     }
 
     @Override
-    @DS("pg")
     @Transactional(rollbackFor = Exception.class)
     public AjaxResult add(String agriculturalMachineryDTO, List<MultipartFile> image, String userId) {
         AgriculturalMachineryDTO switchAgriculturalMachineryDTO = JSON.parseObject(agriculturalMachineryDTO, AgriculturalMachineryDTO.class);
@@ -217,7 +214,6 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     }
 
     @Override
-    @DS("pg")
     @Transactional(rollbackFor = Exception.class)
     public AjaxResult updateAgriculturalMachinery(String agriculturalMachineryDTO, List<MultipartFile> image, String userId) {
         //将String转为对象

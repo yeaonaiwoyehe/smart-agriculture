@@ -7,7 +7,6 @@ import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.stereotype.Service;
 
-@DS("pg")
 @Service
 public class LandAddressServiceImpl extends ServiceImpl<LandAddressMapper, LandAddress> implements ILandAddressService {
 

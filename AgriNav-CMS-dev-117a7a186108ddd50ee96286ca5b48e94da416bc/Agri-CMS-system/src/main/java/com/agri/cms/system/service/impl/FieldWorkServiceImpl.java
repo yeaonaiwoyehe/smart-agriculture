@@ -31,7 +31,6 @@ import java.util.stream.Collectors;
  * @author 李鸿麟
  */
 @Service
-@DS("pg")
 public class FieldWorkServiceImpl extends ServiceImpl<FieldWorkMapper, FieldWork> implements IFieldWorkService {
 
     @Resource

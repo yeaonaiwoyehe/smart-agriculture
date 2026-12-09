@@ -7,7 +7,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 @Mapper
-@DS("pg")
 public interface TrajectoryPlaybackMapper {
     @Select("SELECT * FROM public.trajectory_info WHERE trajectory_info_id=#{id} AND (status IS NULL OR status<>2)")
     TrajectoryInfo order(@Param("id") String id);

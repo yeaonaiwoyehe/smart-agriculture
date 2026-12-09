@@ -11,6 +11,5 @@ import org.springframework.stereotype.Service;
  * @author 姚锦伦
  */
 @Service
-@DS("pg")
 public class FarmWorkLandPlotServiceImpl extends ServiceImpl<FarmWorkLandPlotMapper, FarmWorkLandPlot> implements FarmWorkLandPlotService {
 }

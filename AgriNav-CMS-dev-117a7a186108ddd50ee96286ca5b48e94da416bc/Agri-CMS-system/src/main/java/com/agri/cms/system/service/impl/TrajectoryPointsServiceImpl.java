@@ -63,7 +63,6 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
     private static final int MIN_POINTS = 2;
 
     @Override
-    @DS("pg")
     @Transactional(rollbackFor = Exception.class)
     public Boolean savePoints(Trajectory trajectory, UUID uuid) {
         if (trajectory == null || trajectory.getPoints() == null || trajectory.getPoints().size() < MIN_POINTS) {
@@ -73,7 +72,6 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
     }
 
     @Override
-    @DS("pg")
     public boolean saveWorkOrderPoints(String trajectoryId, List<Point> points) {
         if (points == null || points.size() < MIN_POINTS) {
             return false;
