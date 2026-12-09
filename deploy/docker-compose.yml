@@ -16,7 +16,7 @@ services:
 
   # ---------------- PostgreSQL/PostGIS：农业业务库 ----------------
   postgres:
-    image: postgis/postgis:17-3.5
+    image: agrinav/postgres:pg17-postgis-pgvector
     container_name: agrinav-postgres
     restart: unless-stopped
     environment:
