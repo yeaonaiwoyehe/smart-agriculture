@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agri.cms.system.mapper.LandPlotBoundaryEditMapper">
+    <sql id="exclusions">
+        SELECT ST_UnaryUnion(ST_Collect(e.boundary ORDER BY e.id))
+        FROM public.land_plot_exclude e
+        WHERE e.land_plot_id=plot.id AND e.is_deleted=0 AND e.boundary IS NOT NULL
+    </sql>
+
+    <select id="source" resultType="com.agri.cms.system.service.boundary.LandPlotBoundaryEditModels$Source">
+        SELECT plot.land_name AS name, ST_AsGeoJSON(plot.boundary, 15, 0) AS geometry,
+               md5(concat_ws('|', ST_AsEWKB(plot.boundary)::text,
+                   plot.update_time::text, plot.land_type, ST_AsEWKB(excluded.geom)::text)) AS revision,
+               plot.land_area::numeric AS area_mu
+        FROM public.land_plot plot
+        LEFT JOIN LATERAL (<include refid="exclusions"/>) AS excluded(geom) ON true
+        WHERE plot.id=#{id} AND plot.is_deleted=0
+        <if test="creator != null">AND plot.create_by=#{creator}</if>
+        <if test="lock">FOR UPDATE OF plot</if>
+    </select>
+
+    <select id="calculate" resultType="com.agri.cms.system.service.boundary.LandPlotBoundaryEditModels$Candidate">
+        WITH proposed AS (
+            SELECT ST_GeomFromText(#{wkt}, 4326) AS geom
+        )
+        SELECT ST_AsGeoJSON(proposed.geom, 15, 0) AS geometry,
+               CASE WHEN ST_IsValid(proposed.geom) THEN
+                   ST_Area((CASE WHEN plot.land_type='插花地' AND excluded.geom IS NOT NULL THEN
+                       ST_CollectionExtract(ST_Difference(proposed.geom, excluded.geom), 3)
+                       ELSE proposed.geom END)::geography)::numeric * 0.0015
+               END AS area_mu,
+               CASE WHEN excluded.geom IS NULL THEN true
+                    WHEN ST_IsValid(proposed.geom) THEN ST_Covers(proposed.geom, excluded.geom)
+                    ELSE false END AS exclusions_covered,
+               NOT ST_OrderingEquals(proposed.geom, plot.boundary) AS changed,
+               ST_X(ST_PointOnSurface(proposed.geom)) AS longitude,
+               ST_Y(ST_PointOnSurface(proposed.geom)) AS latitude
+        FROM public.land_plot plot CROSS JOIN proposed
+        LEFT JOIN LATERAL (<include refid="exclusions"/>) AS excluded(geom) ON true
+        WHERE plot.id=#{id}
+    </select>
+
+    <select id="versions" resultType="com.agri.cms.system.service.boundary.LandPlotBoundaryEditModels$Version">
+        SELECT version_id::text AS id, ST_AsGeoJSON(boundary, 15, 0) AS geometry,
+               round(area_mu::numeric, 4) AS area_mu, changed_by, changed_at
+        FROM public.land_plot_boundary_version
+        WHERE plot_id=#{id}
+        <if test="before != null">AND version_id &lt; #{before}</if>
+        ORDER BY version_id DESC
+        LIMIT 20
+    </select>
+
+    <update id="updateBoundary">
+        UPDATE public.land_plot SET
+            boundary=ST_GeomFromText(#{wkt}, 4326),
+            center_point=ST_PointOnSurface(ST_GeomFromText(#{wkt}, 4326)),
+            land_area=#{areaMu}, update_by=#{actor}, update_time=CURRENT_TIMESTAMP
+        WHERE id=#{id} AND is_deleted=0
+    </update>
+
+    <insert id="insertBoundaryIndex">
+        INSERT INTO public.boundary
+            (id, left_down_longitude, left_down_latitude, right_top_longitude, right_top_latitude, land_plot_id, status)
+        SELECT #{indexId}, floor(ST_XMin(Box3D(boundary))*1000000)::bigint,
+            floor(ST_YMin(Box3D(boundary))*1000000)::bigint, ceil(ST_XMax(Box3D(boundary))*1000000)::bigint,
+            ceil(ST_YMax(Box3D(boundary))*1000000)::bigint, id, 0
+        FROM public.land_plot WHERE id=#{plotId} AND is_deleted=0
+    </insert>
+</mapper>

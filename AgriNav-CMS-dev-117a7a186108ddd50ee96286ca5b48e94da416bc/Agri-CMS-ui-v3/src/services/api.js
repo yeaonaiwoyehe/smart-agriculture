@@ -561,6 +561,26 @@ export async function previewLandSplit(id, line) {
 export async function splitLand(id, line) {
   return unwrapData(await remote.remoteLandSplit(id, line))
 }
+export async function getLandBoundary(id) {
+  const source = unwrapData(await remote.remoteLandBoundary(id))
+  return { ...source, geometry: JSON.parse(source.geometry) }
+}
+export async function getLandBoundaryVersions(id, before) {
+  const versions = unwrapData(await remote.remoteLandBoundaryVersions(id, before))
+  return versions.map(version => ({ ...version, geometry: JSON.parse(version.geometry) }))
+}
+export async function previewLandBoundary(id, change) {
+  return unwrapData(await remote.remoteLandBoundaryPreview(id, change))
+}
+export async function saveLandBoundary(id, change) {
+  return unwrapData(await remote.remoteLandBoundarySave(id, change))
+}
+export async function getLandWorkDefaults(id) {
+  return unwrapData(await remote.remoteLandWorkDefaults(id))
+}
+export async function saveLandWorkDefaults(id, defaults) {
+  return unwrapData(await remote.remoteSaveLandWorkDefaults(id, defaults))
+}
 export async function previewLandMerge(ids) {
   const data = unwrapData(await remote.remoteLandMergePreview({ ids }))
   return { ...data, originals: JSON.parse(data.originals), geometry: JSON.parse(data.geometry) }

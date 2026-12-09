@@ -154,6 +154,8 @@
 
     <LandSplitDialog v-if="splitTarget" :land="splitTarget" @close="splitTarget = null" @saved="onSplitSaved" />
     <LandMergeDialog v-if="mergeTargets" :lands="mergeTargets" @close="mergeTargets = null" @saved="onMergeSaved" />
+    <LandBoundaryDialog v-if="boundaryTarget" :land="boundaryTarget" :version="boundaryVersion" @close="boundaryTarget = null" @saved="onBoundarySaved" />
+    <LandWorkDefaultsDialog v-if="defaultsTarget" :land="defaultsTarget" @close="defaultsTarget = null" @saved="onDefaultsSaved" />
 
     <el-drawer v-model="detailVisible" title="地块详情" :size="640" destroy-on-close>
       <div v-if="detail">
@@ -220,6 +222,42 @@
               <div class="mini-metric"><div class="v num">{{ detail.version || '—' }}</div><div class="l">当前版本</div></div>
             </div>
           </el-tab-pane>
+          <el-tab-pane v-if="adminUser" label="历史版本" name="history">
+            <div v-if="boundaryHistoryLoading && !boundaryHistory.length" class="empty" role="status">边界版本加载中…</div>
+            <el-alert v-if="boundaryHistoryError" :title="boundaryHistoryError" type="error" :closable="false" />
+            <el-table v-if="boundaryHistory.length" :data="boundaryHistory" size="small">
+              <el-table-column prop="id" label="边界版本" min-width="86" />
+              <el-table-column prop="areaMu" label="面积（亩）" min-width="90" />
+              <el-table-column prop="changedBy" label="操作人" min-width="86" />
+              <el-table-column prop="changedAt" label="变更时间" min-width="160" />
+              <el-table-column label="操作" width="100">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="adjustBoundary(row)">查看对比</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-button v-if="hasMoreBoundaryVersions" text size="small" :loading="boundaryHistoryLoading" @click="loadBoundaryVersions(true)">加载更多</el-button>
+            <div v-if="mergeHistoryLoading" class="empty" role="status">合并来源加载中…</div>
+            <el-alert v-else-if="mergeHistoryError" :title="mergeHistoryError" type="error" :closable="false" />
+            <el-table v-else-if="mergeHistory.length" :data="mergeHistory" size="small">
+              <el-table-column label="合并前地块" min-width="130">
+                <template #default="{ row }">{{ row.snapshot.land_name }}</template>
+              </el-table-column>
+              <el-table-column label="原编码" min-width="150">
+                <template #default="{ row }">{{ row.snapshot.plot_code || row.sourceId }}</template>
+              </el-table-column>
+              <el-table-column prop="createdAt" label="合并时间" min-width="150" />
+            </el-table>
+            <el-timeline>
+              <el-timeline-item v-for="h in detail.history" :key="h.version" :timestamp="h.at" placement="top">
+                <div class="strong" style="font-size: 12.5px">{{ h.version }} · {{ h.user }}</div>
+                <div class="hint" style="font-size: 11.5px">{{ h.note }}</div>
+              </el-timeline-item>
+            </el-timeline>
+            <div v-if="!boundaryHistoryLoading && !boundaryHistoryError && !boundaryHistory.length && !mergeHistoryLoading && !mergeHistoryError && !mergeHistory.length && !detail.history.length" class="empty">
+              暂无历史记录
+            </div>
+          </el-tab-pane>
           <el-tab-pane label="作业记录" name="orders" lazy>
             <!-- S14.53C-6D：作业记录数据源无片区数据范围，仅管理员加载；team_leader 显示明确暂不可用 -->
             <template v-if="adminUser">
@@ -243,6 +281,12 @@
           </el-tab-pane>
         </el-tabs>
       </div>
+      <template #footer>
+        <el-button @click="defaultsTarget = detail">作业配置</el-button>
+        <el-button @click="adjustBoundary()">边界微调</el-button>
+        <el-button @click="splitCurrent">拆分地块</el-button>
+        <el-button type="primary" @click="mergeCurrent">合并地块</el-button>
+      </template>
     </el-drawer>
 
     <el-dialog v-model="importVisible" title="导入地块" width="520px">
@@ -337,6 +381,8 @@ import {
   createLand,
   updateLand,
   removeLand,
+  getLandMergeSources,
+  getLandBoundaryVersions,
   checkLandBoundary,
   listLandGroupAssignments
 } from '@/services/api'
@@ -350,6 +396,8 @@ import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
 import LandSplitDialog from './LandSplitDialog.vue'
 import LandMergeDialog from './LandMergeDialog.vue'
+import LandBoundaryDialog from './LandBoundaryDialog.vue'
+import LandWorkDefaultsDialog from './LandWorkDefaultsDialog.vue'
 import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const lands = ref([])
@@ -389,6 +437,18 @@ const blocked = computed(() => !adminUser.value && !tlUser.value)
 const selectedRows = ref([])
 const splitTarget = ref(null)
 const mergeTargets = ref(null)
+const boundaryTarget = ref(null)
+const defaultsTarget = ref(null)
+const boundaryVersion = ref(null)
+const boundaryHistory = ref([])
+const boundaryHistoryLoading = ref(false)
+const boundaryHistoryError = ref('')
+const hasMoreBoundaryVersions = ref(false)
+let boundaryHistoryRequest = 0
+const mergeHistory = ref([])
+const mergeHistoryLoading = ref(false)
+const mergeHistoryError = ref('')
+let mergeHistoryRequest = 0
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
@@ -758,6 +818,8 @@ onBeforeUnmount(() => {
   detailRequest++
   landOrdersRequest++
   mapRequest++
+  mergeHistoryRequest++
+  boundaryHistoryRequest++
 })
 
 function onMapSelect(land) {
@@ -771,6 +833,15 @@ async function openDetail(row) {
   if (!row) return
   const request = ++detailRequest
   landOrdersRequest++
+  mergeHistoryRequest++
+  boundaryHistoryRequest++
+  boundaryHistory.value = []
+  boundaryHistoryLoading.value = false
+  boundaryHistoryError.value = ''
+  hasMoreBoundaryVersions.value = false
+  mergeHistory.value = []
+  mergeHistoryLoading.value = false
+  mergeHistoryError.value = ''
   selectedLandId.value = row.id
   detailTab.value = 'base'
   detail.value = row
@@ -838,11 +909,49 @@ async function loadLandOrders() {
   }
 }
 
+async function loadMergeHistory() {
+  if (!detailVisible.value || detailTab.value !== 'history') return
+  if (!detail.value?.id) return
+  const request = ++mergeHistoryRequest
+  mergeHistoryLoading.value = true
+  mergeHistoryError.value = ''
+  try {
+    const sources = await getLandMergeSources(detail.value.id)
+    if (request === mergeHistoryRequest) mergeHistory.value = sources
+  } catch (failure) {
+    if (request === mergeHistoryRequest) mergeHistoryError.value = failure.message || '合并来源加载失败'
+  } finally {
+    if (request === mergeHistoryRequest) mergeHistoryLoading.value = false
+  }
+}
+
+async function loadBoundaryVersions(more = false) {
+  const id = detail.value?.id
+  if (!id || !detailVisible.value || detailTab.value !== 'history') return
+  const request = ++boundaryHistoryRequest
+  boundaryHistoryLoading.value = true
+  boundaryHistoryError.value = ''
+  try {
+    const before = more ? boundaryHistory.value.at(-1)?.id : undefined
+    const versions = await getLandBoundaryVersions(id, before)
+    if (request !== boundaryHistoryRequest) return
+    boundaryHistory.value = more ? [...boundaryHistory.value, ...versions] : versions
+    hasMoreBoundaryVersions.value = versions.length === 20
+  } catch (failure) {
+    if (request === boundaryHistoryRequest) boundaryHistoryError.value = failure.message || '边界版本加载失败'
+  } finally {
+    if (request === boundaryHistoryRequest) boundaryHistoryLoading.value = false
+  }
+}
+watch(detailTab, loadMergeHistory)
+watch(detailTab, () => loadBoundaryVersions())
 watch([detailTab, landOrdersPage], loadLandOrders)
 watch(detailVisible, visible => {
   if (!visible) {
     detailRequest++
     landOrdersRequest++
+    mergeHistoryRequest++
+    boundaryHistoryRequest++
   }
 }, { flush: 'sync' })
 
@@ -895,10 +1004,23 @@ function mergeCurrent() {
   mergeTargets.value = [detail.value, others[0]]
 }
 
-async function adjustBoundary() {
-  // 后端 LandPlotController 没有“单地块边界微调”接口：
-  // 导入接口只接受完整矢量文件（整文件预检/导入），不能用于就地微调，因此这里明确提示而不伪造成功。
-  ElMessage.warning('边界微调：后端暂未提供该接口（现有导入接口仅支持整份矢量文件导入）')
+function adjustBoundary(version = null) {
+  if (!detail.value) return
+  boundaryVersion.value = version
+  boundaryTarget.value = detail.value
+}
+
+async function onBoundarySaved(result) {
+  boundaryTarget.value = null
+  detailVisible.value = false
+  ElMessage.success(`边界已${boundaryVersion.value ? '恢复' : '保存'} · 核算面积 ${result.areaMu} 亩`)
+  boundaryVersion.value = null
+  await loadLands()
+}
+
+function onDefaultsSaved() {
+  defaultsTarget.value = null
+  ElMessage.success('默认作业配置已保存')
 }
 
 function pickFile() {
