@@ -67,6 +67,19 @@
                 </template>
               </div>
             </el-popover>
+            <el-dropdown trigger="click" @command="applyPreset">
+              <button title="窗口大小" aria-label="窗口大小">
+                <el-icon :size="15"><Rank /></el-icon>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="compact">紧凑 420×600</el-dropdown-item>
+                  <el-dropdown-item command="normal">标准 600×740</el-dropdown-item>
+                  <el-dropdown-item command="wide">宽屏 980×820</el-dropdown-item>
+                  <el-dropdown-item command="full">最大化</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
             <button title="新建对话" aria-label="新建对话" @click="newChat">
               <el-icon :size="15"><Plus /></el-icon>
             </button>
@@ -168,7 +181,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute } from 'vue-router'
-import { Clock, Close, CopyDocument, Delete, EditPen, FullScreen, Location, Minus, Plus } from '@element-plus/icons-vue'
+import { Clock, Close, CopyDocument, Delete, EditPen, FullScreen, Location, Minus, Plus, Rank } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAppStore } from '@/stores/app'
 import AgentChat from '@/components/AgentChat.vue'
@@ -350,6 +363,30 @@ function toggleMaximize() {
     }
     maximized.value = false
   }
+  persistGeom()
+}
+
+/** 预设尺寸：拖拽不好点时用菜单一键设定，并保证面板不超出可视区 */
+function applyPreset(cmd) {
+  const presets = {
+    compact: { w: 420, h: 600 },
+    normal: { w: 600, h: 740 },
+    wide: { w: 980, h: 820 },
+    full: { w: Math.round(viewport.w * 0.94), h: Math.round(viewport.h * 0.9) }
+  }
+  const target = presets[cmd]
+  if (!target) return
+  size.w = Math.min(target.w, viewport.w - MARGIN * 2)
+  size.h = Math.min(target.h, viewport.h - MARGIN * 2)
+  // 若当前贴着右下角，重新贴边；否则夹回可视区
+  if (pos.x == null && pos.y == null) {
+    pos.x = Math.max(MARGIN, viewport.w - size.w - 26)
+    pos.y = Math.max(MARGIN, viewport.h - size.h - 26)
+  } else {
+    pos.x = clamp(pos.x ?? 0, 0, Math.max(0, viewport.w - size.w))
+    pos.y = clamp(pos.y ?? 0, 0, Math.max(0, viewport.h - size.h))
+  }
+  maximized.value = cmd === 'full'
   persistGeom()
 }
 
