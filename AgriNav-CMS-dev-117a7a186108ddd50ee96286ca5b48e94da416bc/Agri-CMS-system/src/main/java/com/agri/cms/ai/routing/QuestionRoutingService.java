@@ -15,6 +15,11 @@ import com.agri.cms.ai.intent.IntentResult;
 import com.agri.cms.ai.intent.IntentType;
 import com.agri.cms.ai.knowledge.KnowledgeQaService;
 import com.agri.cms.ai.tool.AiSideContext;
+import java.util.HashMap;
+import java.time.LocalDate;
+import com.agri.cms.ai.tool.AiAgentContext;
+import com.agri.cms.ai.prompt.PromptTemplateManager;
+import com.agri.cms.ai.prompt.AgentType;
 import com.agri.cms.ai.tool.ToolCallingService;
 import com.agri.cms.ai.tool.ToolConversation;
 import com.agri.cms.common.utils.SecurityUtils;
@@ -54,6 +59,7 @@ public class QuestionRoutingService {
     private final WorkOrderService workOrderService;
     private final AiScopeGuard scopeGuard;
     private final ScopeClassifier scopeClassifier;
+    private final PromptTemplateManager promptTemplateManager;
 
     public QuestionRoutingService(IntentRecognitionService intentRecognitionService,
                                   ToolCallingService toolCallingService,
@@ -63,7 +69,8 @@ public class QuestionRoutingService {
                                   TaskQueryService taskQueryService,
                                   WorkOrderService workOrderService,
                                   AiScopeGuard scopeGuard,
-                                  ScopeClassifier scopeClassifier) {
+                                  ScopeClassifier scopeClassifier,
+                                  PromptTemplateManager promptTemplateManager) {
         this.intentRecognitionService = intentRecognitionService;
         this.toolCallingService = toolCallingService;
         this.knowledgeQaService = knowledgeQaService;
@@ -73,6 +80,7 @@ public class QuestionRoutingService {
         this.workOrderService = workOrderService;
         this.scopeGuard = scopeGuard;
         this.scopeClassifier = scopeClassifier;
+        this.promptTemplateManager = promptTemplateManager;
     }
 
     /**
@@ -97,6 +105,19 @@ public class QuestionRoutingService {
      * @param conversationId 会话 ID，为空则新建会话
      */
     public RoutedAnswer route(String message, String side, Long conversationId) {
+        return route(message, side, conversationId, null);
+    }
+
+    /**
+     * 带智能体编号的问答入口。
+     *
+     * 指定 agent（如 MA-01）后：该智能体的系统提示词用于工具调用与闲聊回答，
+     * 且只下发该智能体声明的工具，模型看不到其它工具。agent 为空或未知时
+     * 退化为原来的通用引擎行为。
+     *
+     * @param agentCode 智能体编号，可空
+     */
+    public RoutedAnswer route(String message, String side, Long conversationId, String agentCode) {
         long start = System.currentTimeMillis();
         if (message == null || message.isBlank()) {
             return RoutedAnswer.unknown("请输入你的问题。");
@@ -111,7 +132,7 @@ public class QuestionRoutingService {
         conversationService.saveUserMessage(conversation.getId(), message);
 
         // 2. 意图识别 + 路由分发，得到带来源标注的回答
-        RoutedAnswer answer = doRoute(message, side, history);
+        RoutedAnswer answer = doRoute(message, side, history, agentCode);
 
         // 3. 留存助手回答并刷新会话计数，最后把会话 ID 与耗时回传给前端
         long costMs = System.currentTimeMillis() - start;
@@ -123,10 +144,15 @@ public class QuestionRoutingService {
     /**
      * 意图识别并按路由类型分发到对应链路。
      */
-    private RoutedAnswer doRoute(String message, String side, List<AgentConversationMessage> history) {
+    private RoutedAnswer doRoute(String message, String side, List<AgentConversationMessage> history,
+                                 String agentCode) {
         // 记录当前端：工具层据此剔除不适用于该端的工具
         // （App 端只能查本人，不存在 query_operator_tasks，无法查他人数据）
         AiSideContext.set(side);
+        // 记录当前智能体：按编号加载提示词、收敛可用工具
+        AgentType agent = AgentType.fromCode(agentCode);
+        AiAgentContext.set(agent);
+        String agentPrompt = renderAgentPrompt(agent, message);
         try {
             // 0. 违法有害、越权隐私、高危农事：直接拒绝，不调用大模型
             String hardRefusal = scopeGuard.hardRefusal(message);
@@ -142,20 +168,42 @@ public class QuestionRoutingService {
 
             IntentResult intent = intentRecognitionService.recognize(message, side, history);
             QueryRouteType routeType = QueryRouteType.fromIntent(intent.intent());
-            log.info("问答路由：端={} 意图={} 路由类型={}", AiSideContext.get(),
+            log.info("问答路由：端={} 智能体={} 意图={} 路由类型={}", AiSideContext.get(),
+                    agent == null ? "-" : agent.getCode(),
                     intent.intent().getCode(), routeType.getCode());
 
             return switch (routeType) {
-                case BUSINESS_DATA -> handleBusinessData(intent, message, history);
+                case BUSINESS_DATA -> handleBusinessData(intent, message, history, agentPrompt);
                 case KNOWLEDGE ->
                         RoutedAnswer.knowledge(knowledgeQaService.answer(message));
                 case CHITCHAT ->
-                        RoutedAnswer.chitchat(llmClient.chat(CHITCHAT_SYSTEM_PROMPT, message, 0.3));
+                        RoutedAnswer.chitchat(llmClient.chat(
+                                agentPrompt != null ? agentPrompt : CHITCHAT_SYSTEM_PROMPT, message, 0.3));
                 case UNKNOWN ->
                         RoutedAnswer.unknown("抱歉，我暂时无法理解这个问题，你可以换个说法，或联系人工客服。");
             };
         } finally {
             AiSideContext.clear();
+            AiAgentContext.clear();
+        }
+    }
+
+    /**
+     * 渲染当前智能体的系统提示词；未指定智能体或模板缺失时返回 null（走默认提示词）。
+     */
+    private String renderAgentPrompt(AgentType agent, String message) {
+        if (agent == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> variables = new HashMap<>();
+            variables.put("current_date", LocalDate.now().toString());
+            variables.put("user_name", SecurityUtils.getUsername());
+            String prompt = promptTemplateManager.getSystemPrompt(agent, variables);
+            return (prompt == null || prompt.isBlank()) ? null : prompt;
+        } catch (Exception e) {
+            log.warn("加载智能体 {} 的提示词失败，回退默认提示词：{}", agent.getCode(), e.getMessage());
+            return null;
         }
     }
 
@@ -217,9 +265,10 @@ public class QuestionRoutingService {
      * - 没有任务：走普通工具调用（会提示无任务）。
      */
     private RoutedAnswer handleBusinessData(IntentResult intent, String message,
-                                            List<AgentConversationMessage> history) {
+                                            List<AgentConversationMessage> history,
+                                            String agentPrompt) {
         if (intent.intent() != IntentType.START_WORK) {
-            return RoutedAnswer.fromTool(toolCallingService.handle(null, message, history));
+            return RoutedAnswer.fromTool(toolCallingService.handle(agentPrompt, message, history));
         }
 
         List<TaskCard> myTasks;
@@ -230,11 +279,11 @@ public class QuestionRoutingService {
             myTasks = tasks.myTasks();
         } catch (Exception e) {
             log.warn("开工前查询我的任务失败，退回模型工具调用：{}", e.getMessage());
-            return RoutedAnswer.fromTool(toolCallingService.handle(null, message, history));
+            return RoutedAnswer.fromTool(toolCallingService.handle(agentPrompt, message, history));
         }
 
         if (myTasks == null || myTasks.isEmpty()) {
-            return RoutedAnswer.fromTool(toolCallingService.handle(null, message, history));
+            return RoutedAnswer.fromTool(toolCallingService.handle(agentPrompt, message, history));
         }
 
         // 已有进行中的作业单时直接提示，避免确认后才失败
@@ -245,7 +294,7 @@ public class QuestionRoutingService {
 
         // 单任务：直接预填确认卡片
         if (myTasks.size() == 1) {
-            return buildStartWorkConfirm(myTasks.get(0), message, history);
+            return buildStartWorkConfirm(myTasks.get(0), message, history, agentPrompt);
         }
 
         // 多任务：结构化下发候选任务，App 端渲染成可选卡片；点选后直接进入幅宽确认
@@ -271,11 +320,12 @@ public class QuestionRoutingService {
      * 用唯一任务预填开工确认卡片，幅宽默认 200，用户可在卡片上调整。
      */
     private RoutedAnswer buildStartWorkConfirm(TaskCard card, String message,
-                                               List<AgentConversationMessage> history) {
+                                               List<AgentConversationMessage> history,
+                                               String agentPrompt) {
         Long workType = taskQueryService.pricingTypeOf(card.workTypeId());
         if (card.landPlotId() == null || workType == null) {
             // 任务缺少地块或作业类型映射，交给模型兜底
-            return RoutedAnswer.fromTool(toolCallingService.handle(null, message, history));
+            return RoutedAnswer.fromTool(toolCallingService.handle(agentPrompt, message, history));
         }
 
         Matcher reported = REPORTED_AREA.matcher(message);

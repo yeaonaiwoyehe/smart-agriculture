@@ -312,7 +312,14 @@ async function send(text, skipUser = false) {
   // 主链路：真实 AI 问答路由；失败时降级本地规则并明确标注，绝不把本地结果说成模型回答
   if (LLM_ENABLED) {
     try {
-      const res = await routeQuestion({ message: content, side: 'ma', conversationId: conversationId.value })
+      // 传当前智能体编号：App 端智能体（AG-*）走 ag，其余走 ma
+      const agentSide = String(props.agentId || '').startsWith('AG-') ? 'ag' : 'ma'
+      const res = await routeQuestion({
+        message: content,
+        side: agentSide,
+        conversationId: conversationId.value,
+        agentId: props.agentId
+      })
       conversationId.value = res.conversationId || conversationId.value
       if (res.conversationId) notifySession('conversation-change', String(res.conversationId))
       if (!res.answer || !res.answer.trim()) throw new Error('模型返回空回答')

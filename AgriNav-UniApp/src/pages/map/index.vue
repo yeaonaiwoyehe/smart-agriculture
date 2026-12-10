@@ -6,7 +6,7 @@ import PlotMap from '@/components/PlotMap.vue'
 import type { Plot, WorkOrder } from '@/types'
 import type { TrackPoint } from '@/mock/trajectory'
 import { fetchCurrentWork, fetchWorkDetail } from '@/api/work'
-import { fetchPlots } from '@/api/user'
+import { fetchPlotById, fetchPlots } from '@/api/user'
 import { trackLength } from '@/mock/trajectory'
 import { formatArea, formatMoney } from '@/utils/format'
 import { errorMessage, toast } from '@/utils/ui'
@@ -47,6 +47,17 @@ onLoad(async (query) => {
     }
     const targetId = plotId || order.value?.plotId || plots.value[0]?.plotId
     plot.value = plots.value.find((p) => p.plotId === targetId) || null
+    // 地块可能不在地块列表首页（前 50 条），按 ID 单独补拉
+    if (!plot.value && targetId) {
+      plot.value = await fetchPlotById(targetId).catch(() => null)
+    }
+    if (plot.value && trajectory.value.length) {
+      ratio.value = 0
+    }
+    // 从作业单详情点「轨迹回放」进入时自动开始回放
+    if (String(query?.replay || '') === '1' && trajectory.value.length) {
+      setTimeout(() => togglePlay(), 300)
+    }
   } catch (e) {
     error.value = errorMessage(e, '地块数据加载失败')
   } finally {
@@ -109,9 +120,6 @@ function openWork() {
         <SfIcon name="back" :size="40" color="#10231b" />
       </view>
       <text class="page-title grow">地块档案</text>
-      <view class="icon-btn" @tap="openNavigation">
-        <SfIcon name="navigation" :size="38" color="#10231b" />
-      </view>
     </view>
 
     <view v-if="loading" class="pad" style="padding-top: 32rpx">
@@ -130,13 +138,11 @@ function openWork() {
           <view class="row-between">
             <view class="plot-name">
               {{ plot.plotName }}
-              <text class="plot-code">{{ plot.plotNo }}</text>
             </view>
             <text class="status status--done">本人地块</text>
           </view>
           <view class="task-meta">
             <text>{{ formatArea(plot.area) }} 亩</text>
-            <text>{{ plot.cropName }}</text>
             <text>{{ plot.address }}</text>
           </view>
           <view class="plot-map-wrap" style="margin-top: 22rpx">
@@ -157,38 +163,11 @@ function openWork() {
           </view>
         </view>
 
-        <view class="card" style="padding: 28rpx 30rpx; margin-top: 20rpx">
-          <view class="plot-stats" style="margin-top: 0; padding-top: 0; border-top: none">
-            <view>
-              <text class="plot-stat-num">{{ formatArea(plot.area) }}</text>
-              <text>地块面积(亩)</text>
-            </view>
-            <view>
-              <text class="plot-stat-num">{{ plot.cropName }}</text>
-              <text>种植作物</text>
-            </view>
-            <view>
-              <text class="plot-stat-num">{{ plot.boundary.length }}</text>
-              <text>边界点数</text>
-            </view>
-          </view>
-        </view>
-
         <view v-if="order" class="card" style="padding: 30rpx; margin-top: 20rpx">
           <view class="row-between">
             <text class="section-title" style="font-size: 30rpx">作业轨迹</text>
             <text class="tiny muted">{{ trajectory.length }} 点 · {{ lengthKm }} km</text>
           </view>
-          <view class="plot-map-wrap" style="margin-top: 20rpx">
-            <PlotMap
-              :plot="plot"
-              :trajectory="trajectory"
-              :executed="executed"
-              :width-rpx="622"
-              :height-rpx="380"
-            />
-          </view>
-
           <view class="row-between" style="margin-top: 24rpx">
             <text class="strong">轨迹回放</text>
             <text class="tiny muted">{{ ratio }}%</text>
@@ -215,16 +194,20 @@ function openWork() {
           </view>
         </view>
 
-        <view v-if="order" class="card list-card" style="margin-top: 20rpx">
-          <view class="work-row" @tap="openWork">
-            <view class="grow">
-              <text class="work-title">{{ order.trajectoryInfoId }}</text>
-              <text>{{ order.workTypeName }} · {{ order.totalPoints }} 轨迹点</text>
+        <view v-if="order" class="card track-card" @tap="openWork">
+          <view class="track-main">
+            <text class="track-no">{{ order.trajectoryInfoId }}</text>
+            <view class="track-meta">
+              <text>{{ order.workTypeName }}</text>
+              <text class="track-dot">·</text>
+              <text>{{ order.totalPoints }} 轨迹点</text>
             </view>
-            <view class="work-amount">
-              <text class="work-money">{{ order.amount ? '¥' + formatMoney(order.amount) : '—' }}</text>
-              <text>{{ order.status === 3 ? '已完成' : order.status === 1 ? '作业中' : '待核算' }}</text>
-            </view>
+          </view>
+          <view class="track-side">
+            <text class="track-money">{{ order.amount != null ? '¥' + formatMoney(order.amount) : '—' }}</text>
+            <text class="track-state">
+              {{ order.status === 3 ? '已完成' : order.status === 1 ? '作业中' : '待核算' }}
+            </text>
           </view>
         </view>
       </view>
@@ -250,25 +233,64 @@ function openWork() {
   color: var(--ink-2);
 }
 
-.plot-stat-num {
-  display: block;
-  font-size: 34rpx;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
+.track-card {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+  margin-top: 24rpx;
+  padding: 30rpx 32rpx;
 }
 
-.work-title {
+.track-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.track-no {
   display: block;
   font-size: 28rpx;
   font-weight: 700;
+  line-height: 1.4;
   color: var(--ink-2);
+  word-break: break-all;
 }
 
-.work-money {
-  display: block;
-  font-size: 30rpx;
+.track-meta {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-top: 12rpx;
+  font-size: 23rpx;
+  color: var(--muted);
+}
+
+.track-dot {
+  opacity: 0.6;
+}
+
+.track-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10rpx;
+}
+
+.track-money {
+  font-size: 36rpx;
   font-weight: 800;
+  line-height: 1.1;
   color: var(--green-700);
+  font-variant-numeric: tabular-nums;
+}
+
+.track-state {
+  font-size: 21rpx;
+  line-height: 1;
+  color: var(--green-700);
+  background: rgba(28, 106, 79, 0.08);
+  border-radius: 999rpx;
+  padding: 8rpx 16rpx;
 }
 
 .footnote {

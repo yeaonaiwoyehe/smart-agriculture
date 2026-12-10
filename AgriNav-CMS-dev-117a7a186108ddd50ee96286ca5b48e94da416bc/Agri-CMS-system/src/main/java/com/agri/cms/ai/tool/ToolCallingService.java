@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 
 /**
@@ -235,9 +236,13 @@ public class ToolCallingService {
         // 例：query_operator_tasks 只声明 ma，App 端（ag）提问时它不会出现在工具列表里，
         // 因此 App 端无法查询他人数据。
         String side = AiSideContext.get();
+        // 当前智能体声明的工具集合（null 表示不限制），按角色收敛能力：
+        // 例如调度建议 Agent 拿不到异常研判类工具，异常研判 Agent 也拿不到派单工具。
+        Set<String> agentTools = AiAgentContext.allowedTools();
         List<AgentTool> accessible = accessControl.accessibleTools(toolRegistry.listTools())
                 .stream()
                 .filter(tool -> tool.sides() == null || tool.sides().isEmpty() || tool.sides().contains(side))
+                .filter(tool -> agentTools == null || agentTools.contains(tool.name()))
                 .toList();
         List<ToolDefinition> tools = toolRegistry.toDefinitions(accessible);
         ChatCompletionResponse response = llmClient.exchange(messages, tools);
