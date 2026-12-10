@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import SfIcon from '@/components/SfIcon.vue'
-import { setMockEnabled } from '@/config'
+import { getLiveSource, setLiveSource, setMockEnabled } from '@/config'
 import { getApiBaseUrl } from '@/api/request'
 import { resetDb } from '@/mock/db'
 import { useAppStore } from '@/stores/app'
@@ -16,6 +16,36 @@ const switching = ref(false)
 
 const baseUrl = computed(() => getApiBaseUrl() || '未配置')
 const gpsText = computed(() => app.gpsLabel)
+
+/* ---------- 作业定位来源：设备定位 / 地块作业路径 ---------- */
+const switchingSource = ref(false)
+const liveSource = ref(getLiveSource())
+const liveSourceOn = computed(() => liveSource.value === 'route')
+const liveSourceLabel = computed(() => (liveSourceOn.value ? '当前按地块路径上报' : '当前用设备定位'))
+
+async function toggleLiveSource(e: any) {
+  const next = !!e.detail.value
+  if (switchingSource.value) return
+  if (next === liveSourceOn.value) return
+  switchingSource.value = true
+  const ok = await confirmAction({
+    title: next ? '开启无终端模式' : '改回设备定位',
+    content: next
+      ? '作业中不再读取手机定位，改为按当前任务的地块边界生成贴地作业路径（幅宽行距、地块内缩），按 5 秒一个点的频率上报到平台。适用于没有车载终端、需要完整跑通上报与核算的场景；作业开始后生效。'
+      : '作业恢复读取本机 GPS 定位上报。',
+    confirmText: next ? '开启' : '改回'
+  })
+  if (!ok) {
+    switchingSource.value = false
+    // 开关状态回滚：让 switch 重新按真实值渲染
+    liveSource.value = getLiveSource()
+    return
+  }
+  setLiveSource(next ? 'route' : 'gps')
+  liveSource.value = next ? 'route' : 'gps'
+  switchingSource.value = false
+  toast(next ? '已开启，作业中按地块路径上报' : '已改回设备定位')
+}
 
 async function toggleMock(e: any) {
   const next = !!e.detail.value
@@ -127,6 +157,17 @@ async function checkGps() {
             <text class="list-desc">{{ gpsText }}</text>
           </view>
           <view class="btn btn--soft btn--sm">检测</view>
+        </view>
+
+        <view class="list-item">
+          <view class="ico-box">
+            <SfIcon name="navigation" :size="36" color="#14513d" />
+          </view>
+          <view class="grow">
+            <text class="list-title">无终端模式</text>
+            <text class="list-desc">没有车载终端时，按任务地块生成贴地作业路线上报（{{ liveSourceLabel }}）</text>
+          </view>
+          <switch :key="liveSourceLabel" :checked="liveSourceOn" :disabled="switchingSource" color="#14513d" @change="toggleLiveSource" />
         </view>
       </view>
     </view>

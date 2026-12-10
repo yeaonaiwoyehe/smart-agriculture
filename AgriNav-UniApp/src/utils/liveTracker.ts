@@ -1,5 +1,7 @@
 import { reactive } from 'vue'
 import { reportLivePoints } from '@/api/work'
+import { getLiveSource } from '@/config'
+import { planSerpentineRoute, type LatLngPoint } from '@/utils/routePlan'
 
 /**
  * 作业中实时定位上报。
@@ -35,6 +37,8 @@ const FLUSH_SIZE = 3
 const MAX_BATCH = 100
 /** 本地队列上限 */
 const MAX_QUEUE = 300
+/** 路线模式的默认行进速度（米/秒）：12.6 km/h，压在 20 km/h 超速阈值下 */
+const ROUTE_SPEED_MPS = 3.5
 
 type Point = { longitude: number; latitude: number; time: number }
 
@@ -43,6 +47,9 @@ let flushTimer: ReturnType<typeof setInterval> | null = null
 let queue: Point[] = []
 let flushing = false
 let sampling = false
+/** 路线模式：预生成的作业点序列与当前下标；为空表示走设备定位 */
+let route: LatLngPoint[] = []
+let routeCursor = 0
 
 function pushPoint(point: Point) {
   queue.push(point)
@@ -52,6 +59,17 @@ function pushPoint(point: Point) {
 
 function sampleOnce() {
   if (sampling) return
+  // 路线模式：按预生成作业点依次推进，点时间取当前时间戳，与设备采集同格式
+  if (route.length) {
+    if (routeCursor >= route.length) {
+      // 走完一遍后原路折返（不跳回起点）：轨迹连续、不产生跳点，覆盖面积也不再增加
+      route = route.slice().reverse()
+      routeCursor = 1
+    }
+    const next = route[routeCursor++]
+    pushPoint({ longitude: next.longitude, latitude: next.latitude, time: Date.now() })
+    return
+  }
   sampling = true
   uni.getLocation({
     // 后端与地块边界都用 WGS84；H5 端浏览器只能拿 GCJ02，仅供演示，正式以 App 端为准
@@ -93,11 +111,32 @@ async function flush() {
   }
 }
 
+export interface LiveStartOptions {
+  /** 地块边界（WGS84）：提供后可在「路线」来源下生成贴地作业路径 */
+  boundary?: LatLngPoint[]
+  /** 作业幅宽（厘米），决定行距 */
+  widthCm?: number
+}
+
 /** 开始上报：重复调用同一单号不会重复起定时器 */
-export function startLiveReporting(orderId: string) {
+export function startLiveReporting(orderId: string, options: LiveStartOptions = {}) {
   if (!orderId) return
   if (liveReporter.running && liveReporter.orderId === orderId) return
   stopLiveReporting()
+  // 来源选择：设备定位（默认）或地块内作业路径
+  const source = getLiveSource()
+  route = []
+  routeCursor = 0
+  if (source === 'route') {
+    const widthMetres = options.widthCm && options.widthCm > 0 ? options.widthCm / 100 : 6
+    route = planSerpentineRoute(options.boundary || [], {
+      widthMetres,
+      stepMetres: ROUTE_SPEED_MPS * (SAMPLE_INTERVAL_MS / 1000)
+    })
+    if (!route.length) {
+      liveReporter.lastError = '该任务缺少地块边界，已改用设备定位上报'
+    }
+  }
   liveReporter.orderId = orderId
   liveReporter.running = true
   sampleOnce()
@@ -113,6 +152,8 @@ export function stopLiveReporting() {
   if (flushTimer) clearInterval(flushTimer)
   sampleTimer = null
   flushTimer = null
+  route = []
+  routeCursor = 0
   // 停止前把剩余点尽力发一次，失败就留在队列里等下次开工
   if (liveReporter.orderId && queue.length) void flush()
   liveReporter.running = false

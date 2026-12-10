@@ -10,6 +10,7 @@ import type { TrackPoint } from '@/mock/trajectory'
 import { pointsBefore } from '@/mock/trajectory'
 import { fetchPlotById, fetchPlots } from '@/api/user'
 import { useAppStore } from '@/stores/app'
+import { getLiveSource } from '@/config'
 import { useWorkStore } from '@/stores/work'
 import { WORK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDuration, formatMoney, formatTime } from '@/utils/format'
@@ -66,6 +67,17 @@ const receptionStatus = computed(() => {
   return pointCount.value ? '已收到轨迹' : '等待终端上报'
 })
 
+// 定位状态：按当前来源口径显示，作业中读上报结果
+function gpsStatusText(): string {
+  if (getLiveSource() === 'route') {
+    if (liveReporter.running) {
+      return `按地块作业路径 · 已推 ${liveReporter.acceptedPoints} 点`
+    }
+    return '按地块作业路径'
+  }
+  return app.gpsLabel
+}
+
 const currentPlot = computed<Plot | null>(() => {
   if (!order.value) return null
   return plots.value.find((p) => p.plotId === order.value!.plotId) || null
@@ -100,15 +112,27 @@ onUnmounted(() => {
   stopLiveReporting()
 })
 
-watch(liveOrderId, (id, _, onCleanup) => {
+watch(liveOrderId, async (id, _, onCleanup) => {
   liveTrack.value = null
   liveError.value = ''
   if (!id) {
     stopLiveReporting()
     return
   }
+  // 无终端模式下需要地块边界生成作业路径，先确保地块已加载（列表首页可能没有这一条）
+  if (!currentPlot.value && order.value) {
+    if (!plots.value.length) plots.value = await fetchPlots().catch(() => [])
+    if (!plots.value.some((p) => p.plotId === order.value!.plotId)) {
+      const hit = await fetchPlotById(order.value.plotId).catch(() => null)
+      if (hit) plots.value.push(hit)
+    }
+  }
   // 作业中：手机端开始按 5 秒间隔推定位点，平台监控页据此显示在线状态
-  startLiveReporting(id)
+  // 带上地块边界与幅宽，供"路线"来源生成贴地作业路径（设备定位来源忽略这两个参数）
+  startLiveReporting(id, {
+    boundary: currentPlot.value?.boundary,
+    widthCm: order.value?.width
+  })
   void refreshLiveTrack(id)
   const interval = setInterval(() => void refreshLiveTrack(id), 3000)
   onCleanup(() => {
@@ -378,7 +402,7 @@ function openResultDetail() {
         <view class="card" style="padding: 8rpx 30rpx">
           <view class="info-row">
             <text>定位状态</text>
-            <text>{{ app.gpsLabel }}</text>
+            <text>{{ app.mockEnabled ? app.gpsLabel : gpsStatusText() }}</text>
           </view>
           <view class="info-row">
             <text>轨迹采集</text>
@@ -392,7 +416,7 @@ function openResultDetail() {
           </view>
           <view class="info-row">
             <text>数据来源</text>
-            <text>{{ app.mockEnabled ? '演示轨迹' : '车载 GPS 定位' }}</text>
+            <text>{{ app.mockEnabled ? '演示轨迹' : '定位上报' }}</text>
           </view>
           <view class="info-row">
             <text>作业数据归属</text>
