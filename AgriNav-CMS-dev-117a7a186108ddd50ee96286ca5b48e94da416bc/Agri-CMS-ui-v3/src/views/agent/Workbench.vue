@@ -95,6 +95,7 @@
             :key="activeId"
             :agent-id="activeId"
             :capabilities="activeCaps"
+            :show-quick-asks="false"
             @conversation-change="onConversationChange"
           />
         </div>
