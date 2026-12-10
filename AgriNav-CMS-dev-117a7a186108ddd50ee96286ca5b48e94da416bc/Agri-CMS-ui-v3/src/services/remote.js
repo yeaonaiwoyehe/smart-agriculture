@@ -186,6 +186,9 @@ export const remoteEffectiveTrajectory = (data = {}, config) => {
   return post('/effectiveTrajectory/conditions', body, { pageNum, pageSize }, config)
 }
 export const remotePlotWorkOrders = (params) => get('/effectiveTrajectory/byPlot', params)
+/* 补录上报面积：POST /effectiveTrajectory/reportArea（query 参数） */
+export const remoteReportArea = (trajectoryId, reportedArea) =>
+  post('/effectiveTrajectory/reportArea', undefined, { trajectoryId, reportedArea })
 export const remoteOriginalTrajectory = (params = {}) =>
   get('/originalTrajectory/queryOriginalTrajectoryByPhoneAndTime', params)
 /** 文档：GET /landPlot/byCoordinate（按经纬度查地块） */

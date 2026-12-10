@@ -185,6 +185,36 @@ function addTracks(allPoints) {
 }
 
 // 播放头单独维护：playIndex 变化时只移动标记，不整图重绘
+// 农机 logo（内联 SVG），并按相邻点方位角旋转，方向跟随轨迹
+function bearing(prev, curr) {
+  if (!prev || !curr) return 0
+  const toRad = (d) => (d * Math.PI) / 180
+  const toDeg = (r) => (r * 180) / Math.PI
+  const lng1 = toRad(prev[0])
+  const lng2 = toRad(curr[0])
+  const lat1 = toRad(prev[1])
+  const lat2 = toRad(curr[1])
+  const y = Math.sin(lng2 - lng1) * Math.cos(lat2)
+  const x = Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(lng2 - lng1)
+  return (toDeg(Math.atan2(y, x)) + 360) % 360
+}
+
+function tractorContent(angle) {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">' +
+    '<circle cx="18" cy="18" r="16" fill="#ffffffd9" stroke="#075d43" stroke-width="1.6"/>' +
+    '<rect x="9" y="13" width="13" height="7" rx="2" fill="#1f8a52"/>' +
+    '<rect x="19" y="15" width="6" height="5" rx="1.5" fill="#2fa867"/>' +
+    '<rect x="11" y="9" width="6" height="5" rx="1" fill="#0f6b3f"/>' +
+    '<circle cx="13" cy="22" r="3.6" fill="#26332b"/>' +
+    '<circle cx="13" cy="22" r="1.4" fill="#9fb4a8"/>' +
+    '<circle cx="23" cy="22" r="2.5" fill="#26332b"/>' +
+    '<circle cx="23" cy="22" r="1" fill="#9fb4a8"/>' +
+    '</svg>'
+  return `<div style="transform:rotate(${angle}deg);width:36px;height:36px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.3))">${svg}</div>`
+}
+
 function updateHead() {
   if (!map || !AMap) return
   const p = props.playIndex >= 0 ? activePath[props.playIndex] : null
@@ -192,7 +222,9 @@ function updateHead() {
     headMarker?.hide()
     return
   }
+  const angle = bearing(activePath[props.playIndex - 1], p)
   if (headMarker) {
+    headMarker.setContent(tractorContent(angle))
     headMarker.setPosition(p)
     headMarker.show()
     return
@@ -201,7 +233,7 @@ function updateHead() {
     position: p,
     anchor: 'center',
     zIndex: 130,
-    content: '<div class="map-playback-marker" style="width:15px;height:15px;background:#fff;border:3px solid #075d43;border-radius:50%;box-shadow:0 0 0 2px #fff8"></div>'
+    content: tractorContent(angle)
   })
   map.add(headMarker); overlays.push(headMarker)
 }

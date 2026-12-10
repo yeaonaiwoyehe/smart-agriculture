@@ -189,7 +189,7 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
                 }
             }
             fillAreaMetrics(trajectoryChecked, info, landPlot);
-            applyLiveEstimate(trajectoryChecked, info);
+            applyArchiveState(trajectoryChecked, info);
             //查询并设置工作类型信息和作物信息
             if (info.getWorkType() != null) {
                 LambdaQueryWrapper<FieldWork> workWapper = new LambdaQueryWrapper<>();
@@ -409,7 +409,7 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
                     trajectory.setPoints(livePoints);
                 }
             }
-            applyLiveEstimate(trajectory, info);
+            applyArchiveState(trajectory, info);
             records.add(trajectory);
         }
 
@@ -491,12 +491,15 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
     }
 
     /**
-     * 未归档且无正式核算面积时，按暂存点做幅宽去重预估（平方米转亩，不做地块裁剪），
-     * 让核算列表/详情在归档前即可显示 GPS 预估面积；归档后以正式核算结果为准。
+     * 归档状态与暂存预估：
+     * archived 只认正式回填的核算面积（归档流程写入 info.area），暂存预估不得冒充已核算；
+     * 未归档时按暂存点做幅宽去重预估（平方米转亩，不做地块裁剪），写入 estimateArea 仅供参考，
      * 预估失败不阻断列表加载。
      */
-    private void applyLiveEstimate(Trajectory trajectory, TrajectoryInfo info) {
-        if (info.getArea() != null || trajectory.getArea() != null) {
+    private void applyArchiveState(Trajectory trajectory, TrajectoryInfo info) {
+        boolean archived = info.getArea() != null;
+        trajectory.setArchived(archived);
+        if (archived) {
             return;
         }
         List<Point> pts = trajectory.getPoints();
@@ -506,10 +509,10 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         try {
             BigDecimal squareMetres = areaCalculationService
                     .calculateTrajectoryAreaAndDuplicateRemoval(pts, info.getWidth());
-            trajectory.setArea(squareMetres.multiply(new BigDecimal("0.0015"))
+            trajectory.setEstimateArea(squareMetres.multiply(new BigDecimal("0.0015"))
                     .setScale(4, RoundingMode.HALF_UP));
         } catch (RuntimeException ignored) {
-            // 预估失败保持面积为空，不影响列表与其他字段
+            // 预估失败保持预估面积为空，不影响列表与其他字段
         }
     }
 

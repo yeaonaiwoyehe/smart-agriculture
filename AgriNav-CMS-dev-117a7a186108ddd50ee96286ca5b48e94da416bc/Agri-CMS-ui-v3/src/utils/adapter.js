@@ -377,6 +377,9 @@ export function workorderFromBackend(row = {}) {
     gpsArea: optionalNum(row.gpsArea),
     reportedArea: optionalNum(row.reportedArea),
     effectiveArea: optionalNum(row.area ?? row.effectiveArea),
+    // 正式归档标记与暂存预估面积（后端 archived/estimateArea），预估不等于已核算
+    archived: row.archived === true,
+    estimateArea: optionalNum(row.estimateArea),
     landArea: optionalNum(row.landArea),
     diffRate: optionalNum(row.diffRate),
     anomalies: Array.isArray(row.anomalies) ? row.anomalies : [],

@@ -119,15 +119,19 @@
         <g v-if="projectedActiveTrack.length">
           <polyline v-for="(line, i) in trackLines" :key="'full-' + i" :points="toPoints(line)" fill="none" stroke="#79998a" stroke-width="3" opacity="0.8" />
           <polyline v-for="(line, i) in progressLines" :key="'progress-' + i" :points="toPoints(line)" fill="none" stroke="#0f5537" stroke-width="3" stroke-linecap="round" filter="url(#softGlow)" />
-          <circle
+          <!-- 播放头：农机 logo，按相邻点方位角旋转，方向跟随轨迹 -->
+          <g
             v-if="playIndex >= 0 && projectedActiveTrack[playIndex]"
-            :cx="projectedActiveTrack[playIndex][0]"
-            :cy="projectedActiveTrack[playIndex][1]"
-            r="6"
-            fill="#fff"
-            stroke="#0f5537"
-            stroke-width="3"
-          />
+            :transform="`translate(${projectedActiveTrack[playIndex][0]} ${projectedActiveTrack[playIndex][1]}) rotate(${headBearing})`"
+            pointer-events="none"
+          >
+            <circle r="13" fill="#fff" opacity="0.85" stroke="#075d43" stroke-width="1.4" />
+            <rect x="-9" y="-5" width="13" height="7" rx="2" fill="#1f8a52" />
+            <rect x="1" y="-3" width="6" height="5" rx="1.5" fill="#2fa867" />
+            <rect x="-7" y="-9" width="6" height="5" rx="1" fill="#0f6b3f" />
+            <circle cx="-5" cy="4" r="3.6" fill="#26332b" />
+            <circle cx="5" cy="4" r="2.5" fill="#26332b" />
+          </g>
         </g>
 
         <!-- 异常点位 -->
@@ -341,6 +345,15 @@ const projectedMachines = computed(() => {
     const p = projectPoint(m.pos)
     return p ? { ...m, pos: p } : null
   }).filter(Boolean)
+})
+// 播放头农机 logo 的方位角：按相邻投影点的像素坐标差计算（SVG 坐标系 y 向下）
+const headBearing = computed(() => {
+  const i = props.playIndex
+  const path = projectedActiveTrack.value
+  if (i <= 0 || !path[i] || !path[i - 1]) return 0
+  const dx = path[i][0] - path[i - 1][0]
+  const dy = path[i][1] - path[i - 1][1]
+  return (Math.atan2(dy, dx) * 180) / Math.PI
 })
 const hasBusinessData = computed(() => props.lands.length || props.machines.length ||
   props.heat.length || props.tracks.length || props.activeTrack.length)

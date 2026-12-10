@@ -98,8 +98,16 @@
         </div>
 
         <div class="top-metrics">
-          <div class="mini-metric"><div class="v num">{{ detail.reportedArea == null ? '未上报' : fmtMu(detail.reportedArea) }}</div><div class="l">上报面积</div></div>
-          <div class="mini-metric"><div class="v num">{{ fmtMu(detail.effectiveArea) }}</div><div class="l">GPS 实际面积</div></div>
+          <div class="mini-metric">
+            <div class="v num">{{ detail.reportedArea == null ? '未上报' : fmtMu(detail.reportedArea) }}</div>
+            <div class="l">上报面积</div>
+            <el-button v-if="detail.reportedArea == null" link type="primary" size="small" style="padding:0" @click="openReportArea">补录</el-button>
+          </div>
+          <div class="mini-metric">
+            <div class="v num">{{ fmtMu(detail.effectiveArea) }}</div>
+            <div class="l">GPS 实际面积</div>
+            <div v-if="detail.effectiveArea == null && detail.estimateArea != null" class="hint" style="font-size:10px">暂存预估 {{ fmtMu(detail.estimateArea) }} 亩</div>
+          </div>
           <div class="mini-metric"><div class="v num">{{ fmtDiffRate(detail.diffRate) }}</div><div class="l">面积差异率</div></div>
           <div class="mini-metric"><div class="v num">{{ durationText(detail) }}</div><div class="l">作业时长</div></div>
         </div>
@@ -131,8 +139,10 @@
                 <div class="formula">
                   <div class="formula-title">面积关系说明</div>
                   <div class="mono">上报面积 {{ detail.reportedArea == null ? '未上报' : fmtMu(detail.reportedArea) }} · 地块面积 {{ fmtMu(detail.landArea) }} · GPS 实际面积 {{ fmtMu(detail.effectiveArea) }}</div>
-                  <div v-if="detail.reportedArea == null" class="hint">本次作业未填写上报面积，差异率暂无法计算。</div>
+                  <div v-if="detail.reportedArea == null" class="hint">本次作业未填写上报面积，差异率暂无法计算，可点上方「补录」补录上报面积。</div>
+                  <div v-else-if="detail.effectiveArea == null" class="hint">上报面积已登记，归档核算出 GPS 实际面积后自动计算差异率。</div>
                   <div v-else class="hint">差异率按上报面积与 GPS 实际面积计算。</div>
+                  <div v-if="detail.estimateArea != null && detail.effectiveArea == null" class="hint">当前为未归档暂存预估 {{ fmtMu(detail.estimateArea) }} 亩，归档后以正式核算面积为准。</div>
                 </div>
                 <div class="formula" style="margin-top: 10px">
                   <div class="formula-title">幅宽核算（只读）</div>
@@ -389,6 +399,25 @@
         <el-button type="primary" :loading="archiving" @click="submitArchive">确认归档</el-button>
       </template>
     </el-dialog>
+
+    <!-- 补录上报面积：机手开工未填上报面积时，由本人或管理员/队长补录，作为差异率核算依据 -->
+    <el-dialog v-model="reportAreaVisible" title="补录上报面积" width="420px" :close-on-click-modal="false">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
+        title="上报面积为农户/终端自报的作业面积（亩），归档核算 GPS 实际面积后据此计算差异率。" />
+      <el-form label-width="88px">
+        <el-form-item label="作业单号">
+          <el-input v-model="reportAreaOrderId" disabled />
+        </el-form-item>
+        <el-form-item label="上报面积" required>
+          <el-input-number v-model="reportAreaValue" :min="0.01" :max="100000" :precision="2" :step="1" style="width: 180px" />
+          <span class="hint" style="margin-left:8px">亩</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="reportAreaLoading" @click="reportAreaVisible = false">取消</el-button>
+        <el-button type="primary" :loading="reportAreaLoading" @click="submitReportArea">确认补录</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -397,7 +426,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, MagicStick, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
 import { isAdminRole, isAdminUser, isSuperAdmin, isTeamLeader } from '@/stores/permission'
 import { useUserStore } from '@/stores/user'
 import { optionalNum } from '@/utils/adapter'
@@ -479,6 +508,37 @@ const archiveVisible = ref(false)
 const archiveOrderId = ref('')
 const archiving = ref(false)
 
+// ---- 补录上报面积 ----
+const reportAreaVisible = ref(false)
+const reportAreaOrderId = ref('')
+const reportAreaValue = ref(null)
+const reportAreaLoading = ref(false)
+
+function openReportArea() {
+  if (!detail.value?.id) return
+  reportAreaOrderId.value = detail.value.id
+  reportAreaValue.value = detail.value.reportedArea ?? null
+  reportAreaVisible.value = true
+}
+
+async function submitReportArea() {
+  if (!reportAreaOrderId.value || reportAreaValue.value == null || reportAreaValue.value <= 0) {
+    ElMessage.warning('请填写有效的上报面积')
+    return
+  }
+  reportAreaLoading.value = true
+  try {
+    await recordReportArea(reportAreaOrderId.value, reportAreaValue.value)
+    ElMessage.success('上报面积已补录')
+    reportAreaVisible.value = false
+    await load()
+  } catch (e) {
+    ElMessage.error(e?.message || '补录失败')
+  } finally {
+    reportAreaLoading.value = false
+  }
+}
+
 function openArchiveDialog() {
   archiveOrderId.value = ''
   archiveVisible.value = true
@@ -528,7 +588,8 @@ function reviewFor(trajectoryInfoId) {
   return reviewRequests.value.find((r) => r.trajectoryInfoId === trajectoryInfoId) || null
 }
 function hasArchivedWorkorder(w) {
-  return w?.id?.startsWith('WO-') && w.effectiveArea != null && w.track?.length > 0
+  // 已核算只认后端正式归档标记（归档流程写入正式面积）；暂存预估（estimateArea）不改变待核算状态
+  return w?.id?.startsWith('WO-') && w.archived === true
 }
 
 function webStatus(w) {

@@ -64,6 +64,14 @@ public class Trajectory {
      * 排除区域
      */
     private List<TrajectoryExclude> trajectoryExclude;
+    /**
+     * 是否正式归档：true 表示已生成正式轨迹并回填核算面积；暂存预估时为 false
+     */
+    private Boolean archived;
+    /**
+     * 未归档时按暂存点预估的面积（亩，幅宽去重、不做地块裁剪），仅用于归档前参考；正式面积见 area
+     */
+    private BigDecimal estimateArea;
 
     public String getTrajectoryImg() {
         return trajectoryImg;
@@ -206,6 +214,22 @@ public class Trajectory {
 
     public void setTrajectoryExclude(List<TrajectoryExclude> trajectoryExclude) {
         this.trajectoryExclude = trajectoryExclude;
+    }
+
+    public Boolean getArchived() {
+        return archived;
+    }
+
+    public void setArchived(Boolean archived) {
+        this.archived = archived;
+    }
+
+    public BigDecimal getEstimateArea() {
+        return estimateArea;
+    }
+
+    public void setEstimateArea(BigDecimal estimateArea) {
+        this.estimateArea = estimateArea;
     }
 
     public Trajectory() {

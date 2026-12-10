@@ -1831,6 +1831,14 @@ export async function archiveWorkorder(trajectoryId) {
   return payload.data
 }
 
+/** 补录上报面积：POST /effectiveTrajectory/reportArea */
+export async function recordReportArea(trajectoryId, reportedArea) {
+  if (!trajectoryId) throw new Error('缺少作业单 ID')
+  const area = Number(reportedArea)
+  if (!Number.isFinite(area) || area <= 0) throw new Error('上报面积无效')
+  return remote.remoteReportArea(trajectoryId, area)
+}
+
 /**
  * 轨迹回放：type = ORIGINAL | EFFECTIVE（GET /trajectory/playback）
  *
