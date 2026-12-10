@@ -141,7 +141,7 @@
       </div>
     </div>
 
-    <div class="quick-ask">
+    <div v-if="showQuickAsks && quickAsks.length" class="quick-ask">
       <button v-for="q in quickAsks" :key="q" @click="send(q)">{{ q }}</button>
     </div>
 
@@ -190,6 +190,8 @@ const props = defineProps({
   presetQuickAsks: { type: Array, default: () => [] },
   // 欢迎态展示的「我能做什么」卡片：[{ title, desc }]
   capabilities: { type: Array, default: () => [] },
+  // 是否显示底部的示例问题胶囊（工作台已改为能力卡片，不再需要）
+  showQuickAsks: { type: Boolean, default: true },
   // 历史会话：{ id, messages: [AgentChat 消息结构] }；传入后接管当前对话上下文
   historyConversation: { type: Object, default: null }
 })
