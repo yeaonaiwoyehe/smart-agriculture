@@ -22,6 +22,27 @@ const UTC_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d
 const TIME_KEY_RE = /(time|date)$/i
 const MAX_DEPTH = 10
 
+/* ----------------------------------------------------------------------------
+ * 例外：轨迹业务时间是「北京时间墙上时间」，不是 JVM 用 LocalDateTime.now() 写的 UTC
+ * ----------------------------------------------------------------------------
+ * 实测（2026-12-10，云端 AgriNav 库）：
+ *  - sys_logininfor.login_time 写的是 UTC（13:07 的登录记成 05:07），需要 +8；
+ *  - trajectory_info.start_time / end_time 以及轨迹点时间来自 App 上报与业务录入，
+ *    库里存的就是北京时间（10:38 的单，页面原来显示 18:38），不能再 +8。
+ * 之前这段逻辑对所有 time/date 字段一刀切 +8，把作业单开始时间、轨迹点时间整体推后 8 小时。
+ * 因此：轨迹类接口（/effectiveTrajectory/*、/trajectory/*）里的业务时间字段原样保留，
+ * 其余接口（系统、审计、农机档案等 JVM 生成时间）保持 UTC→本地换算。
+ * --------------------------------------------------------------------------*/
+const LOCAL_TIME_URL_PREFIXES = ['/effectiveTrajectory/', '/trajectory/']
+const LOCAL_TIME_KEYS = new Set([
+  'starttime', 'endtime', 'startat', 'endat',
+  'time', 'lasttime', 'lastacceptedtime', 'devicetime'
+])
+function isLocalTimeField(url, key) {
+  if (!LOCAL_TIME_KEYS.has(String(key).toLowerCase())) return false
+  return LOCAL_TIME_URL_PREFIXES.some((prefix) => url.startsWith(prefix))
+}
+
 function pad2(n) {
   return n < 10 ? '0' + n : String(n)
 }
@@ -38,11 +59,11 @@ function utcTextToLocal(match) {
     + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
 }
 
-function normalizeUtcTimes(node, depth = 0) {
+function normalizeUtcTimes(node, depth = 0, url = '') {
   if (node === null || node === undefined || depth > MAX_DEPTH) return node
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i += 1) {
-      node[i] = normalizeUtcTimes(node[i], depth + 1)
+      node[i] = normalizeUtcTimes(node[i], depth + 1, url)
     }
     return node
   }
@@ -52,13 +73,15 @@ function normalizeUtcTimes(node, depth = 0) {
       const key = keys[i]
       const value = node[key]
       if (typeof value === 'string' && TIME_KEY_RE.test(key)) {
+        // 轨迹业务时间本身是北京时间墙上时间，跳过换算（见上方例外说明）
+        if (isLocalTimeField(url, key)) continue
         const matched = UTC_DATE_RE.exec(value)
         if (matched) {
           node[key] = utcTextToLocal(matched)
           continue
         }
       }
-      node[key] = normalizeUtcTimes(value, depth + 1)
+      node[key] = normalizeUtcTimes(value, depth + 1, url)
     }
     return node
   }
@@ -229,9 +252,10 @@ async function request({ url, method = 'GET', params, data, headers = {}, respon
   }
 
   const payload = await readJson(res)
-  // 后端容器与数据库均为 UTC，接口返回的时间串不带时区；统一按 UTC 解析后转本地显示，
+  // 后端容器与数据库均为 UTC，JVM 生成的时间串不带时区；统一按 UTC 解析后转本地显示，
   // 否则页面上的时间会比实际早 8 小时（会话列表曾因此显示 12:50 而实际是 20:50）。
-  normalizeUtcTimes(payload)
+  // 轨迹业务时间例外，见 isLocalTimeField()。
+  normalizeUtcTimes(payload, 0, url)
   if (rawJson && Array.isArray(payload)) return payload
   const jsonObject = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null
   if (!jsonObject) {
