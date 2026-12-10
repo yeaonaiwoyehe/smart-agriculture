@@ -59,7 +59,9 @@ public class WorkOrderTrajectoryArchiveService {
     public LiveTrack liveTrack(String trajectoryId, Actor actor) {
         validateRequest(trajectoryId, actor);
         var order = orders.selectById(trajectoryId);
-        if (order == null || !String.valueOf(actor.userId()).equals(order.getCreatedBy())
+        // 本人可看自己的实时轨迹；管理员/队长可看任一在作业单（监控页需要切换查看），其余一律 403
+        boolean owner = String.valueOf(actor.userId()).equals(order == null ? null : order.getCreatedBy());
+        if (order == null || (!owner && !actor.admin())
                 || Short.valueOf((short) 2).equals(order.getStatus())) {
             throw new ServiceException("作业单不存在或无权访问", 403);
         }
