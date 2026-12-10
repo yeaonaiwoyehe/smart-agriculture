@@ -757,8 +757,11 @@ public class ScreenServiceImpl extends ServiceImpl<ScreenMapper, ScreenStatistic
      */
     private ScreenPercentVO getTotalUserCount() {
         // 构造查询条件
+        // sys_user.del_flag 是 char(1)（'0' 正常 / '2' 删除），必须用字符串比较：
+        // 原来传 Integer 常量在 PostgreSQL 上报 operator does not exist: character <> integer，
+        // 导致「用户活跃率」整块加载失败。这里改为显式查未删除用户。
         LambdaQueryWrapper<SysUser> queryWrapper = new LambdaQueryWrapper<>();
-        queryWrapper.ne(SysUser::getDelFlag, Constants.DELETED);
+        queryWrapper.eq(SysUser::getDelFlag, "0");
 
         // 查询总数
         int totalUserCount = sysUserMapper.selectCount(queryWrapper);

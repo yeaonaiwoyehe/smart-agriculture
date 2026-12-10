@@ -140,7 +140,10 @@ public interface SysUserMapper {
      */
     SysUser selectUserByPhoneNumber(String phoneNumber);
 
-    @Select("SELECT COUNT(*) FROM sys_user WHERE status != 1")
+    // 原实现 @Select("... WHERE status != 1") 在 PostgreSQL 上报
+    // "operator does not exist: character <> integer"（status 是 char(1)），
+    // 导致运营总览「用户活跃率」加载失败。改为字符串常量比较，并同时排除已删除用户。
+    @Select("SELECT COUNT(*) FROM sys_user WHERE del_flag = '0' AND status = '0'")
     int selectCount(LambdaQueryWrapper<SysUser> queryWrapper);
 
     List<String> selectDepartmentNameById(Long deptId);

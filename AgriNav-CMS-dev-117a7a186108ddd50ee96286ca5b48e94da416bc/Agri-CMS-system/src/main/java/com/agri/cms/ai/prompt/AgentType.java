@@ -5,10 +5,13 @@ package com.agri.cms.ai.prompt;
  *
  * 集中登记平台的全部智能体，按所属端分为两类：
  * AG：App 端智能体，面向机手（AG-01 ~ AG-05）；
- * MA：管理端智能体，面向调度与管理人员（MA-01 ~ MA-03）。
+ * MA：管理端智能体，面向调度与管理人员（MA-01 ~ MA-05）。
  *
  * 每个枚举值绑定该智能体系统提示词模板在 classpath 下的位置，
  * 新增智能体时在此登记即可，调用方无需关心具体文件路径。
+ *
+ * 注意：枚举值必须与前端使用的编号一致（界面上的「数据分析 MA-04」「综合运营 MA-05」
+ * 都在这里登记），否则 /llm/agent 按编号调用会返回「未知的智能体编号」。
  *
  * @author agrinav
  */
@@ -22,7 +25,9 @@ public enum AgentType {
 
     MA_01("MA-01", "调度建议", "ma", "prompts/ma/ma-01-dispatch.txt"),
     MA_02("MA-02", "异常研判", "ma", "prompts/ma/ma-02-insight.txt"),
-    MA_03("MA-03", "制度口径问答", "ma", "prompts/ma/ma-03-policy.txt");
+    MA_03("MA-03", "制度口径问答", "ma", "prompts/ma/ma-03-policy.txt"),
+    MA_04("MA-04", "数据分析", "ma", "prompts/ma/ma-04-analysis.txt"),
+    MA_05("MA-05", "综合运营", "ma", "prompts/ma/ma-05-operation.txt");
 
     /** 智能体编号，如 AG-01 */
     private final String code;
