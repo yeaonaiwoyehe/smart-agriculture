@@ -85,6 +85,10 @@ interface DispatchVO {
   acceptTime?: string
   completeTime?: string
   remark?: string
+  /** 队长派单时谈定的单价（元/亩）；有值时优先于计价规则 */
+  unitPrice?: number | string
+  machineName?: string
+  machineId?: string
 }
 
 function toTime(value?: string | null): string {
@@ -276,7 +280,10 @@ function dispatchToTask(
   const work = dispatch.farmWorkId ? workMap.get(dispatch.farmWorkId) : undefined
   const typeId = Number(work?.workTypeId?.[0] || 0)
   const pricingType = toPricingType(typeId)
-  const unitPrice = pricingType && units[pricingType] ? units[pricingType] : 0
+  // 单价以「派单价」为准，与后台结算口径一致；只有派单没写单价时才回落计价规则
+  const dispatchPrice = Number(dispatch.unitPrice)
+  const rulePrice = pricingType && units[pricingType] ? units[pricingType] : 0
+  const unitPrice = Number.isFinite(dispatchPrice) && dispatchPrice > 0 ? dispatchPrice : rulePrice
   return {
     id: String(dispatch.id),
     farmWorkId: dispatch.farmWorkId,
