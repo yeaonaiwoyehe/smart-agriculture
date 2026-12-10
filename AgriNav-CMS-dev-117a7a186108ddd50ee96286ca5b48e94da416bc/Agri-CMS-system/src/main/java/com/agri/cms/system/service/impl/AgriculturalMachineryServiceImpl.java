@@ -59,6 +59,8 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     private DataScopeService dataScopeService;
     @Autowired
     private TrajectoryInfoService trajectoryInfoService;
+    @Autowired
+    private IFieldWorkService fieldWorkService;
     private static final Logger log = LoggerFactory.getLogger(AgriculturalMachineryServiceImpl.class);
     private final int DELETE = 2;
     private static final String BUCKET_NAME = "agricultural-machinery";
@@ -424,9 +426,14 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
                 .stream()
                 .collect(Collectors.toMap(Crop::getId, crop -> crop));
 
+        // 作业类型字典（work 表 4001~4006）：用于把农机上的 workTypeIds 翻译成名称
+        Map<Long, String> workNameMap = fieldWorkService.list().stream()
+                .filter(w -> w.getId() != null && w.getWorkName() != null)
+                .collect(Collectors.toMap(FieldWork::getId, FieldWork::getWorkName, (a, b) -> a));
+
         // 4. 构建VO列表
         return machineries.stream()
-                .map(machinery -> buildSingleVO(machinery, typeMap, imageMap, locationMap, cropMap, cropsMap))
+                .map(machinery -> buildSingleVO(machinery, typeMap, imageMap, locationMap, cropMap, cropsMap, workNameMap))
                 .collect(Collectors.toList());
     }
 
@@ -466,7 +473,8 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
             Map<String, List<AgriculturalMachineryImage>> imageMap,
             Map<String, List<AgriculturalMachineryLocation>> locationMap,
             Map<String, List<AgriculturalMachineryCrop>> cropMap,
-            Map<Long, Crop> cropsMap) {
+            Map<Long, Crop> cropsMap,
+            Map<Long, String> workNameMap) {
 
         AgriculturalMachineryVO vo = new AgriculturalMachineryVO();
         BeanUtils.copyProperties(machinery, vo);
@@ -508,10 +516,38 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
                 .map(Crop::getCropName)
                 .collect(Collectors.toList()));
 
+        // 适用作业类型：把逗号分隔的 work 表 ID 翻译成作业名称（如 4002 -> 旋耕）
+        vo.setWorkTypeNames(resolveWorkTypeNames(machinery.getWorkTypeIds(), workNameMap));
+
         // 作业量统计：按农机联系方式（机手手机号）关联已结束的作业单
         fillWorkStats(vo, machinery.getPhoneNumber());
 
         return vo;
+    }
+
+    /**
+     * 把农机上逗号分隔的作业类型 ID（work 表）翻译成中文名称；
+     * 字典缺失时保留原 ID，ID 为空返回 null（前端显示「未设置」）。
+     */
+    private String resolveWorkTypeNames(String workTypeIds, Map<Long, String> workNameMap) {
+        if (workTypeIds == null || workTypeIds.isBlank()) {
+            return null;
+        }
+        List<String> names = new ArrayList<>();
+        for (String part : workTypeIds.split(",")) {
+            String idText = part.trim();
+            if (idText.isEmpty()) {
+                continue;
+            }
+            String name = null;
+            try {
+                name = workNameMap.get(Long.parseLong(idText));
+            } catch (NumberFormatException ignored) {
+                // 保留原文 ID
+            }
+            names.add(name != null ? name : idText);
+        }
+        return names.isEmpty() ? null : String.join("、", names);
     }
 
     /**
