@@ -48,6 +48,13 @@ public class WorkOrderTrajectoryArchiveService {
     @Autowired(required = false)
     private com.agri.cms.system.service.impl.AreaCalculationServiceImpl areaCalculator;
 
+    /**
+     * 农活实际面积回写用的 Mapper。用字段注入，避免破坏既有单测的构造签名；
+     * 缺失时归档照常成功，仅不回写农活实际面积。
+     */
+    @Autowired(required = false)
+    private com.agri.cms.system.mapper.FarmWorkInfoMapper farmWorks;
+
     public WorkOrderTrajectoryArchiveService(TrajectoryInfoMapper orders, EffectivePointBufferMapper buffer,
                                              TrajectoryPointsService points, TrajectoryAccountingService accounting) {
         this.orders = orders;
@@ -118,6 +125,7 @@ public class WorkOrderTrajectoryArchiveService {
             if (saved == null || saved.getPoints() == null || order.getArea() == null) {
                 throw new ServiceException("作业单已有不完整的归档或面积，请先复核");
             }
+            rollupFarmWorkActualArea(order);
             return new Result(trajectoryId, order.getArea(), true);
         }
 
@@ -146,7 +154,20 @@ public class WorkOrderTrajectoryArchiveService {
         if (buffer.deleteBatchIds(consumed) != consumed.size()) {
             throw new ServiceException("有效暂存点清理失败");
         }
+        rollupFarmWorkActualArea(order);
         return new Result(trajectoryId, areaMu, false);
+    }
+
+    /**
+     * 归档后把该作业单所属农活的实际完成面积重算一遍：取该农活下所有已归档作业单的
+     * GPS 核算面积合计，写入 farm_work.actual_area。计划面积 area 保持不变。
+     * 一个农活可能被多个作业单（多次派单/多个机手）完成，所以是合计而不是覆盖单次结果。
+     */
+    private void rollupFarmWorkActualArea(TrajectoryInfo order) {
+        if (farmWorks == null || order.getFarmWorkId() == null || order.getFarmWorkId().isBlank()) {
+            return;
+        }
+        farmWorks.rollupActualArea(order.getFarmWorkId());
     }
 
     private void validateRequest(String trajectoryId, Actor actor) {

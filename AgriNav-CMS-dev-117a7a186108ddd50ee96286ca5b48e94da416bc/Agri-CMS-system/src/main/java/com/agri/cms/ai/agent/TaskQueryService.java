@@ -56,6 +56,11 @@ public class TaskQueryService {
     private final PricingRuleMapper pricingRuleMapper;
     private final AgentTaskClaimMapper claimMapper;
     private final WorkDispatchMapper workDispatchMapper;
+    /**
+     * 作业类型名称翻译：同一套 ID 既可能是 work_type（2001~2008），也可能是
+     * work 表（4001~4006 耕地/旋耕/…）。只查第一张表会导致 4002 这类 ID 名称为 null。
+     */
+    private final com.agri.cms.system.service.WorkTypeService workTypeService;
 
     public TaskQueryService(FarmWorkInfoMapper farmWorkMapper,
                             FarmWorkLandPlotMapper workLandPlotMapper,
@@ -64,7 +69,8 @@ public class TaskQueryService {
                             WorkTypeMapper workTypeMapper,
                             PricingRuleMapper pricingRuleMapper,
                             AgentTaskClaimMapper claimMapper,
-                            WorkDispatchMapper workDispatchMapper) {
+                            WorkDispatchMapper workDispatchMapper,
+                            com.agri.cms.system.service.WorkTypeService workTypeService) {
         this.farmWorkMapper = farmWorkMapper;
         this.workLandPlotMapper = workLandPlotMapper;
         this.workTypeRelMapper = workTypeRelMapper;
@@ -73,6 +79,7 @@ public class TaskQueryService {
         this.pricingRuleMapper = pricingRuleMapper;
         this.claimMapper = claimMapper;
         this.workDispatchMapper = workDispatchMapper;
+        this.workTypeService = workTypeService;
     }
 
     /**
@@ -184,7 +191,29 @@ public class TaskQueryService {
                 .stream()
                 .collect(Collectors.toMap(AgentTaskClaim::getFarmWorkId, Function.identity(), (a, b) -> a));
 
-        // 8. 逐张组装卡片
+        // 8. 我名下已接单的派单：单价以派单价为准（结算也是按这个价），
+        //    不能再回落到 pricing_rule 的规则价，否则机手开工卡片上的钱和结算单对不上。
+        Map<String, WorkDispatch> myDispatchMap = currentUserId == null
+                ? Map.of()
+                : workDispatchMapper.selectList(
+                        new LambdaQueryWrapper<WorkDispatch>()
+                                .eq(WorkDispatch::getAssigneeId, currentUserId)
+                                .eq(WorkDispatch::getStatus, WorkDispatch.STATUS_ACCEPTED))
+                .stream()
+                .collect(Collectors.toMap(WorkDispatch::getFarmWorkId, Function.identity(), (a, b) -> a));
+
+        // 8.1 已被有效派单占用的农活：不再作为「可认领」开放，避免机手绕过派单自己认领，
+        //    也避免同一张农活在列表里出现两个价格（规则价 vs 派单价）
+        Set<String> dispatchedWorkIds = workDispatchMapper.selectList(
+                        new LambdaQueryWrapper<WorkDispatch>()
+                                .in(WorkDispatch::getFarmWorkId, workIds)
+                                .in(WorkDispatch::getStatus,
+                                        List.of(WorkDispatch.STATUS_DISPATCHED, WorkDispatch.STATUS_ACCEPTED)))
+                .stream()
+                .map(WorkDispatch::getFarmWorkId)
+                .collect(Collectors.toSet());
+
+        // 9. 逐张组装卡片
         List<TaskCard> available = new ArrayList<>();
         List<TaskCard> myTasks = new ArrayList<>();
 
@@ -196,8 +225,9 @@ public class TaskQueryService {
             AgentTaskClaim claim = claimMap.get(work.getId());
 
             // 单价：农活类型 -> 单价规则类型 -> 单价
+            // 用 pricingTypeOf 而不是直接查映射表：任务表单存的就是 4001~4006，直查映射表会漏成 null
             BigDecimal unitPrice = null;
-            Long pricingType = typeId == null ? null : WORK_TYPE_TO_PRICING_TYPE.get(typeId);
+            Long pricingType = pricingTypeOf(typeId);
             if (pricingType != null) {
                 PricingRule rule = pricingMap.get(pricingType);
                 if (rule != null) {
@@ -209,6 +239,15 @@ public class TaskQueryService {
             BigDecimal estimated = null;
             if (unitPrice != null && work.getArea() != null) {
                 estimated = unitPrice.multiply(work.getArea()).setScale(2, RoundingMode.HALF_UP);
+            }
+
+            // 我名下已有派单的，按派单价覆盖规则价（结算就是这么算的）
+            WorkDispatch myDispatch = myDispatchMap.get(work.getId());
+            if (myDispatch != null && myDispatch.getUnitPrice() != null) {
+                unitPrice = myDispatch.getUnitPrice();
+                estimated = work.getArea() == null
+                        ? null
+                        : unitPrice.multiply(work.getArea()).setScale(2, RoundingMode.HALF_UP);
             }
 
             // 距离：需要定位 + 地块中心
@@ -234,7 +273,7 @@ public class TaskQueryService {
                     work.getId(),
                     work.getName(),
                     typeId,
-                    workType == null ? null : workType.getWorkName(),
+                    workType == null ? workTypeService.getNameById(typeId) : workType.getWorkName(),
                     landId,
                     plot == null ? null : plot.getLandName(),
                     plot == null ? null : plot.getAddress(),
@@ -253,7 +292,7 @@ public class TaskQueryService {
 
             if (claimedByMe) {
                 myTasks.add(card);
-            } else if (!claimed) {
+            } else if (!claimed && !dispatchedWorkIds.contains(work.getId())) {
                 available.add(card);
             }
             // 被他人认领的卡片不在当前用户的两组中展示
@@ -268,11 +307,10 @@ public class TaskQueryService {
         // 9. 额外查询 work_dispatch 表里当前用户"已接收/进行中"的派单（首页"当前作业"数据源）
         // 首页和 AI 之前是两套数据体系，导致 AI 说"没有认领任务"但首页明明显示有已接收的任务
         if (currentUserId != null) {
-            List<WorkDispatch> acceptedDispatches = workDispatchMapper.selectList(
-                    new LambdaQueryWrapper<WorkDispatch>()
-                            .eq(WorkDispatch::getAssigneeId, currentUserId)
-                            .eq(WorkDispatch::getStatus, WorkDispatch.STATUS_ACCEPTED)
-                            .orderByDesc(WorkDispatch::getDispatchTime));
+            List<WorkDispatch> acceptedDispatches = myDispatchMap.values().stream()
+                    .sorted(Comparator.comparing(WorkDispatch::getDispatchTime,
+                            Comparator.nullsLast(Comparator.reverseOrder())))
+                    .toList();
 
             for (WorkDispatch dispatch : acceptedDispatches) {
                 // 避免重复：如果 farm_work 里已经查到了这个任务，就不再添加
@@ -299,17 +337,32 @@ public class TaskQueryService {
                             plot.getCenterPoint().getX(), plot.getCenterPoint().getY());
                 }
 
+                // 派单上谈好的单价优先于规则价：结算也是按这个价，卡片必须一致
+                BigDecimal dispatchPrice = dispatch.getUnitPrice();
+                BigDecimal dispatchEstimated = null;
+                if (dispatchPrice != null && work != null && work.getArea() != null) {
+                    dispatchEstimated = dispatchPrice.multiply(work.getArea()).setScale(2, RoundingMode.HALF_UP);
+                }
+                Long dispatchTypeId = null;
+                if (dispatch.getWorkType() != null) {
+                    try {
+                        dispatchTypeId = Long.parseLong(dispatch.getWorkType().trim());
+                    } catch (NumberFormatException ignore) {
+                        // work_type 非数字时按无类型处理，不阻断任务卡片
+                    }
+                }
+
                 TaskCard card = new TaskCard(
                         dispatch.getFarmWorkId(),
                         dispatch.getFarmWorkName(),
-                        null,  // workTypeId 无法从 dispatch 直接获取
-                        dispatch.getWorkType(),
+                        dispatchTypeId,
+                        workTypeService.getNameById(dispatchTypeId),
                         landId,
                         plot == null ? null : plot.getLandName(),
                         plot == null ? null : plot.getAddress(),
                         work == null ? null : work.getArea(),
-                        null,  // unitPrice 需要关联 pricing_rule，这里简化处理
-                        null,  // estimatedAmount
+                        dispatchPrice,
+                        dispatchEstimated,
                         distance,
                         lng,
                         lat,

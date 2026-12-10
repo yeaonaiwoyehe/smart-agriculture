@@ -16,9 +16,14 @@ public class FarmWork {
      */
     private String name;
     /**
-     * 地块总面积
+     * 地块总面积（计划面积，来自地块台账，不随作业结果变化）
      */
     private BigDecimal area;
+    /**
+     * 实际完成面积（亩）：该农活下所有已归档作业单 GPS 核算面积的合计，
+     * 归档时回写，未核算前为 null。计划面积 area 保持原值，两者不互相覆盖。
+     */
+    private BigDecimal actualArea;
     /**
      * 截止时间
      */
@@ -70,6 +75,14 @@ public class FarmWork {
 
     public void setArea(BigDecimal area) {
         this.area = area;
+    }
+
+    public BigDecimal getActualArea() {
+        return actualArea;
+    }
+
+    public void setActualArea(BigDecimal actualArea) {
+        this.actualArea = actualArea;
     }
 
     public LocalDateTime getEndTime() {
