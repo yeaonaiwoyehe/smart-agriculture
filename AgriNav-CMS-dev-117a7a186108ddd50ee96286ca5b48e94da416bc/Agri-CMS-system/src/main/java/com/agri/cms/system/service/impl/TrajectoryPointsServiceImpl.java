@@ -62,6 +62,8 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
     private SysUserServiceImpl userService;
     @Autowired
     private EffectivePointBufferMapper effectivePointBufferMapper;
+    @Autowired
+    private AreaCalculationServiceImpl areaCalculationService;
     private static final int MIN_POINTS = 2;
 
     @Override
@@ -187,6 +189,7 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
                 }
             }
             fillAreaMetrics(trajectoryChecked, info, landPlot);
+            applyLiveEstimate(trajectoryChecked, info);
             //查询并设置工作类型信息和作物信息
             if (info.getWorkType() != null) {
                 LambdaQueryWrapper<FieldWork> workWapper = new LambdaQueryWrapper<>();
@@ -240,6 +243,8 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         }
         var rows = effectivePointBufferMapper.recentWorkOrderPoints(info.getPhoneNumber(), info.getPlotId(),
                 workType, info.getWidth(), start, end, 10001);
+        // mapper 按时间倒序返回（用于最近点场景），轨迹回放/列表需要按作业时间正序，这里反转。
+        java.util.Collections.reverse(rows);
         List<Point> result = new ArrayList<>(rows.size());
         for (EffectivePointBuffer row : rows) {
             Point point = new Point(row.getLongitude(), row.getLatitude());
@@ -396,7 +401,15 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
             if (points != null) {
                 List<Point> trajectoryPoints = parsePoints(points.getPoints(), points.getTimes());
                 trajectory.setPoints(trajectoryPoints);
+            } else {
+                // 未归档：trajectory_points 里没有记录，回退到 effective_point_buffer 暂存点，
+                // 让平台核算列表/详情在归档前就能看到实时轨迹（与 queryAll/playback 的回退保持一致）。
+                List<Point> livePoints = liveBufferPoints(info);
+                if (!livePoints.isEmpty()) {
+                    trajectory.setPoints(livePoints);
+                }
             }
+            applyLiveEstimate(trajectory, info);
             records.add(trajectory);
         }
 
@@ -475,6 +488,29 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
             trajectory.setLandArea(BigDecimal.valueOf(plot.getLandArea()));
         }
         trajectory.setDiffRate(calcDiffRate(info.getReportedArea(), info.getArea()));
+    }
+
+    /**
+     * 未归档且无正式核算面积时，按暂存点做幅宽去重预估（平方米转亩，不做地块裁剪），
+     * 让核算列表/详情在归档前即可显示 GPS 预估面积；归档后以正式核算结果为准。
+     * 预估失败不阻断列表加载。
+     */
+    private void applyLiveEstimate(Trajectory trajectory, TrajectoryInfo info) {
+        if (info.getArea() != null || trajectory.getArea() != null) {
+            return;
+        }
+        List<Point> pts = trajectory.getPoints();
+        if (pts == null || pts.size() < 2 || info.getWidth() == null || info.getWidth() <= 0) {
+            return;
+        }
+        try {
+            BigDecimal squareMetres = areaCalculationService
+                    .calculateTrajectoryAreaAndDuplicateRemoval(pts, info.getWidth());
+            trajectory.setArea(squareMetres.multiply(new BigDecimal("0.0015"))
+                    .setScale(4, RoundingMode.HALF_UP));
+        } catch (RuntimeException ignored) {
+            // 预估失败保持面积为空，不影响列表与其他字段
+        }
     }
 
     private static BigDecimal calcDiffRate(BigDecimal reported, BigDecimal effective) {
