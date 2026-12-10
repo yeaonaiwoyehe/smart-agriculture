@@ -1556,9 +1556,11 @@ export async function getProvinceDetailed(provinceCode) {
  * 2. 后端每轮都会新建/续写会话记录，属写副作用，未确认鉴权与会话归属前不得在共享/生产环境启用；
  * 3. confirmToken 一律不消费（不调用 /llm/tool/confirm），写操作回到业务页面处理。
  */
-export async function routeQuestion({ message, side = 'ma', conversationId } = {}) {
+export async function routeQuestion({ message, side = 'ma', conversationId, agentId } = {}) {
+  // agentId：告诉后端本次由哪个智能体处理（MA-01/MA-02…），后端据此加载对应提示词
+  // 并收敛可用工具；不传则走通用引擎，兼容旧调用。
   const payload = await remote.remoteLlmRoute(
-    { message, side, conversationId: conversationId || undefined },
+    { message, side, conversationId: conversationId || undefined, agent: agentId || undefined },
     { timeout: 60000 }
   )
   const d = payload?.data || {}
