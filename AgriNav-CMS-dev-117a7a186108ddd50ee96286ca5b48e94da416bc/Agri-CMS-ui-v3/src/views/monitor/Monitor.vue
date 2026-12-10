@@ -465,10 +465,8 @@ const liveMapError = ref('')
 const liveSelectedId = ref('')
 const liveTrackPoints = ref([])
 const liveTrackInfo = ref(null)
-const liveTick = ref(Date.now())
 const workTypeNames = ref(new Map())
 let liveTimer = null
-let liveTickTimer = null
 let liveRequest = 0
 let liveTrackRequest = 0
 
@@ -488,18 +486,21 @@ const liveLands = computed(() => {
   return mapLands.value.filter((l) => ids.has(String(l.id)))
 })
 const liveEstimateText = computed(() => {
-  const v = liveTrackInfo.value?.estimateAreaMu
-  return Number.isFinite(Number(v)) ? Number(v).toFixed(2) : ''
+  // 没有点时不给「预估 0.00 亩」，避免把「还没上报」误读成「核算为 0」
+  const info = liveTrackInfo.value
+  if (!info || !info.pointCount) return ''
+  const v = info.estimateAreaMu
+  return Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v).toFixed(2) : ''
 })
 function liveIdleText(row) {
-  const t = timeValue(row.lastTime)
-  if (!t) return '尚未上报定位'
-  const sec = Math.max(0, Math.round((liveTick.value - t) / 1000))
-  return sec < 60 ? `${sec} 秒前上报` : `${Math.round(sec / 60)} 分钟前上报`
+  // 空闲秒数以后端 idleSeconds 为准（与 online 判定同一口径），不在前端二次推算时钟
+  if (row.idleSeconds === null || row.idleSeconds === undefined) return '尚未上报定位'
+  const sec = Math.max(0, Math.round(Number(row.idleSeconds)))
+  return sec < 60 ? `约 ${sec} 秒前上报` : `约 ${Math.round(sec / 60)} 分钟前上报`
 }
 function workTypeName(code) {
   if (!code) return '作业类型未填'
-  return workTypeNames.value.get(String(code)) || `类型 ${code}`
+  return workTypeNames.value.get(String(code)) || `作业类型 ${code}`
 }
 async function loadWorkTypeNames() {
   if (workTypeNames.value.size) return
@@ -520,7 +521,6 @@ async function loadLive(showTip = false) {
     if (token !== liveRequest) return
     liveRows.value = data.rows
     liveSummary.value = data.summary
-    liveTick.value = Date.now()
     if (!data.rows.some((r) => r.trajectoryId === liveSelectedId.value)) {
       const first = data.rows.find((r) => r.online && Array.isArray(r.lnglat)) || data.rows[0]
       liveSelectedId.value = first?.trajectoryId || ''
@@ -560,7 +560,6 @@ function selectLiveRow(row) {
 function startLivePolling() {
   if (blocked.value) return
   if (liveTimer) return
-  liveTickTimer = setInterval(() => { liveTick.value = Date.now() }, 1000)
   liveTimer = setInterval(() => {
     if (document.visibilityState !== 'visible') return
     loadLive()
@@ -568,7 +567,6 @@ function startLivePolling() {
 }
 function stopLivePolling() {
   if (liveTimer) { clearInterval(liveTimer); liveTimer = null }
-  if (liveTickTimer) { clearInterval(liveTickTimer); liveTickTimer = null }
 }
 
 /* ---------- 农机 ↔ 轨迹账号关联（S14.44C / S14.61B） ----------
