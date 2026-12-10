@@ -42,6 +42,22 @@ export function trajectoryPointsFromBackend(points) {
   return { track, trackTimes }
 }
 
+/**
+ * 后端 LocalDateTime 序列化成 "2026-12-09T20:36:14.600591"（6 位微秒、无时区）。
+ * 这种字符串不符合 ECMAScript 日期格式（小数位只能是 3 位），浏览器会回退成按 UTC 解析，
+ * 再按本地时区输出就整体偏 +8 小时（20:36 显示成次日 04:36）。
+ * 业务时间列本来就存北京时间墙上时间，这里统一裁成 "YYYY-MM-DD HH:mm:ss" 的墙上时间，
+ * 既消除解析歧义，也不再让下游任何 new Date() 做出时区换算。
+ */
+export function wallClockTime(value) {
+  const text = str(value).trim()
+  if (!text) return ''
+  const m = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?/)
+  if (!m) return text
+  const pad = (v) => String(v).padStart(2, '0')
+  return `${m[1]}-${pad(m[2])}-${pad(m[3])} ${pad(m[4])}:${m[5]}:${pad(m[6] || '0')}`
+}
+
 export const num = (v, d = 0) => {
   const n = Number(v)
   return Number.isFinite(n) ? n : d
@@ -340,8 +356,8 @@ export function workorderFromBackend(row = {}) {
   const parsed = trajectoryPointsFromBackend(row.points ?? row.boundary)
   const track = Array.isArray(row.track) ? row.track : parsed.track
   const trackTimes = Array.isArray(row.trackTimes) ? row.trackTimes : parsed.trackTimes
-  const startAt = row.startAt || row.startTime || row.createTime || ''
-  const endAt = row.endAt || row.endTime || ''
+  const startAt = wallClockTime(row.startAt || row.startTime || row.createTime || '')
+  const endAt = wallClockTime(row.endAt || row.endTime || '')
   const startText = String(startAt)
   const endText = String(endAt)
   const start = startAt ? new Date(startText.includes('T') ? startText : startText.replace(/-/g, '/')).getTime() : NaN

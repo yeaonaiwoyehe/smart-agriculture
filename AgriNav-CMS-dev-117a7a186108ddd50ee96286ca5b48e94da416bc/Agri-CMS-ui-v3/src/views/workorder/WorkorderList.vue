@@ -114,7 +114,24 @@
 
         <div class="wo-body">
           <div v-if="displayTrack.length" class="wo-left">
-            <FarmMap :lands="landShape" :active-track="displayTrack" :break-before="displayBreakBefore" :bounds="mapBounds" :play-index="playIndex" :anomalies="displayAnomalies" :selected-land="detail.landId" :height="352" :show-legend="false" live="轨迹回放" />
+            <div class="map-shell">
+              <AmapMap
+                v-if="showRealMap"
+                :lands="landShape"
+                :active-track="displayTrack"
+                :break-before="displayBreakBefore"
+                :play-index="playIndex"
+                :anomalies="displayAnomalies"
+                :selected-land="String(detail.landId || '')"
+                :height="352"
+                :show-legend="false"
+                fit-track
+                live="轨迹回放"
+                @error="onMapError"
+              />
+              <FarmMap v-else :lands="landShape" :active-track="displayTrack" :break-before="displayBreakBefore" :bounds="mapBounds" :play-index="playIndex" :anomalies="displayAnomalies" :selected-land="detail.landId" :height="352" :show-legend="false" live="轨迹回放" />
+              <button class="map-mode" type="button" @click="toggleMapMode">{{ showRealMap ? '示意图' : '真实地图' }}</button>
+            </div>
             <div class="play-bar">
               <el-button :icon="playing ? VideoPause : VideoPlay" type="primary" circle size="small" @click="togglePlay" />
               <div class="seg">
@@ -435,10 +452,30 @@ import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
+import AmapMap from '@/components/AmapMap.vue'
 import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const loading = ref(false)
 const loadError = ref(null) // { kind, message } | null —— 区分 403 / 网络异常 / 业务错误
+// 详情地图：优先真实高德底图（卫星影像），Key 缺失 / 域名白名单未配 / 网络失败时自动回退内置 SVG 示意图，
+// 用户也可手动在两种模式间切换，避免"看着示意图以为没真实地图"。
+const AMAP_ENABLED = import.meta.env.VITE_APP_USE_AMAP !== 'false'
+const mapMode = ref(AMAP_ENABLED ? 'amap' : 'svg')
+const mapBroken = ref(false)
+const showRealMap = computed(() => mapMode.value === 'amap' && !mapBroken.value)
+function onMapError(e) {
+  mapBroken.value = true
+  mapMode.value = 'svg'
+  ElMessage.warning(`高德底图加载失败，已切回示意图${e?.message ? '：' + e.message : ''}`)
+}
+function toggleMapMode() {
+  if (mapMode.value === 'amap') {
+    mapMode.value = 'svg'
+    return
+  }
+  mapBroken.value = false
+  mapMode.value = 'amap'
+}
 const allRows = ref([])
 const reviewRequests = ref([])
 const reviewError = ref(null)
@@ -1782,6 +1819,13 @@ async function doFinalReview(action) {
 .mini-metric .v small { font-size: 10.5px; font-weight: 500; color: var(--text-3); }
 .wo-body { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .wo-left, .wo-right { min-width: 0; }
+.map-shell { position: relative; }
+.map-mode {
+  position: absolute; right: 12px; bottom: 12px; z-index: 4;
+  height: 26px; padding: 0 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border); background: rgba(255, 255, 255, .94);
+  color: var(--text-2); font-size: 11.5px; line-height: 1;
+}
 .trajectory-empty { min-height: 352px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .play-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; padding: 9px 11px; margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); }
 .play-bar .grow { flex: 1; min-width: 120px; margin: 0 4px; }
