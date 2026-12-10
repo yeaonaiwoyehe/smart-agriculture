@@ -1263,6 +1263,16 @@ onUnmounted(() => {
   gap: 14px;
   align-items: start;
 }
+/* 窄屏（侧栏 240px + 右侧面板 360px 之后地图列会被压到 250px）改为上下堆叠，避免标题竖排、地图过窄 */
+@media (max-width: 1360px) {
+  .monitor-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side-stack {
+    max-height: none;
+    order: -1;
+  }
+}
 .side-stack {
   display: flex;
   flex-direction: column;
