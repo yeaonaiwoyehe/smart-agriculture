@@ -11,6 +11,7 @@ import com.agri.cms.system.service.TrajectoryPointsService;
 import com.agri.cms.system.service.boundary.BoundaryCoordinates;
 import com.agri.cms.system.service.boundary.BoundaryQueryService.Actor;
 import com.baomidou.dynamic.datasource.annotation.DSTransactional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
