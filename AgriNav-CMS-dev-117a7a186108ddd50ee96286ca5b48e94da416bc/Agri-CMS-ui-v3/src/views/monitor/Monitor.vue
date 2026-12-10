@@ -95,10 +95,10 @@
     </PanelCard>
 
     <div v-if="!blocked" class="grid cols-4 compact-stats" v-loading="loading">
-      <StatCard label="已关联农机" :value="stats.matched" unit="台" icon="Van" :foot="`农机档案共 ${stats.total} 台 · 未关联 ${stats.unmatched} 台`" />
-      <StatCard label="有效轨迹记录" :value="stats.records" unit="条" icon="VideoPlay" foot="按有效轨迹记录统计" />
-      <StatCard label="有效作业面积" :value="stats.effectiveArea" unit="亩" icon="DataLine" foot="按有效轨迹面积汇总" />
-      <StatCard label="当前作业单异常" :value="anomalyStat.text" :unit="anomalyStat.unit" icon="Warning" tone="red" foot="仅当前选中作业单 · 后端规则推断" />
+      <StatCard label="作业单总数" :value="stats.total" unit="单" icon="Van" :foot="`后端有效轨迹 ${stats.records} 条`" />
+      <StatCard label="已核算" :value="stats.archived" unit="单" icon="DataLine" foot="已归档面积的有效轨迹" />
+      <StatCard label="待核算" :value="stats.pending" unit="单" icon="VideoPlay" foot="尚无有效面积的作业单" />
+      <StatCard label="有效作业面积" :value="stats.effectiveArea" unit="亩" icon="Warning" foot="按有效轨迹面积汇总" />
     </div>
 
     <div v-if="!blocked" class="monitor-grid mt-3">
@@ -123,7 +123,7 @@
           <FarmMap
             v-if="visibleMapLands.length || activeTrack.length"
             :lands="visibleMapLands"
-            :machines="activeWorkorder ? [] : monitoredMachines"
+            :machines="[]"
             :active-track="activeTrack"
             :break-before="breakBefore"
             :selected-land="currentPlot?.id || ''"
@@ -140,41 +140,36 @@
       </PanelCard>
 
       <div class="side-stack" v-loading="loading">
-        <PanelCard title="农机与轨迹账号" :sub="`点击切换监控对象 · 已关联 ${stats.matched} 台 / 共 ${stats.total} 台`" tight>
+        <PanelCard title="作业单轨迹" :sub="`点击切换监控对象 · 共 ${orderRows.length} 单`" tight>
           <div class="m-list">
-            <div v-if="!monitoredMachines.length" class="hint" style="padding: 8px">暂无农机档案数据</div>
+            <div v-if="!orderRows.length" class="hint" style="padding: 8px">暂无作业单轨迹数据</div>
             <div
-              v-for="m in monitoredMachines"
-              :key="m.id"
+              v-for="w in orderRows"
+              :key="w.id"
               class="m-row"
-              :class="{ active: m.id === selectedId }"
-              @click="selectMachine(m)"
+              :class="{ active: w.id === selectedOrderId }"
+              @click="selectOrder(w)"
             >
-              <span class="m-dot" :class="m.orderCount ? 'blue' : 'gray'" />
+              <span class="m-dot" :class="w.effectiveArea !== null ? 'blue' : 'gray'" />
               <div style="min-width: 0">
-                <div class="strong" style="font-size: 12px">
-                  {{ m.name || m.id }}
+                <div class="strong mono" style="font-size: 11.5px">{{ w.id }}</div>
+                <div class="hint" style="font-size: 10.5px">{{ w.location || '作业地点未填写' }} · {{ w.type || '类型未填' }}</div>
+                <div class="hint" style="font-size: 10px">
+                  {{ shortTime(w.startAt) }} · {{ w.pointCount }} 点<template v-if="w.effectiveArea !== null"> · {{ w.effectiveArea }} 亩</template>
                 </div>
-                <div class="hint" style="font-size: 10.5px">
-                  <template v-if="m.account">{{ m.account }} · {{ m.orderCount }} 条归档轨迹</template>
-                  <template v-else>档案无创建账号，无法关联轨迹账号</template>
-                </div>
-                <div v-if="m.orderCount" class="hint" style="font-size: 10px">最近归档 {{ displayTime(m.lastActive) }}</div>
               </div>
-              <span v-if="!m.orderCount" class="tag no-dot gray" style="margin-left: auto">未关联</span>
+              <span v-if="w.effectiveArea === null" class="tag no-dot gray" style="margin-left: auto">待核算</span>
             </div>
           </div>
         </PanelCard>
 
-        <PanelCard title="作业详情" :sub="activeWorkorder ? `作业单 ${activeWorkorder.id}` : '当前农机暂无归档作业单'" tight>
+        <PanelCard title="作业详情" :sub="activeWorkorder ? `作业单 ${activeWorkorder.id}` : '未选择作业单'" tight>
           <div v-if="!activeWorkorder" class="hint" style="padding: 4px 2px; font-size: 11px">
-            <template v-if="!selected">请选择左侧农机</template>
-            <template v-else-if="!selected.account">该农机档案没有创建账号（createBy），无法按 createBy → 轨迹账号关联作业单；不推测关联关系。</template>
-            <template v-else>账号 {{ selected.account }} 暂无归档作业轨迹</template>
+            左侧选一条作业单即可查看轨迹回放、面积与异常
           </div>
           <template v-else>
             <div class="sel-head">
-              <span class="strong" style="font-size: 12.5px">{{ selected?.name || selected?.id || '—' }}</span>
+              <span class="strong mono" style="font-size: 12px">{{ activeWorkorder.phoneNumber || '账号未填' }}</span>
               <span class="hint" style="font-size: 11px">{{ currentLand }}</span>
               <span class="tag no-dot gray" style="margin-left: auto">{{ trackModeLabel }}</span>
             </div>
@@ -615,13 +610,18 @@ const monitoredMachines = computed(() => {
   return rows.sort((a, b) => (b.orderCount - a.orderCount) || (timeValue(b.lastActive) - timeValue(a.lastActive)))
 })
 const selected = computed(() => monitoredMachines.value.find((m) => m.id === selectedId.value) || null)
+// 监控对象以「作业单」为准：农机档案与机手账号在当前数据里没有可靠关联键（createBy 全为空），
+// 用农机当入口会导致「已关联 0 台、什么也点不了」，所以右侧列表直接列作业单。
+const orderRows = computed(() => [...workorders.value].sort((a, b) => timeValue(b.startAt) - timeValue(a.startAt)))
 const activeWorkorder = computed(() => {
-  if (selectedOrderId.value) {
-    const picked = workorders.value.find((w) => w.id === selectedOrderId.value)
-    if (picked) return picked
-  }
-  return selected.value?.latestOrder || null
+  if (!selectedOrderId.value) return null
+  return workorders.value.find((w) => w.id === selectedOrderId.value) || null
 })
+function selectOrder(w) {
+  if (!w?.id) return
+  stopPlay()
+  selectedOrderId.value = w.id
+}
 const currentPlot = computed(() => {
   const id = String(activeWorkorder.value?.landId || '')
   return selectedPlot.value?.id === id ? selectedPlot.value : landIndexById.value.get(id)
@@ -692,14 +692,14 @@ const orderRange = computed(() => {
 const pointTime = computed(() => displayTime(activeTrackTimes.value[playIndex.value]))
 
 const stats = computed(() => {
-  const list = monitoredMachines.value
-  const matched = list.filter((m) => m.orderCount > 0).length
+  const list = workorders.value
+  const archived = list.filter((w) => w.effectiveArea !== null && w.effectiveArea !== undefined).length
   return {
-    total: machines.value.length,
-    matched,
-    unmatched: Math.max(0, machines.value.length - matched),
-    records: workorders.value.length,
-    effectiveArea: +workorders.value.reduce((s, w) => s + (Number(w.effectiveArea) || 0), 0).toFixed(1)
+    total: list.length,
+    archived,
+    pending: Math.max(0, list.length - archived),
+    records: list.length,
+    effectiveArea: +list.reduce((s, w) => s + (Number(w.effectiveArea) || 0), 0).toFixed(1)
   }
 })
 // 异常统计口径：只统计当前选中作业单的一次识别结果，三态区分加载中 / 失败 / 已返回
@@ -956,10 +956,9 @@ async function load(showTip = false, silent = false) {
       if (ws.__truncated) parts.push(`轨迹 ${ws.length}/${ws.__total}`)
       truncatedNote.value = parts.length ? `数据未完整加载，当前仅展示部分：${parts.join('、')}` : ''
       if (selectedOrderId.value && !rows.some((w) => w.id === selectedOrderId.value)) selectedOrderId.value = ''
-      if (!monitoredMachines.value.some((m) => m.id === selectedId.value)) {
-        // 默认落在第一台「已关联归档轨迹」的农机上，避免首屏空态
-        selectedId.value = (monitoredMachines.value.find((m) => m.orderCount > 0) || monitoredMachines.value[0] || {}).id || ''
-        selectedOrderId.value = ''
+      if (!selectedOrderId.value) {
+        // 默认落在最近开工的一单，避免首屏空态
+        selectedOrderId.value = (orderRows.value[0] || {}).id || ''
       }
     }
     nowText.value = errors.length ? (ms || ws ? '部分刷新失败' : '刷新失败') : `${fmtTime(new Date())} 更新`
@@ -995,10 +994,9 @@ function setTrackMode(mode) {
 }
 
 function selectMachine(m) {
+  // 地图上的农机标记：农机档案与作业单没有可靠关联键，这里只做提示，不切换数据源
   if (!m) return
-  stopPlay()
-  selectedId.value = m.id
-  selectedOrderId.value = ''
+  ElMessage.info('农机档案暂未与机手账号关联，请在左侧「作业单轨迹」里选作业单')
 }
 
 function stopPlay() {
