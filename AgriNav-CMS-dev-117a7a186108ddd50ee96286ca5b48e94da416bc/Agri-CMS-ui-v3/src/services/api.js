@@ -2215,33 +2215,33 @@ const TOOL_REGISTRY = [
 
 const AGENT_REGISTRY = [
   {
-    id: 'MA-01', name: '调度建议 Agent', type: '业务决策辅助', status: '运行中',
+    id: 'MA-01', name: '调度建议 Agent', type: '业务决策辅助', status: '就绪',
     desc: '列出可接单作业需求，结合农机与机手信息给出调度建议；农机实时位置、历史效率等后端接口待补充，不伪造匹配方案。',
-    tools: ['T02', 'T03'], model: 'GLM-4.5', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 6,
+    tools: ['T02', 'T03'], model: 'deepseek-chat', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 6,
     prompt: '你是调度建议 Agent，面向调度与管理人员。仅基于业务库真实数据回答可接单作业需求，派单需人工确认；后端未提供的农机位置、效率等信息不得臆造。'
   },
   {
-    id: 'MA-02', name: '异常研判 Agent', type: '风险研判', status: '运行中',
+    id: 'MA-02', name: '异常研判 Agent', type: '风险研判', status: '就绪',
     desc: '基于轨迹点位、边界与核算结果解释异常，对比 GPS 面积与有效作业面积；不估算面积、不直接修改复核状态。',
-    tools: ['T06', 'T07'], model: 'GLM-4.5', scope: '本片区 / 全公司', temperature: 0.2, maxTurns: 6,
+    tools: ['T06', 'T07'], model: 'deepseek-chat', scope: '本片区 / 全公司', temperature: 0.2, maxTurns: 6,
     prompt: '你是异常研判 Agent。仅依据轨迹点、地块边界与后端异常判定结果进行可追溯说明，不直接修改任何业务数据，复核操作由用户在业务页面完成。'
   },
   {
-    id: 'MA-03', name: '制度与口径问答 Agent', type: '知识问答', status: '运行中',
+    id: 'MA-03', name: '制度与口径问答 Agent', type: '知识问答', status: '就绪',
     desc: '围绕制度与口径问答，制度切片检索由后端 /knowledge/search 提供；回答可追溯至制度条款，不自动调用模型生成。',
     tools: ['T10'], model: 'Qwen2.5-32B', scope: '按知识域权限过滤', temperature: 0.1, maxTurns: 4,
     prompt: '你是制度与口径问答 Agent。回答必须基于知识库检索到的制度切片，引用可追溯来源；检索不到时明确说明，不编造制度条款。'
   },
   {
-    id: 'MA-04', name: '数据分析 Agent', type: '数据分析', status: '运行中',
+    id: 'MA-04', name: '数据分析 Agent', type: '数据分析', status: '就绪',
     desc: '展示后端统计接口真实返回的作业面积、完成率、活跃率等指标；片区排行、7 日趋势等未提供维度明确标注暂不可用。',
-    tools: ['T09'], model: 'GLM-4.5-Air', scope: '全公司（按用户角色收敛）', temperature: 0.3, maxTurns: 6,
+    tools: ['T09'], model: 'deepseek-chat', scope: '全公司（按用户角色收敛）', temperature: 0.3, maxTurns: 6,
     prompt: '你是数据分析 Agent。只展示后端统计接口真实返回的指标，不估算、不补全；后端未提供的维度需明确标注暂不可用。'
   },
   {
-    id: 'MA-05', name: '综合运营 Agent', type: '多工具编排', status: '运行中',
+    id: 'MA-05', name: '综合运营 Agent', type: '多工具编排', status: '就绪',
     desc: '汇总有效轨迹、复核申请与结算待确认项，协同编排多个工具；异常与待复核判定以后端为准，不估算。',
-    tools: ['T06', 'T07', 'T08'], model: 'GLM-4.5', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 8,
+    tools: ['T06', 'T07', 'T08'], model: 'deepseek-chat', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 8,
     prompt: '你是综合运营 Agent，负责编排多个业务工具汇总待办。所有结论以业务库为准，写操作与结算确认必须由人工完成，不伪造异常或待复核判定。'
   }
 ]

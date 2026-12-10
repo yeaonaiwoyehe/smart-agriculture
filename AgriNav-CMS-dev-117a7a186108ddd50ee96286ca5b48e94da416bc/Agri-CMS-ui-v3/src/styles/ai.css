@@ -151,6 +151,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  /* 作为 flex 子项时默认按内容收缩，会导致输入区只有半宽；强制铺满 */
+  width: 100%;
 }
 .chat-scroll {
   flex: 1;
