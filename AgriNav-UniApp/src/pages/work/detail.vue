@@ -5,7 +5,7 @@ import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import type { Plot, WorkOrder } from '@/types'
 import { fetchWorkDetail } from '@/api/work'
-import { fetchPlots } from '@/api/user'
+import { fetchPlotById, fetchPlots } from '@/api/user'
 import { WORK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDuration, formatMoney } from '@/utils/format'
 import { errorMessage, toast } from '@/utils/ui'
@@ -63,7 +63,12 @@ async function load() {
       fetchPlots().catch(() => [])
     ])
     order.value = detail
-    plot.value = plots.find((p) => p.plotId === detail.plotId) || null
+    // 地块可能不在地块列表首页（前 50 条），按 ID 单独补拉，保证地图能画出边界
+    let hit = plots.find((p) => p.plotId === detail.plotId) || null
+    if (!hit && detail.plotId) {
+      hit = await fetchPlotById(detail.plotId).catch(() => null)
+    }
+    plot.value = hit
   } catch (e) {
     error.value = errorMessage(e, '作业单加载失败')
     if (order.value) toast(error.value)
@@ -78,7 +83,7 @@ function openMap() {
   go(
     `/pages/map/index?plotId=${order.value.plotId}&orderId=${encodeURIComponent(
       order.value.trajectoryInfoId
-    )}`
+    )}&replay=1`
   )
 }
 
@@ -141,7 +146,7 @@ async function handleSync() {
             <text class="status" :class="statusClass">{{ WORK_STATUS_TEXT[order.status] }}</text>
           </view>
 
-          <view class="stats" style="margin-top: 28rpx">
+          <view class="stats stats--detail">
             <view class="stat">
               <view class="stat-num">
                 {{ order.area ? formatArea(order.area) : '—' }}<text class="stat-num-unit">亩</text>
@@ -150,14 +155,12 @@ async function handleSync() {
             </view>
             <view class="stat">
               <view class="stat-num">
-                {{ order.amount ? formatMoney(order.amount) : '—' }}<text class="stat-num-unit">元</text>
+                {{ order.amount != null ? formatMoney(order.amount) : '—' }}<text class="stat-num-unit">元</text>
               </view>
               <view class="stat-label">作业金额</view>
             </view>
             <view class="stat">
-              <view class="stat-num" style="font-size: 40rpx; padding-top: 10rpx">
-                {{ formatDuration(duration) }}
-              </view>
+              <view class="stat-num stat-num--time">{{ formatDuration(duration) }}</view>
               <view class="stat-label">作业时长</view>
             </view>
           </view>
@@ -172,7 +175,10 @@ async function handleSync() {
             />
           </view>
           <view class="task-actions">
-            <view class="btn btn--ghost btn--block" @tap="openMap">全屏查看 / 轨迹回放</view>
+            <view class="btn btn--ghost btn--block" @tap="openMap">
+              <SfIcon name="play" :size="30" color="#10231b" />
+              <text>轨迹回放</text>
+            </view>
           </view>
         </view>
       </view>
@@ -255,6 +261,34 @@ async function handleSync() {
   font-size: 30rpx;
   font-weight: 700;
   color: var(--ink-2);
+}
+
+.stats--detail {
+  margin-top: 32rpx;
+}
+
+.stats--detail .stat {
+  padding: 30rpx 12rpx;
+}
+
+.stats--detail .stat-num {
+  font-size: 44rpx;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stats--detail .stat-num--time {
+  font-size: 34rpx;
+}
+
+.stats--detail .stat-num-unit {
+  font-size: 24rpx;
+}
+
+.stats--detail .stat-label {
+  margin-top: 10rpx;
 }
 
 .footnote {

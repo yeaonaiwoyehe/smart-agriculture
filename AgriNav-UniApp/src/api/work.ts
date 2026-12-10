@@ -3,6 +3,7 @@ import { isMockEnabled } from '@/config'
 import request from './request'
 import * as mockWork from '@/mock/work'
 import type { TrackPoint } from '@/mock/trajectory'
+import { fetchPricingUnits } from './task'
 
 export type WorkStats = mockWork.WorkStats
 
@@ -14,6 +15,27 @@ export type WorkStats = mockWork.WorkStats
  */
 export const WORK_SESSION_SUPPORTED_IN_REAL = true
 const REAL_UNSUPPORTED = '该任务缺少地块或作业类型，无法开工，请在作业助手中说明后再试'
+
+/** 作业单接口返回的 workType 是简称（work 表 4001-4006），这里换算成计价编码 */
+const WORK_NAME_TO_PRICING: Record<string, number> = {
+  耕地: 4001,
+  旋耕: 4002,
+  播种: 4003,
+  植保: 4004,
+  收割: 4005,
+  秸秆还田: 4006
+}
+
+function pricingCodeOf(raw: string): number {
+  const text = String(raw || '').trim()
+  if (!text) return 0
+  const numeric = Number(text)
+  if (Number.isFinite(numeric) && numeric > 0) {
+    // 2001-2008 是农活类型表，对应计价类型 4001-4006 的同类业务
+    return numeric >= 2001 && numeric <= 2008 ? numeric - 2000 + 4000 : numeric
+  }
+  return WORK_NAME_TO_PRICING[text] || 0
+}
 
 /* =========================== 公共辅助 =========================== */
 
@@ -184,6 +206,8 @@ export async function fetchTrajectoryPlayback(
 export interface LiveWorkTrack {
   points: TrackPoint[]
   truncated: boolean
+  /** 后端按当前轨迹实时试算的核算面积（亩） */
+  areaMu?: number
 }
 
 export async function fetchLiveWorkTrack(trajectoryId: string): Promise<LiveWorkTrack> {
@@ -379,13 +403,34 @@ export async function fetchWorkHistory(): Promise<WorkOrder[]> {
   // workTypeMap key 统一为字符串
   const finalWorkTypeMap = workTypeMap
 
-  return rows
-    .map((r) => mapTrajectoryRow(r, plotMap, finalWorkTypeMap))
-    .sort((a, b) => {
-      const ta = a.startTime ? new Date(a.startTime).getTime() : 0
-      const tb = b.startTime ? new Date(b.startTime).getTime() : 0
-      return tb - ta
+  const items = rows.map((r) => mapTrajectoryRow(r, plotMap, finalWorkTypeMap))
+  // 与作业单详情同一口径：已完成单改用归档核算面积（recordedAreaMu/areaMu），
+  // trajectory_info.area 是上报的原始面积，和核算结果可能有差异
+  await Promise.all(
+    items.map(async (item) => {
+      if (item.status !== 3) return
+      try {
+        const acc = await fetchTrajectoryAccounting(item.trajectoryInfoId)
+        const mu = acc.recordedAreaMu || acc.areaMu
+        if (mu > 0) item.area = mu
+      } catch {
+        // 归档尚未完成时保持原始面积
+      }
     })
+  )
+  // 作业金额 = 核算面积 × 该作业类型单价（真实单价来自 /pricingRule/list）
+  const units = await fetchPricingUnits().catch(() => ({} as Record<number, number>))
+  items.forEach((item) => {
+    const unitPrice = units[pricingCodeOf(item.workType)] || 0
+    if (item.area && unitPrice > 0) {
+      item.amount = Number((item.area * unitPrice).toFixed(2))
+    }
+  })
+  return items.sort((a, b) => {
+    const ta = a.startTime ? new Date(a.startTime).getTime() : 0
+    const tb = b.startTime ? new Date(b.startTime).getTime() : 0
+    return tb - ta
+  })
 }
 
 /**
@@ -459,6 +504,19 @@ export async function fetchWorkDetail(
     : null
   const trajectory = buffered?.points ?? playback.points
 
+  const area = accounting
+    ? accounting.recordedAreaMu || accounting.areaMu
+    : orderRow?.area == null
+      ? undefined
+      : Number(orderRow.area)
+  // 作业金额 = 核算面积 × 该作业类型单价（/pricingRule/list 真实单价）
+  let amount: number | undefined
+  if (area != null && area > 0) {
+    const units = await fetchPricingUnits().catch(() => ({} as Record<number, number>))
+    const unitPrice = units[pricingCodeOf(workTypeCode)] || 0
+    if (unitPrice > 0) amount = Number((area * unitPrice).toFixed(2))
+  }
+
   return {
     trajectoryInfoId,
     taskId: '',
@@ -471,11 +529,8 @@ export async function fetchWorkDetail(
     status,
     startTime,
     endTime,
-    area: accounting
-      ? accounting.recordedAreaMu || accounting.areaMu
-      : orderRow?.area == null
-        ? undefined
-        : Number(orderRow.area),
+    area,
+    amount,
     // 后端 width 单位：厘米；前端统一转米
     width: Number(
       (((accounting?.widthCm || Number(orderRow?.width || 0)) || 0) / 100).toFixed(2)

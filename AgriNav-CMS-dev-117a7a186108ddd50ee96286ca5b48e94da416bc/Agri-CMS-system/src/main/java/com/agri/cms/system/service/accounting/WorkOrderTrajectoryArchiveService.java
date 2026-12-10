@@ -11,7 +11,6 @@ import com.agri.cms.system.service.TrajectoryPointsService;
 import com.agri.cms.system.service.boundary.BoundaryCoordinates;
 import com.agri.cms.system.service.boundary.BoundaryQueryService.Actor;
 import com.baomidou.dynamic.datasource.annotation.DSTransactional;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -27,26 +26,19 @@ public class WorkOrderTrajectoryArchiveService {
     public record Result(String trajectoryId, BigDecimal areaMu, boolean alreadyArchived) { }
     public record LivePoint(double longitude, double latitude, long timestamp) { }
     /**
-     * 实时作业轨迹：points 为按时间正序的暂存点；estimateAreaMu 为按幅宽去重预估的面积（亩，
-     * 不做地块裁剪，归档前仅供参考，可为 null）；pointCount 为本次返回点数，便于 App 直接显示。
+     * 实时作业轨迹：points 为按时间正序的暂存点；areaMu 为按幅宽试算的实时核算面积（亩，
+     * 与归档核算同口径，随轨迹增长变化，可为 null）；pointCount 为本次返回点数，便于 App 直接显示。
      */
-    public record LiveTrack(List<LivePoint> points, boolean truncated, BigDecimal estimateAreaMu,
+    public record LiveTrack(List<LivePoint> points, boolean truncated, BigDecimal areaMu,
                             int pointCount) { }
 
     private static final int LIVE_POINT_LIMIT = 500;
     private static final ZoneOffset WORK_OFFSET = ZoneOffset.ofHours(8);
-    private static final BigDecimal SQUARE_METRE_TO_MU = new BigDecimal("0.0015");
 
     private final TrajectoryInfoMapper orders;
     private final EffectivePointBufferMapper buffer;
     private final TrajectoryPointsService points;
     private final TrajectoryAccountingService accounting;
-    /**
-     * 实时面积预估用的铺宽计算器。用字段注入而非构造参数，避免破坏既有单测的构造签名；
-     * 缺失时实时轨迹照常返回，仅面积预估为 null。
-     */
-    @Autowired(required = false)
-    private com.agri.cms.system.service.impl.AreaCalculationServiceImpl areaCalculator;
 
     public WorkOrderTrajectoryArchiveService(TrajectoryInfoMapper orders, EffectivePointBufferMapper buffer,
                                              TrajectoryPointsService points, TrajectoryAccountingService accounting) {
@@ -68,7 +60,7 @@ public class WorkOrderTrajectoryArchiveService {
         var start = order.getStartTime();
         var end = order.getEndTime() == null ? LocalDateTime.now(WORK_OFFSET) : order.getEndTime();
         if (order.getArea() != null || start == null || !start.isBefore(end)) {
-            return new LiveTrack(List.of(), false, null, 0);
+            return new LiveTrack(List.of(), false, order.getArea(), 0);
         }
         int workType = workTypeForBuffer(order);
         var rows = buffer.recentWorkOrderPoints(order.getPhoneNumber(), order.getPlotId(), workType,
@@ -80,25 +72,23 @@ public class WorkOrderTrajectoryArchiveService {
                 .map(point -> new LivePoint(point.getLongitude(), point.getLatitude(),
                         point.getTime().toInstant(WORK_OFFSET).toEpochMilli()))
                 .toList();
-        var path = recent.stream().map(this::toPoint).toList();
-        return new LiveTrack(track, truncated, estimateAreaMu(path, order.getWidth()), track.size());
-    }
-
-    /**
-     * 作业中的面积预估：按当前幅宽对暂存点做去重铺宽计算，平方米转亩，不做地块裁剪。
-     * 只用于实时展示，归档后以正式核算面积为准；点数不足或计算失败时返回 null，不阻断实时轨迹。
-     */
-    private BigDecimal estimateAreaMu(List<Point> path, Integer widthCm) {
-        if (areaCalculator == null || path == null || path.size() < 2 || widthCm == null || widthCm <= 0) {
-            return null;
+        // 作业中实时核算面积：用当前已上报的轨迹按幅宽试算（与归档核算同口径），随轨迹增长而变化
+        BigDecimal areaMu = order.getArea();
+        if (areaMu == null && track.size() >= 2) {
+            try {
+                var segments = List.of(track.stream()
+                        .map(p -> new AccountingModels.Coordinate(p.longitude(), p.latitude()))
+                        .toList());
+                var preview = accounting.preview(
+                        new AccountingModels.PreviewRequest(order.getPlotId(), order.getWidth(), segments), actor);
+                if (preview != null && preview.calculation() != null) {
+                    areaMu = preview.calculation().effectiveAreaMu();
+                }
+            } catch (Exception ignored) {
+                // 试算失败不影响轨迹回显，等待下次轮询
+            }
         }
-        try {
-            return areaCalculator.calculateTrajectoryAreaAndDuplicateRemoval(path, widthCm)
-                    .multiply(SQUARE_METRE_TO_MU)
-                    .setScale(4, java.math.RoundingMode.HALF_UP);
-        } catch (RuntimeException ignored) {
-            return null;
-        }
+        return new LiveTrack(track, truncated, areaMu, track.size());
     }
 
     @DSTransactional(rollbackFor = Exception.class)
