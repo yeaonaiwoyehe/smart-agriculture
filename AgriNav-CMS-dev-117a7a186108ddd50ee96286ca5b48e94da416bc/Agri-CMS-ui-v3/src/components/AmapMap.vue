@@ -270,12 +270,18 @@ function renderAnomalies() {
     if (i >= 0) overlays.splice(i, 1)
   })
   anomalyOverlays = []
-  ;(props.anomalies || []).forEach((a) => {
+  const list = props.anomalies || []
+  // 异常点多时只画小圆点（悬停看类型），否则每个点都挂文字标签会把地图糊满
+  const dense = list.length > 12
+  list.forEach((a) => {
     const p = activePath[a.point]
     if (!p) return
     const marker = new AMap.Marker({
       position: p,
-      content: `<div style="background:#e04b4b;color:#fff;font-size:10px;padding:2px 6px;border-radius:4px">${a.type || '异常'}</div>`
+      anchor: dense ? 'center' : 'bottom-center',
+      content: dense
+        ? `<div title="${a.type || '异常'}" style="width:7px;height:7px;background:#e04b4b;border:1px solid #fff;border-radius:50%;box-shadow:0 0 0 2px rgba(224,75,75,.25)"></div>`
+        : `<div style="background:#e04b4b;color:#fff;font-size:10px;padding:2px 6px;border-radius:4px">${a.type || '异常'}</div>`
     })
     map.add(marker); overlays.push(marker); anomalyOverlays.push(marker)
   })

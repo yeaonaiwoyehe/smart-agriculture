@@ -134,12 +134,12 @@
           </g>
         </g>
 
-        <!-- 异常点位 -->
+        <!-- 异常点位：多到一定程度就只画点位，避免标签糊满地图 -->
         <g v-for="(a, i) in anomalies" :key="'an' + i">
           <template v-if="projectedActiveTrack[a.point]">
-            <circle :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" r="12" fill="none" stroke="#e04b4b" stroke-width="2" opacity="0.75" class="pulse" />
-            <circle :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" r="3.5" fill="#e04b4b" />
-            <text :x="projectedActiveTrack[a.point][0] + 10" :y="projectedActiveTrack[a.point][1] - 8" font-size="9.5" fill="#c53030">{{ a.type }}</text>
+            <circle v-if="anomalies.length <= 12" :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" r="12" fill="none" stroke="#e04b4b" stroke-width="2" opacity="0.75" class="pulse" />
+            <circle :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" :r="anomalies.length <= 12 ? 3.5 : 2.6" fill="#e04b4b" />
+            <text v-if="anomalies.length <= 12" :x="projectedActiveTrack[a.point][0] + 10" :y="projectedActiveTrack[a.point][1] - 8" font-size="9.5" fill="#c53030">{{ a.type }}</text>
           </template>
         </g>
 
