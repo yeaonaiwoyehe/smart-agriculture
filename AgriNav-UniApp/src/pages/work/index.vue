@@ -16,6 +16,7 @@ import { formatArea, formatDuration, formatMoney, formatTime } from '@/utils/for
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import SfDialog from '@/components/SfDialog.vue'
 import { go, goAgent, goBack } from '@/utils/nav'
+import { liveReporter, startLiveReporting, stopLiveReporting } from '@/utils/liveTracker'
 
 const app = useAppStore()
 const store = useWorkStore()
@@ -44,6 +45,16 @@ const liveOrderId = computed(() => {
 const visibleTrack = computed(() => liveTrack.value?.points ?? order.value?.trajectory ?? [])
 const pointCount = computed(() => liveTrack.value?.points.length ?? order.value?.totalPoints ?? 0)
 const receptionStatus = computed(() => {
+  // 真实模式：手机端自己就是定位源，状态看上报结果而不是「等终端」
+  if (!app.mockEnabled) {
+    if (liveReporter.lastError) return liveReporter.lastError
+    if (liveReporter.running && !liveReporter.acceptedPoints) return '定位上报中'
+    if (liveReporter.acceptedPoints) {
+      return liveReporter.pendingPoints
+        ? `已推 ${liveReporter.acceptedPoints} 点 · ${liveReporter.pendingPoints} 点待传`
+        : `已推 ${liveReporter.acceptedPoints} 点`
+    }
+  }
   if (liveError.value) return '轨迹刷新失败'
   if (liveTrack.value?.truncated) return '显示最近 500 点'
   return pointCount.value ? '已收到轨迹' : '等待终端上报'
@@ -80,15 +91,24 @@ onHide(() => {
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  stopLiveReporting()
 })
 
 watch(liveOrderId, (id, _, onCleanup) => {
   liveTrack.value = null
   liveError.value = ''
-  if (!id) return
+  if (!id) {
+    stopLiveReporting()
+    return
+  }
+  // 作业中：手机端开始按 5 秒间隔推定位点，平台监控页据此显示在线状态
+  startLiveReporting(id)
   void refreshLiveTrack(id)
   const interval = setInterval(() => void refreshLiveTrack(id), 3000)
-  onCleanup(() => clearInterval(interval))
+  onCleanup(() => {
+    clearInterval(interval)
+    stopLiveReporting()
+  })
 })
 
 async function refreshLiveTrack(id: string) {

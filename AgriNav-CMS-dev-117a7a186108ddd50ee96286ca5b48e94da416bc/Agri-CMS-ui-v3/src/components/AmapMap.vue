@@ -178,10 +178,33 @@ function addTracks(allPoints) {
   })
   flush()
   addSegments(segments, props.fitTrack
-    ? { strokeColor: '#ffe370', strokeWeight: 3, isOutline: true, outlineColor: '#253018', borderWeight: 1, zIndex: 60 }
+    ? { strokeColor: '#ffe066', strokeWeight: 4.5, isOutline: true, outlineColor: 'rgba(18,32,22,.85)', borderWeight: 2, zIndex: 60 }
     : { strokeColor: '#0f5537', strokeWeight: 5, strokeOpacity: 0.9 }, true)
+  renderEndpoints(path.filter(Boolean))
   updateHead()
   renderAnomalies()
+}
+
+// 起止点：起点绿色实心、终点红色实心，让机手一眼看出作业从哪儿开始、到哪儿结束
+function renderEndpoints(points) {
+  if (!map || !AMap || !props.fitTrack || !points.length) return
+  const dot = (color, label) =>
+    `<div style="display:flex;align-items:center;gap:4px;font-size:11px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6)">` +
+    `<span style="width:10px;height:10px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35)"></span>${label}</div>`
+  const first = points[0]
+  const last = points[points.length - 1]
+  const start = new AMap.Marker({
+    position: first, anchor: 'center', zIndex: 120,
+    content: `<div style="transform:translate(6px,-18px)">${dot('#22c55e', '起点')}</div>`
+  })
+  map.add(start); overlays.push(start)
+  if (points.length > 1) {
+    const end = new AMap.Marker({
+      position: last, anchor: 'center', zIndex: 120,
+      content: `<div style="transform:translate(6px,-18px)">${dot('#ef4444', '终点')}</div>`
+    })
+    map.add(end); overlays.push(end)
+  }
 }
 
 // 播放头单独维护：playIndex 变化时只移动标记，不整图重绘
