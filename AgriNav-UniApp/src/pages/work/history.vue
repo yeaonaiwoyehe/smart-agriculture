@@ -5,7 +5,7 @@ import SfIcon from '@/components/SfIcon.vue'
 import type { WorkOrder, WorkStatus } from '@/types'
 import { useWorkStore } from '@/stores/work'
 import { WORK_STATUS_TEXT } from '@/utils/constants'
-import { formatArea, formatDate } from '@/utils/format'
+import { formatArea, formatDate, formatMoney } from '@/utils/format'
 import { go, goBack } from '@/utils/nav'
 
 const store = useWorkStore()
@@ -32,6 +32,10 @@ function areaText(item: WorkOrder): string {
 function pointsText(item: WorkOrder): string {
   if (item.status === 2) return '待归档'
   return `${item.totalPoints} 个`
+}
+
+function amountText(item: WorkOrder): string {
+  return item.amount == null ? '—' : `¥${formatMoney(item.amount)}`
 }
 
 function openDetail(item: WorkOrder) {
@@ -88,6 +92,10 @@ function openDetail(item: WorkOrder) {
           <view>
             <text class="record-stat-label">核算面积</text>
             <view class="record-stat-value">{{ areaText(item) }}</view>
+          </view>
+          <view style="text-align: center">
+            <text class="record-stat-label">作业金额</text>
+            <view class="record-stat-value">{{ amountText(item) }}</view>
           </view>
           <view style="text-align: right">
             <text class="record-stat-label">有效轨迹</text>

@@ -161,7 +161,7 @@ async function fetchDispatches(): Promise<DispatchVO[]> {
   return res.rows || []
 }
 
-async function fetchPricingUnits(): Promise<Record<number, number>> {
+export async function fetchPricingUnits(): Promise<Record<number, number>> {
   const res = await request<any>({
     url: '/pricingRule/list',
     method: 'GET',

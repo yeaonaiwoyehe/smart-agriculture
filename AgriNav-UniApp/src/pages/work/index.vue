@@ -44,6 +44,12 @@ const liveOrderId = computed(() => {
 })
 const visibleTrack = computed(() => liveTrack.value?.points ?? order.value?.trajectory ?? [])
 const pointCount = computed(() => liveTrack.value?.points.length ?? order.value?.totalPoints ?? 0)
+// 作业中面积由后端按已上报轨迹实时试算，随轨迹增长更新
+const liveArea = computed<number | null>(() => {
+  if (order.value?.area) return order.value.area
+  const area = liveTrack.value?.areaMu
+  return area && area > 0 ? area : null
+})
 const receptionStatus = computed(() => {
   // 真实模式：手机端自己就是定位源，状态看上报结果而不是「等终端」
   if (!app.mockEnabled) {
@@ -320,7 +326,7 @@ function openResultDetail() {
 
         <view class="work-metrics">
           <view class="work-metric">
-            <text style="display: block">{{ order.area ? formatArea(order.area) : '—' }}</text>
+            <text style="display: block">{{ liveArea != null ? formatArea(liveArea) : '—' }}</text>
             <text>核算面积 / 亩</text>
           </view>
           <view class="work-metric">
