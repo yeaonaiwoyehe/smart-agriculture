@@ -119,7 +119,6 @@
               </template>
             </el-table-column>
             <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
-            <el-table-column prop="type" label="类型" width="72" />
             <el-table-column label="适用作业" min-width="120" show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="workTypeLabel(row)" style="font-size: 11px">{{ workTypeLabel(row) }}</span>
@@ -949,8 +948,8 @@ async function retryBase() {
 }
 
 onMounted(() => {
-  // 类型字典 / 作物字典 / 农机列表三者互不依赖，并行加载缩短首屏；地块不在首屏加载
-  Promise.allSettled([loadTypes(), loadCrops(), loadBase()])
+  // 类型字典 / 作物字典 / 农机列表 / 作业类型字典互不依赖，并行加载缩短首屏；地块不在首屏加载
+  Promise.allSettled([loadTypes(), loadCrops(), loadBase(), loadWorkTypeOptions()])
 })
 
 function openDetail(row) {
