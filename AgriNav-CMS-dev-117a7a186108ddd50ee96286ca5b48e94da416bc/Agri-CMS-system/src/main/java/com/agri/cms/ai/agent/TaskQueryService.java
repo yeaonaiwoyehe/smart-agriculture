@@ -191,14 +191,16 @@ public class TaskQueryService {
                 .stream()
                 .collect(Collectors.toMap(AgentTaskClaim::getFarmWorkId, Function.identity(), (a, b) -> a));
 
-        // 8. 我名下已接单的派单：单价以派单价为准（结算也是按这个价），
-        //    不能再回落到 pricing_rule 的规则价，否则机手开工卡片上的钱和结算单对不上。
+        // 8. 我名下已接单/已完成的派单：单价以派单价为准（结算也是按这个价），
+        //    不能再回落到 pricing_rule 的规则价，否则机手看到的钱和结算单对不上。
+        //    已完成也保留：结算已经按这个价付过款，卡片显示规则价同样是错的。
         Map<String, WorkDispatch> myDispatchMap = currentUserId == null
                 ? Map.of()
                 : workDispatchMapper.selectList(
                         new LambdaQueryWrapper<WorkDispatch>()
                                 .eq(WorkDispatch::getAssigneeId, currentUserId)
-                                .eq(WorkDispatch::getStatus, WorkDispatch.STATUS_ACCEPTED))
+                                .in(WorkDispatch::getStatus,
+                                        List.of(WorkDispatch.STATUS_ACCEPTED, WorkDispatch.STATUS_COMPLETED)))
                 .stream()
                 .collect(Collectors.toMap(WorkDispatch::getFarmWorkId, Function.identity(), (a, b) -> a));
 
@@ -307,7 +309,9 @@ public class TaskQueryService {
         // 9. 额外查询 work_dispatch 表里当前用户"已接收/进行中"的派单（首页"当前作业"数据源）
         // 首页和 AI 之前是两套数据体系，导致 AI 说"没有认领任务"但首页明明显示有已接收的任务
         if (currentUserId != null) {
+            // 只把「已接单但还没进任务列表」的派单补进来；已完成的派单不再当成待办任务
             List<WorkDispatch> acceptedDispatches = myDispatchMap.values().stream()
+                    .filter(dispatch -> WorkDispatch.STATUS_ACCEPTED.equals(dispatch.getStatus()))
                     .sorted(Comparator.comparing(WorkDispatch::getDispatchTime,
                             Comparator.nullsLast(Comparator.reverseOrder())))
                     .toList();

@@ -2028,8 +2028,13 @@ export async function getTrajectoryAnomalies({ trajectoryId, type = 'EFFECTIVE',
         endTime: end?.time || '',
         startSegmentIndex: start?.segmentIndex ?? null,
         startPointIndex: start?.pointIndex ?? null,
+        // 事件自带坐标：地图按坐标落点，不依赖当前回放轨迹的分段下标（换模式也不会标错）
+        startLongitude: start?.longitude ?? null,
+        startLatitude: start?.latitude ?? null,
         endSegmentIndex: end?.segmentIndex ?? null,
         endPointIndex: end?.pointIndex ?? null,
+        spikeLongitude: spike?.longitude ?? null,
+        spikeLatitude: spike?.latitude ?? null,
         // GPS_SPIKE 的落点是被怀疑的跳点本身，其余事件用 start 作为定位点
         spikeSegmentIndex: spike?.segmentIndex ?? null,
         spikePointIndex: spike?.pointIndex ?? null,

@@ -274,7 +274,9 @@ function renderAnomalies() {
   // 异常点多时只画小圆点（悬停看类型），否则每个点都挂文字标签会把地图糊满
   const dense = list.length > 12
   list.forEach((a) => {
-    const p = activePath[a.point]
+    // 优先用异常事件自带坐标；没有坐标时才退回轨迹下标（下标只在同源回放下才准）
+    const hasCoord = Number.isFinite(Number(a.lng)) && Number.isFinite(Number(a.lat))
+    const p = hasCoord ? [Number(a.lng), Number(a.lat)] : activePath[a.point]
     if (!p) return
     const marker = new AMap.Marker({
       position: p,
