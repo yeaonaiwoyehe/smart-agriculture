@@ -38,8 +38,16 @@ const LOCAL_TIME_KEYS = new Set([
   'starttime', 'endtime', 'startat', 'endat',
   'time', 'lasttime', 'lastacceptedtime', 'devicetime'
 ])
+/**
+ * 业务录入的时间（截止时间、完成时限）：库里存的就是用户填的北京时间，
+ * 与 JVM 用 LocalDateTime.now() 写的 UTC 时间不同，任何接口都不能再 +8，
+ * 否则页面上的截止时间会比填写的晚 8 小时。
+ */
+const BUSINESS_INPUT_KEYS = new Set(['endtime', 'deadline'])
 function isLocalTimeField(url, key) {
-  if (!LOCAL_TIME_KEYS.has(String(key).toLowerCase())) return false
+  const lower = String(key).toLowerCase()
+  if (BUSINESS_INPUT_KEYS.has(lower)) return true
+  if (!LOCAL_TIME_KEYS.has(lower)) return false
   return LOCAL_TIME_URL_PREFIXES.some((prefix) => url.startsWith(prefix))
 }
 

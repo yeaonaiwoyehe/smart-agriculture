@@ -23,9 +23,13 @@ public class FarmWorkVO {
      */
     private String name;
     /**
-     * 作业亩数
+     * 作业亩数（计划面积）
      */
     private BigDecimal area;
+    /**
+     * 实际完成面积（亩）：该农活下已归档作业单 GPS 核算面积合计，未核算前为 null
+     */
+    private BigDecimal actualArea;
     /**
      * 期限时间
      */
@@ -147,6 +151,14 @@ public class FarmWorkVO {
 
     public void setArea(BigDecimal area) {
         this.area = area;
+    }
+
+    public BigDecimal getActualArea() {
+        return actualArea;
+    }
+
+    public void setActualArea(BigDecimal actualArea) {
+        this.actualArea = actualArea;
     }
 
     public LocalDateTime getEndTime() {

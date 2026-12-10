@@ -294,6 +294,8 @@ export function farmWorkTaskFromBackend(row = {}) {
     // 后端 area 是 BigDecimal 可为 null（作业亩数）；S14.25B 改为缺失即 null，
     // 页面（FarmWorkList formatArea / DispatchBoard ?? '—'）按缺失态显示，真实 0 仍显示 0
     area: optionalNum(row.area),
+    // 实际完成面积：该农活下已归档作业单 GPS 核算面积合计，未核算前为 null
+    actualArea: optionalNum(row.actualArea),
     endTime: row.endTime || '',
     deadline: row.endTime || '',
     phoneNumber: row.phoneNumber || '',

@@ -155,8 +155,15 @@
             <div class="cell-sub">{{ joinText(row.landAddress) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="面积" width="80" align="right">
+        <el-table-column label="计划面积" width="88" align="right">
           <template #default="{ row }"><span class="num">{{ formatArea(row.area) }}</span></template>
+        </el-table-column>
+        <el-table-column label="实际面积" width="88" align="right">
+          <template #default="{ row }">
+            <span class="num" :class="{ 'cell-sub': row.actualArea == null }">
+              {{ row.actualArea == null ? '未核算' : Number(row.actualArea).toFixed(2) }}
+            </span>
+          </template>
         </el-table-column>
         <el-table-column label="联系方式" width="116">
           <template #default="{ row }"><span class="mono">{{ row.phoneNumber || '-' }}</span></template>
@@ -329,8 +336,14 @@
 
         <div class="detail-grid">
           <div class="detail-field">
-            <div class="detail-label">面积</div>
+            <div class="detail-label">计划面积</div>
             <div class="detail-value">{{ formatArea(detail.area) }} 亩</div>
+          </div>
+          <div class="detail-field">
+            <div class="detail-label">实际完成面积</div>
+            <div class="detail-value">
+              {{ detail.actualArea == null ? '未核算' : Number(detail.actualArea).toFixed(2) + ' 亩' }}
+            </div>
           </div>
           <div class="detail-field">
             <div class="detail-label">联系方式</div>
