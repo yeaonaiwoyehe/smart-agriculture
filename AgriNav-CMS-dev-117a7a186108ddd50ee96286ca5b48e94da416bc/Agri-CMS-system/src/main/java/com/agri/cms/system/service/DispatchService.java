@@ -10,11 +10,15 @@ import com.agri.cms.common.utils.SecurityUtils;
 import com.agri.cms.system.domain.AgriculturalMachinery;
 import com.agri.cms.system.domain.FarmWork;
 import com.agri.cms.system.domain.FarmWorkLandPlot;
+import com.agri.cms.system.domain.FarmWorkType;
+import com.agri.cms.system.domain.FieldWork;
 import com.agri.cms.system.domain.WorkDispatch;
 import com.agri.cms.system.domain.dto.BatchDispatchRequest;
 import com.agri.cms.system.domain.dto.DispatchRequest;
 import com.agri.cms.system.mapper.FarmWorkInfoMapper;
 import com.agri.cms.system.mapper.FarmWorkLandPlotMapper;
+import com.agri.cms.system.mapper.FarmWorkTypeMapper;
+import com.agri.cms.system.mapper.FieldWorkMapper;
 import com.agri.cms.system.mapper.SysUserMapper;
 import com.agri.cms.system.mapper.WorkDispatchMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -60,6 +64,10 @@ public class DispatchService {
     private final AgentTaskClaimMapper claimMapper;
     /** 农机档案：派单指定具体设备时校验并取名称 */
     private final AgriculturalMachineryInfoService machineInfoService;
+    /** 农活-作业类型关联：派单时把作业类型落到派单上，列表/结算才有依据 */
+    private final FarmWorkTypeMapper farmWorkTypeMapper;
+    /** 作业类型字典：把 work_type 编码翻译成中文名称 */
+    private final FieldWorkMapper fieldWorkMapper;
 
     public DispatchService(WorkDispatchMapper dispatchMapper,
                            FarmWorkInfoMapper farmWorkMapper,
@@ -67,7 +75,9 @@ public class DispatchService {
                            SysUserMapper sysUserMapper,
                            DataScopeService dataScopeService,
                            AgentTaskClaimMapper claimMapper,
-                           AgriculturalMachineryInfoService machineInfoService) {
+                           AgriculturalMachineryInfoService machineInfoService,
+                           FarmWorkTypeMapper farmWorkTypeMapper,
+                           FieldWorkMapper fieldWorkMapper) {
         this.dispatchMapper = dispatchMapper;
         this.farmWorkMapper = farmWorkMapper;
         this.workLandPlotMapper = workLandPlotMapper;
@@ -75,6 +85,8 @@ public class DispatchService {
         this.dataScopeService = dataScopeService;
         this.claimMapper = claimMapper;
         this.machineInfoService = machineInfoService;
+        this.farmWorkTypeMapper = farmWorkTypeMapper;
+        this.fieldWorkMapper = fieldWorkMapper;
     }
 
     /**
@@ -195,6 +207,19 @@ public class DispatchService {
         dispatch.setDispatchTime(now);
         dispatch.setRemark(remark);
         dispatch.setUnitPrice(unitPrice);
+        // 作业类型：从农活关联的 farm_work_type 取，落到派单上
+        // （历史缺陷：doDispatch 从不写 work_type，导致调度列表作业类型恒为空、结算也无法按类型定价）
+        FarmWorkType workTypeRel = farmWorkTypeMapper.selectOne(
+                new LambdaQueryWrapper<FarmWorkType>()
+                        .eq(FarmWorkType::getFarmWorkId, farmWorkId)
+                        .last("limit 1"));
+        if (workTypeRel != null && workTypeRel.getWorkTypeId() != null) {
+            dispatch.setWorkType(String.valueOf(workTypeRel.getWorkTypeId()));
+            FieldWork workType = fieldWorkMapper.selectById(workTypeRel.getWorkTypeId());
+            if (workType != null) {
+                dispatch.setWorkTypeName(workType.getWorkName());
+            }
+        }
         // 指定农机：同一机手可能有多台车，必须落到具体设备，结算/统计才有依据
         if (machineId != null && !machineId.isBlank()) {
             AgriculturalMachinery machine = machineInfoService.getById(machineId);
@@ -309,7 +334,46 @@ public class DispatchService {
         }
         applyDataScope(wrapper);
         wrapper.orderByDesc(WorkDispatch::getDispatchTime);
-        return dispatchMapper.selectList(wrapper);
+        List<WorkDispatch> rows = dispatchMapper.selectList(wrapper);
+        fillWorkTypeNames(rows);
+        return rows;
+    }
+
+    /**
+     * 补作业类型名称：work_type 存的是 4001-4006 编码，列表要显示中文名。
+     * 历史派单（本次修复前落库）work_type 可能为空，此时名称留空由前端显示"—"。
+     */
+    private void fillWorkTypeNames(List<WorkDispatch> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (WorkDispatch row : rows) {
+            String code = row.getWorkType();
+            if (code != null && !code.isBlank()) {
+                try {
+                    ids.add(Long.valueOf(code.trim()));
+                } catch (NumberFormatException ignored) {
+                    // work_type 非数字编码时按原始值展示，不猜测名称
+                }
+            }
+        }
+        Map<Long, String> nameMap = new LinkedHashMap<>();
+        if (!ids.isEmpty()) {
+            for (FieldWork work : fieldWorkMapper.selectBatchIds(ids)) {
+                nameMap.put(work.getId(), work.getWorkName());
+            }
+        }
+        for (WorkDispatch row : rows) {
+            String code = row.getWorkType();
+            if (code != null && !code.isBlank()) {
+                try {
+                    row.setWorkTypeName(nameMap.get(Long.valueOf(code.trim())));
+                } catch (NumberFormatException ignored) {
+                    row.setWorkTypeName(null);
+                }
+            }
+        }
     }
 
     /**
@@ -339,6 +403,7 @@ public class DispatchService {
     public WorkDispatch selectById(Long id) {
         WorkDispatch dispatch = mustGet(id);
         assertCanAccess(dispatch);
+        fillWorkTypeNames(List.of(dispatch));
         return dispatch;
     }
 

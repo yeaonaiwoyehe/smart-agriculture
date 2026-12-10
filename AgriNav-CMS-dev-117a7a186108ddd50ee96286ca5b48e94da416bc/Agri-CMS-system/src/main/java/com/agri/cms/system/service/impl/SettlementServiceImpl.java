@@ -4,11 +4,13 @@ import com.agri.cms.system.domain.PricingRule;
 import com.agri.cms.system.domain.Settlement;
 import com.agri.cms.system.domain.SettlementItem;
 import com.agri.cms.system.domain.TrajectoryInfo;
+import com.agri.cms.system.domain.WorkDispatch;
 import com.agri.cms.system.domain.vo.SettlementExportVO;
 import com.agri.cms.system.mapper.PricingRuleMapper;
 import com.agri.cms.system.mapper.SettlementItemMapper;
 import com.agri.cms.system.mapper.SettlementMapper;
 import com.agri.cms.system.mapper.TrajectoryInfoMapper;
+import com.agri.cms.system.mapper.WorkDispatchMapper;
 import com.agri.cms.system.service.DataScopeService;
 import com.agri.cms.system.service.SettlementService;
 import com.agri.cms.common.utils.LoginScope;
@@ -42,6 +44,8 @@ public class SettlementServiceImpl implements SettlementService {
     private TrajectoryInfoMapper trajectoryInfoMapper;
     @Resource
     private PricingRuleMapper pricingRuleMapper;
+    @Resource
+    private WorkDispatchMapper workDispatchMapper;
     @Resource
     private DataScopeService dataScopeService;
 
@@ -170,13 +174,22 @@ public class SettlementServiceImpl implements SettlementService {
 
         BigDecimal totalArea = BigDecimal.ZERO;
         BigDecimal totalAmount = BigDecimal.ZERO;
+        int billed = 0;
 
         // 先插入结算单，拿到雪花ID
         settlementMapper.insert(settlement);
 
         for (TrajectoryInfo info : workList) {
             BigDecimal area = info.getArea() == null ? BigDecimal.ZERO : info.getArea();
-            BigDecimal unitPrice = resolveUnitPrice(info.getWorkType(), area);
+            // 0 面积（未归档/无有效轨迹/空跑）不生成明细：结算金额为 0 的行只会污染结算单
+            if (area.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            // 单价口径：优先用派单约定的单价（议价），无派单或派单未填单价时才回落到价格规则
+            BigDecimal unitPrice = resolveDispatchUnitPrice(info);
+            if (unitPrice == null) {
+                unitPrice = resolveUnitPrice(info.getWorkType(), area);
+            }
             if (unitPrice == null) {
                 throw new IllegalStateException("作业类型 " + info.getWorkType() + " 未配置启用单价，无法结算");
             }
@@ -195,6 +208,11 @@ public class SettlementServiceImpl implements SettlementService {
 
             totalArea = totalArea.add(area);
             totalAmount = totalAmount.add(amount);
+            billed++;
+        }
+
+        if (billed == 0) {
+            throw new IllegalStateException("该周期内的作业单均无有效核算面积，无法结算");
         }
 
         settlement.setTotalArea(totalArea);
@@ -231,6 +249,25 @@ public class SettlementServiceImpl implements SettlementService {
         if (!scope.isAdmin() && !scope.isFinance()) {
             throw new ServiceException("无权进行结算操作", 403);
         }
+    }
+
+    /**
+     * 取该作业单对应派单约定的单价：按 farm_work_id 找已接单/已完成的派单，
+     * 派单价为空时返回 null，由价格规则兜底。
+     */
+    private BigDecimal resolveDispatchUnitPrice(TrajectoryInfo info) {
+        if (info.getFarmWorkId() == null || info.getFarmWorkId().isBlank()) {
+            return null;
+        }
+        LambdaQueryWrapper<WorkDispatch> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(WorkDispatch::getFarmWorkId, info.getFarmWorkId())
+                .in(WorkDispatch::getStatus,
+                        List.of(WorkDispatch.STATUS_ACCEPTED, WorkDispatch.STATUS_COMPLETED))
+                .isNotNull(WorkDispatch::getUnitPrice)
+                .orderByDesc(WorkDispatch::getDispatchTime)
+                .last("limit 1");
+        WorkDispatch dispatch = workDispatchMapper.selectOne(wrapper);
+        return dispatch == null ? null : dispatch.getUnitPrice();
     }
 
     /**

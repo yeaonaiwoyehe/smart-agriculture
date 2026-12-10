@@ -1,6 +1,7 @@
 package com.agri.cms.system.domain;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -41,6 +42,10 @@ public class WorkDispatch {
     private Long plotId;
 
     private String workType;
+
+    /** 作业类型名称（非库字段）：由 work_type 编码查 work 表翻译，列表/详情直接展示 */
+    @TableField(exist = false)
+    private String workTypeName;
 
     private String assigneeId;
 
@@ -120,6 +125,14 @@ public class WorkDispatch {
 
     public void setWorkType(String workType) {
         this.workType = workType;
+    }
+
+    public String getWorkTypeName() {
+        return workTypeName;
+    }
+
+    public void setWorkTypeName(String workTypeName) {
+        this.workTypeName = workTypeName;
     }
 
     public String getAssigneeId() {

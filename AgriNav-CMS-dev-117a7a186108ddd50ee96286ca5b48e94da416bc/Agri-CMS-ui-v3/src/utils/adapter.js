@@ -562,6 +562,12 @@ export function workDispatchFromBackend(row = {}) {
     farmWorkName: row.farmWorkName || '',
     plotId: toStringId(row.plotId),
     workType: row.workType || '',
+    // 作业类型名称：后端填 workTypeName，旧数据只有编码时退回编码展示
+    workTypeName: row.workTypeName || '',
+    machineId: toStringId(row.machineId),
+    machineName: row.machineName || '',
+    // 派单单价（元/亩）：可为空，null 表示未约定单价，由价格规则兜底
+    unitPrice: optionalNum(row.unitPrice),
     assigneeId: toStringId(row.assigneeId),
     assigneeName: row.assigneeName || '',
     assigneeNick: row.assigneeNick || '',

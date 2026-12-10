@@ -101,7 +101,8 @@
           <div class="mini-metric">
             <div class="v num">{{ detail.reportedArea == null ? '未上报' : fmtMu(detail.reportedArea) }}</div>
             <div class="l">上报面积</div>
-            <el-button v-if="detail.reportedArea == null" link type="primary" size="small" style="padding:0" @click="openReportArea">补录</el-button>
+            <!-- 上报面积是机手自报值，平台侧不代填：差异率的分子必须来自作业方，否则校验失去意义 -->
+            <div v-if="detail.reportedArea == null" class="hint" style="font-size:10px">机手未在 App 申报，不计差异率</div>
           </div>
           <div class="mini-metric">
             <div class="v num">{{ fmtMu(detail.effectiveArea) }}</div>
@@ -156,7 +157,7 @@
                 <div class="formula">
                   <div class="formula-title">面积关系说明</div>
                   <div class="mono">上报面积 {{ detail.reportedArea == null ? '未上报' : fmtMu(detail.reportedArea) }} · 地块面积 {{ fmtMu(detail.landArea) }} · GPS 实际面积 {{ fmtMu(detail.effectiveArea) }}</div>
-                  <div v-if="detail.reportedArea == null" class="hint">本次作业未填写上报面积，差异率暂无法计算，可点上方「补录」补录上报面积。</div>
+                  <div v-if="detail.reportedArea == null" class="hint">本次作业机手未在 App 申报上报面积，差异率不计算；平台侧不代填，避免自证。</div>
                   <div v-else-if="detail.effectiveArea == null" class="hint">上报面积已登记，归档核算出 GPS 实际面积后自动计算差异率。</div>
                   <div v-else class="hint">差异率按上报面积与 GPS 实际面积计算。</div>
                   <div v-if="detail.estimateArea != null && detail.effectiveArea == null" class="hint">当前为未归档暂存预估 {{ fmtMu(detail.estimateArea) }} 亩，归档后以正式核算面积为准。</div>

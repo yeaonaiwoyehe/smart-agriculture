@@ -894,6 +894,11 @@ export async function dispatchOne(payload = {}) {
     assigneeId: normalizeAssigneeId(payload.assigneeId),
     deadline: normalizeDeadline(payload.deadline)
   }
+  // 指定农机与派单单价必须随单提交，否则结算拿不到议价、也无法追溯是哪台车作业
+  const machineId = toStringId(payload.machineId)
+  if (machineId) body.machineId = machineId
+  const unitPrice = optionalNum(payload.unitPrice)
+  if (unitPrice !== null && unitPrice > 0) body.unitPrice = unitPrice
   if (payload.remark) body.remark = String(payload.remark)
   const res = await dispatchApi.postDispatch(body)
   return { ...workDispatchFromBackend(unwrapData(res)), message: res?.msg || '' }
@@ -913,6 +918,10 @@ export async function dispatchBatch(payload = {}) {
     assigneeId: normalizeAssigneeId(payload.assigneeId),
     deadline: normalizeDeadline(payload.deadline)
   }
+  const machineId = toStringId(payload.machineId)
+  if (machineId) body.machineId = machineId
+  const unitPrice = optionalNum(payload.unitPrice)
+  if (unitPrice !== null && unitPrice > 0) body.unitPrice = unitPrice
   if (payload.remark) body.remark = String(payload.remark)
   const res = await dispatchApi.postDispatchBatch(body)
   const list = rowsOf(unwrapData(res)).map(workDispatchFromBackend)
