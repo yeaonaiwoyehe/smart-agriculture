@@ -1886,6 +1886,71 @@ export async function getTrajectoryPlayback({ type = 'EFFECTIVE', trajectoryId, 
   }
 }
 
+/** 实时作业监控：在作业单的最新定位与在线状态（GET /trajectory/live/monitor）
+ *
+ * 后端契约（TrajectoryLiveController + TrajectoryLiveService，2026-12-10 新增）：
+ *   rows[]  : { trajectoryId, phoneNumber, operatorName, workType, plotId, plotName, width,
+ *               startTime, longitude, latitude, lastTime, pointCount, online, idleSeconds }
+ *   summary : { working, online, offline, withPoint, onlineWindowSeconds, now }
+ * 数据源是「作业中（status=0 且未归档）」作业单在 effective_point_buffer 里的暂存点，
+ * 由 App 手机端在作业中每 5 秒上报（POST /trajectory/live/report）；
+ * online = 距最近一次上报 ≤ onlineWindowSeconds（当前 20 秒）。
+ * rows 为空表示当前没有人开工，不代表接口异常。
+ */
+export async function getLiveMonitor() {
+  const payload = await remote.remoteTrajectoryLiveMonitor()
+  const data = payload?.data || {}
+  const rows = (data.rows || []).map((r) => {
+    const lng = Number(r.longitude)
+    const lat = Number(r.latitude)
+    const hasFix = Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lng) <= 180 && Math.abs(lat) <= 90 && !(lng === 0 && lat === 0)
+    return {
+      trajectoryId: r.trajectoryId || '',
+      phoneNumber: r.phoneNumber || '',
+      operatorName: r.operatorName || '',
+      workType: r.workType || '',
+      plotId: toStringId(r.plotId),
+      plotName: r.plotName || '',
+      width: num(r.width),
+      startTime: r.startTime || '',
+      lastTime: r.lastTime || '',
+      pointCount: num(r.pointCount),
+      online: r.online === true,
+      idleSeconds: r.idleSeconds === null || r.idleSeconds === undefined ? null : num(r.idleSeconds),
+      lnglat: hasFix ? [lng, lat] : null
+    }
+  })
+  const s = data.summary || {}
+  return {
+    rows,
+    summary: {
+      working: num(s.working),
+      online: num(s.online),
+      offline: num(s.offline),
+      withPoint: num(s.withPoint),
+      windowSeconds: num(s.onlineWindowSeconds) || 20,
+      now: s.now || ''
+    }
+  }
+}
+
+/** 作业中实时轨迹点（GET /trajectory/accounting/live?trajectoryId=WO-xxx）
+ * 返回 points[{longitude,latitude,timestamp}]（WGS84），estimateAreaMu 是按幅宽推的预估，不是归档面积 */
+export async function getLiveTrack(trajectoryId) {
+  if (!trajectoryId) throw new Error('缺少作业单 ID')
+  const payload = await remote.remoteTrajectoryLiveTrack({ trajectoryId })
+  const data = payload?.data || {}
+  const points = (data.points || [])
+    .map((p) => [Number(p?.longitude), Number(p?.latitude)])
+    .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lng) <= 180 && Math.abs(lat) <= 90 && !(lng === 0 && lat === 0))
+  return {
+    points,
+    pointCount: num(data.pointCount) || points.length,
+    truncated: data.truncated === true,
+    estimateAreaMu: data.estimateAreaMu === null || data.estimateAreaMu === undefined ? null : num(data.estimateAreaMu)
+  }
+}
+
 const ANOMALY_LABELS = {
   GAP: '疑似漏采',
   ARCHIVE_GAP: '归档断点',

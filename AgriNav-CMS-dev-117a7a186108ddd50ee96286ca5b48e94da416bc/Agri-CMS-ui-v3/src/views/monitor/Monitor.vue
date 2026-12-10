@@ -1,22 +1,21 @@
 <template>
   <div class="page">
     <PageHeader
-      title="作业轨迹监控"
-      desc="基于后端已归档作业轨迹的回放与异常复核"
+      title="实时作业监控"
+      desc="作业中机手的实时位置与在线状态，下方为已归档轨迹回放与异常复核"
     >
       <template #actions>
-        <!-- S14.61B：后端没有实时定位接口，刷新状态只描述「归档数据重新拉取」，不再使用在线脉冲样式 -->
         <span v-if="!blocked" class="sync-badge">
           <span class="sync-dot" />
-          归档轨迹 · {{ pollIntervalSec }} 秒刷新 · <span class="next-count" :title="nextRefreshTooltip">{{ nextRefreshText }}</span>
+          实时 {{ livePollSec }} 秒 · 归档 {{ pollIntervalSec }} 秒 · <span class="next-count" :title="nextRefreshTooltip">{{ nextRefreshText }}</span>
         </span>
         <el-button v-if="!blocked" :icon="Refresh" @click="refresh">刷新</el-button>
       </template>
     </PageHeader>
 
     <el-alert v-if="!blocked" type="info" :closable="false" show-icon class="mt-3"
-      title="数据口径：本页展示的是后端已归档的作业轨迹点序列，不是农机实时 GPS 位置"
-      description="后端当前未提供实时定位、在线状态与遥测接口；地图轨迹来自 GET /trajectory/playback 的归档分段，播放头只表示回放进度，不代表农机当前位置。" />
+      title="数据口径：上方「实时作业机手」来自 App 作业中上报的定位点（暂存，未归档）；下方地图是已归档轨迹回放"
+      :description="`在线判定：距最近一次定位上报 ≤ ${liveSummary.windowSeconds} 秒算在线。归档案轨迹播放头只表示回放进度，不代表当前位置。`" />
 
     <el-alert v-if="truncatedNote" type="warning" :closable="false" show-icon class="mt-3" :title="truncatedNote" />
 
@@ -38,6 +37,62 @@
       :description="tlUser
         ? '监控数据接口（农机档案、有效轨迹）后端未提供片区数据范围，无法确认记录归属，不加载全量数据。'
         : '本页属生产业务数据，不属于财务职责范围，当前角色不加载、不展示监控数据。'" />
+
+    <!-- 实时作业机手：作业中上报的定位点（非归档），5 秒刷新 -->
+    <PanelCard v-if="!blocked" class="mt-3" title="实时作业机手"
+      :sub="liveSummary.working ? `作业中 ${liveSummary.working} 单 · 在线 ${liveSummary.online} 人 · ${livePollSec} 秒刷新` : `当前没有作业中的作业单 · ${livePollSec} 秒刷新`">
+      <template #extra>
+        <span class="tag" :class="liveSummary.online ? 'green' : 'gray'">
+          <span class="live-dot" :class="liveSummary.online ? 'on' : 'off'" />
+          在线 {{ liveSummary.online }} / 离线 {{ liveSummary.offline }}
+        </span>
+        <el-button size="small" text :icon="Refresh" :loading="liveLoading" @click="loadLive(true)">刷新</el-button>
+      </template>
+      <el-alert v-if="liveError" type="error" :closable="false" show-icon class="mb-2"
+        :title="`实时监控接口失败：${liveError}`"
+        description="上一次成功的数据仍在下方显示，失败不会被当成「无人作业」" />
+      <div class="live-body">
+        <div class="live-map">
+          <el-alert v-if="liveMapError" type="warning" :closable="false" show-icon class="mb-2"
+            :title="`真实地图加载失败：${liveMapError}`" />
+          <AmapMap
+            v-if="liveMarkers.length && !liveMapError"
+            :lands="liveLands"
+            :machines="liveMarkers"
+            :active-track="liveTrackPoints"
+            :fit-track="Boolean(liveSelected)"
+            :height="340"
+            :show-legend="false"
+            @select-machine="(m) => selectLiveRow(liveRows.find((r) => r.trajectoryId === m.id))"
+            @error="(e) => (liveMapError = String(e?.message || e || '高德地图初始化失败'))"
+          />
+          <div v-else class="live-empty">
+            <template v-if="!liveRows.length">当前没有作业中的作业单，App 里开工并开始上报定位后，这里会出现机手位置。</template>
+            <template v-else>作业中的作业单还没有定位点：App 需要保持「作业中」并允许定位权限。</template>
+          </div>
+        </div>
+        <ul class="live-list">
+          <li v-for="row in liveRows" :key="row.trajectoryId"
+            :class="['live-row', { active: row.trajectoryId === liveSelectedId }]"
+            @click="selectLiveRow(row)">
+            <span class="live-dot" :class="row.online ? 'on' : 'off'" />
+            <div class="live-main">
+              <div class="live-name">
+                {{ row.operatorName || row.phoneNumber || '未知机手' }}
+                <span class="live-work">{{ workTypeName(row.workType) }}</span>
+              </div>
+              <div class="live-meta">
+                {{ row.plotName || '未绑定地块' }} · {{ row.pointCount }} 点 · {{ liveIdleText(row) }}
+              </div>
+            </div>
+            <span v-if="row.trajectoryId === liveSelectedId && liveEstimateText" class="live-est">
+              预估 {{ liveEstimateText }} 亩
+            </span>
+          </li>
+          <li v-if="!liveRows.length" class="live-row muted">暂无作业中的机手</li>
+        </ul>
+      </div>
+    </PanelCard>
 
     <div v-if="!blocked" class="grid cols-4 compact-stats" v-loading="loading">
       <StatCard label="已关联农机" :value="stats.matched" unit="台" icon="Van" :foot="`农机档案共 ${stats.total} 台 · 未关联 ${stats.unmatched} 台`" />
@@ -241,8 +296,11 @@ import {
   listLandsForMap,
   getLand,
   listWorkorders,
+  listWorkTypes,
   getTrajectoryPlayback,
-  getTrajectoryAnomalies
+  getTrajectoryAnomalies,
+  getLiveMonitor,
+  getLiveTrack
 } from '@/services/api'
 // S14.53C-6D：三角色数据范围收敛（本轮保留原门禁，不放宽）
 import { isAdminUser, isTeamLeader } from '@/stores/permission'
@@ -250,6 +308,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import FarmMap from '@/components/FarmMap.vue'
+import AmapMap from '@/components/AmapMap.vue'
 
 const router = useRouter()
 
@@ -345,6 +404,7 @@ function onVisibilityChange() {
 function clearRealtime() {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null }
   if (countTickTimer) { clearInterval(countTickTimer); countTickTimer = null }
+  stopLivePolling()
   nextRefreshTarget = 0
 }
 function startCountdown() {
@@ -386,6 +446,129 @@ function fmtDuration(seconds) {
   const m = Math.floor(s / 60)
   const rest = Math.round(s - m * 60)
   return rest ? `${m} 分 ${rest} 秒` : `${m} 分`
+}
+
+/* ---------- 实时作业机手（GET /trajectory/live/monitor，5 秒轮询）----------
+ * 数据源：作业中（status=0 且未归档）作业单在 effective_point_buffer 的暂存点，
+ *   由 App 手机端在作业中每 5 秒上报（POST /trajectory/live/report）；
+ * online = 距最近一次上报 ≤ onlineWindowSeconds（后端下发，当前 20 秒）。
+ * 与下方归档回放完全独立：归档 30 秒刷新，这里 5 秒刷新，任一失败不互相影响；
+ * 请求失败时保留上一次成功的数据并单独提示，绝不把失败渲染成「无人作业」。
+ */
+const LIVE_POLL_MS = 5000
+const livePollSec = LIVE_POLL_MS / 1000
+const liveRows = ref([])
+const liveSummary = ref({ working: 0, online: 0, offline: 0, withPoint: 0, windowSeconds: 20, now: '' })
+const liveLoading = ref(false)
+const liveError = ref('')
+const liveMapError = ref('')
+const liveSelectedId = ref('')
+const liveTrackPoints = ref([])
+const liveTrackInfo = ref(null)
+const liveTick = ref(Date.now())
+const workTypeNames = ref(new Map())
+let liveTimer = null
+let liveTickTimer = null
+let liveRequest = 0
+let liveTrackRequest = 0
+
+const liveSelected = computed(() => liveRows.value.find((r) => r.trajectoryId === liveSelectedId.value) || null)
+const liveMarkers = computed(() => liveRows.value
+  .filter((r) => Array.isArray(r.lnglat))
+  .map((r) => ({
+    id: r.trajectoryId,
+    name: r.operatorName || r.phoneNumber || r.trajectoryId,
+    lnglat: r.lnglat,
+    hasOnlineStatus: true,
+    online: r.online,
+    workStatus: r.online ? '作业中' : '已离线'
+  })))
+const liveLands = computed(() => {
+  const ids = new Set(liveRows.value.map((r) => String(r.plotId)))
+  return mapLands.value.filter((l) => ids.has(String(l.id)))
+})
+const liveEstimateText = computed(() => {
+  const v = liveTrackInfo.value?.estimateAreaMu
+  return Number.isFinite(Number(v)) ? Number(v).toFixed(2) : ''
+})
+function liveIdleText(row) {
+  const t = timeValue(row.lastTime)
+  if (!t) return '尚未上报定位'
+  const sec = Math.max(0, Math.round((liveTick.value - t) / 1000))
+  return sec < 60 ? `${sec} 秒前上报` : `${Math.round(sec / 60)} 分钟前上报`
+}
+function workTypeName(code) {
+  if (!code) return '作业类型未填'
+  return workTypeNames.value.get(String(code)) || `类型 ${code}`
+}
+async function loadWorkTypeNames() {
+  if (workTypeNames.value.size) return
+  try {
+    const list = await listWorkTypes()
+    workTypeNames.value = new Map((list || []).map((w) => [String(w.id), w.name]))
+  } catch (e) {
+    // 字典失败只影响文案，保留原始编码兜底，不影响实时数据
+  }
+}
+async function loadLive(showTip = false) {
+  if (blocked.value) return
+  const token = ++liveRequest
+  liveLoading.value = true
+  liveError.value = ''
+  try {
+    const data = await getLiveMonitor()
+    if (token !== liveRequest) return
+    liveRows.value = data.rows
+    liveSummary.value = data.summary
+    liveTick.value = Date.now()
+    if (!data.rows.some((r) => r.trajectoryId === liveSelectedId.value)) {
+      const first = data.rows.find((r) => r.online && Array.isArray(r.lnglat)) || data.rows[0]
+      liveSelectedId.value = first?.trajectoryId || ''
+    }
+    if (liveSelectedId.value) loadLiveTrack(liveSelectedId.value)
+    else {
+      liveTrackPoints.value = []
+      liveTrackInfo.value = null
+    }
+    if (showTip) ElMessage.success('实时状态已刷新')
+  } catch (e) {
+    if (token !== liveRequest) return
+    liveError.value = reqErrorText(e)
+    if (showTip) ElMessage.error('实时监控刷新失败：' + reqErrorText(e))
+  } finally {
+    if (token === liveRequest) liveLoading.value = false
+  }
+}
+async function loadLiveTrack(id) {
+  const token = ++liveTrackRequest
+  try {
+    const data = await getLiveTrack(id)
+    if (token !== liveTrackRequest || liveSelectedId.value !== id) return
+    liveTrackPoints.value = data.points
+    liveTrackInfo.value = data
+  } catch (e) {
+    if (token !== liveTrackRequest) return
+    liveTrackPoints.value = []
+    liveTrackInfo.value = null
+  }
+}
+function selectLiveRow(row) {
+  if (!row?.trajectoryId) return
+  liveSelectedId.value = row.trajectoryId
+  loadLiveTrack(row.trajectoryId)
+}
+function startLivePolling() {
+  if (blocked.value) return
+  if (liveTimer) return
+  liveTickTimer = setInterval(() => { liveTick.value = Date.now() }, 1000)
+  liveTimer = setInterval(() => {
+    if (document.visibilityState !== 'visible') return
+    loadLive()
+  }, LIVE_POLL_MS)
+}
+function stopLivePolling() {
+  if (liveTimer) { clearInterval(liveTimer); liveTimer = null }
+  if (liveTickTimer) { clearInterval(liveTickTimer); liveTickTimer = null }
 }
 
 /* ---------- 农机 ↔ 轨迹账号关联（S14.44C / S14.61B） ----------
@@ -802,7 +985,7 @@ async function refresh() {
   playbackCache.clear()
   anomalyCache.clear()
   await load(true)
-  await Promise.allSettled([loadPlayback(true), loadAnomalies(true)])
+  await Promise.allSettled([loadLive(), loadPlayback(true), loadAnomalies(true)])
   // 静态低频数据仅在失败/未加载时随手动刷新重试，成功则不重复请求
   if (mapError.value) loadMapLands()
   if (landIndexError.value || !landIndexLoaded) loadLandIndex()
@@ -912,6 +1095,8 @@ function startRealtime() {
     load(false, true)
     nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
   }, POLL_INTERVAL_MS)
+  // 实时机手列表随同一生命周期起停（页面隐藏/失活时自动停止）
+  startLivePolling()
 }
 
 onMounted(() => {
@@ -921,6 +1106,9 @@ onMounted(() => {
   load()
   loadMapLands()
   loadLandIndex()
+  // 实时监控（作业中机手位置）：首屏立刻拉一次，之后 5 秒轮询
+  loadLive()
+  loadWorkTypeNames()
   startRealtime()
   mountedLoaded = true
 })
@@ -938,6 +1126,7 @@ onActivated(() => {
   if (blocked.value) return // S14.53C-6D：非管理员零请求
   if (document.visibilityState === 'visible') {
     load(false, true)
+    loadLive()
     startRealtime()
   }
 })
@@ -948,11 +1137,92 @@ onUnmounted(() => {
   mapRequest++
   playbackRequest++
   anomalyRequest++
+  liveRequest++
+  liveTrackRequest++
   mountedLoaded = false
 })
 </script>
 
 <style scoped>
+/* 实时作业机手：左地图 + 右列表 */
+.live-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+}
+@media (max-width: 1180px) {
+  .live-body { grid-template-columns: 1fr; }
+}
+.live-map {
+  min-height: 340px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.live-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 340px;
+  padding: 0 24px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.live-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 340px;
+  overflow: auto;
+}
+.live-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.live-row:hover { border-color: var(--primary); }
+.live-row.active { border-color: var(--primary); background: var(--surface-2); }
+.live-row.muted { color: var(--text-2); font-size: 12px; cursor: default; }
+.live-main { flex: 1; min-width: 0; }
+.live-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.live-work { font-size: 11px; font-weight: 400; color: var(--text-2); }
+.live-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-est { font-size: 12px; color: var(--primary); white-space: nowrap; }
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #9aa4a0;
+}
+.live-dot.on { background: #17a673; box-shadow: 0 0 0 3px rgba(23, 166, 115, .18); }
+.live-dot.off { background: #b3bcb8; }
+
 .map-address {
   display: flex;
   align-items: center;

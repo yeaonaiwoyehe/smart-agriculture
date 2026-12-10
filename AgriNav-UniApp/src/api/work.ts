@@ -196,6 +196,28 @@ export async function fetchLiveWorkTrack(trajectoryId: string): Promise<LiveWork
   return response.data
 }
 
+/** 作业中实时定位上报：POST /trajectory/live/report（批量，最多 100 点/次） */
+export async function reportLivePoints(
+  trajectoryId: string,
+  points: Array<{ longitude: number; latitude: number; time: number }>
+): Promise<{ accepted: number; rejected: number; outOfPlot: number; boundaryVerified: boolean }> {
+  if (isMockEnabled()) {
+    return { accepted: points.length, rejected: 0, outOfPlot: 0, boundaryVerified: true }
+  }
+  const res = await request<any>({
+    url: '/trajectory/live/report',
+    method: 'POST',
+    data: { trajectoryId, points },
+    timeout: 12000
+  })
+  return {
+    accepted: Number(res?.data?.accepted ?? 0),
+    rejected: Number(res?.data?.rejected ?? 0),
+    outOfPlot: Number(res?.data?.outOfPlot ?? 0),
+    boundaryVerified: res?.data?.boundaryVerified !== false
+  }
+}
+
 /**
  * 面积核算（只读重算）：GET /trajectory/accounting?trajectoryId=WO-xxx
  * 返回 Result：{ trajectoryId, widthCm, calculation: CoverageBreakdown, recordedAreaMu, ... }
