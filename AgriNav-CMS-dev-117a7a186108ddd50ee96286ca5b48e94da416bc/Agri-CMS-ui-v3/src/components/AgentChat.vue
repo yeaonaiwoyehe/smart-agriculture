@@ -2,13 +2,21 @@
   <div class="chat-wrap" :class="{ compact }">
     <div ref="scrollEl" class="chat-scroll">
       <div v-if="messages.length === 0" class="chat-hello">
-        <div class="hello-avatar"><el-icon :size="20"><ChatDotRound /></el-icon></div>
-        <div class="hello-title">{{ welcomeTitle || `${agentTitle} 已就绪` }}</div>
-        <div class="hello-desc">{{ welcomeDesc || greetingText }}</div>
-        <div class="hello-note">
-          <el-icon :size="13"><Lock /></el-icon>
-          <span v-if="llmEnabled">回答由后端 /llm/route 生成；接口不可用时降级为本地规则并明确标注</span>
-          <span v-else>当前未开启真实模型接入，回答来自本地规则引擎，非模型输出</span>
+        <div class="hello-inner">
+          <div class="hello-avatar"><el-icon :size="20"><ChatDotRound /></el-icon></div>
+          <div class="hello-title">{{ welcomeTitle || `${agentTitle} 已就绪` }}</div>
+          <div class="hello-desc">{{ welcomeDesc || greetingText }}</div>
+          <div v-if="capabilities.length" class="hello-caps">
+            <div v-for="c in capabilities" :key="c.title" class="hello-cap">
+              <div class="hello-cap-title">{{ c.title }}</div>
+              <div class="hello-cap-desc">{{ c.desc }}</div>
+            </div>
+          </div>
+          <div class="hello-note">
+            <el-icon :size="13"><Lock /></el-icon>
+            <span v-if="llmEnabled">回答由后端 /llm/route 生成；接口不可用时降级为本地规则并明确标注</span>
+            <span v-else>当前未开启真实模型接入，回答来自本地规则引擎，非模型输出</span>
+          </div>
         </div>
       </div>
 
@@ -180,6 +188,8 @@ const props = defineProps({
   welcomeTitle: { type: String, default: '' },
   welcomeDesc: { type: String, default: '' },
   presetQuickAsks: { type: Array, default: () => [] },
+  // 欢迎态展示的「我能做什么」卡片：[{ title, desc }]
+  capabilities: { type: Array, default: () => [] },
   // 历史会话：{ id, messages: [AgentChat 消息结构] }；传入后接管当前对话上下文
   historyConversation: { type: Object, default: null }
 })
@@ -454,8 +464,18 @@ defineExpose({ send, reset, newSession, loadConversation })
 }
 
 .chat-hello {
-  padding: 18px 8px 12px;
+  /* 欢迎态垂直居中，避免卡片下半屏大片留白 */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 24px 12px;
   text-align: center;
+}
+.hello-inner {
+  width: 100%;
+  max-width: 720px;
 }
 .hello-avatar {
   width: 44px;
@@ -474,13 +494,38 @@ defineExpose({ send, reset, newSession, loadConversation })
 }
 .hello-desc {
   margin: 6px auto 0;
-  max-width: 420px;
+  max-width: 460px;
   font-size: 12px;
   color: var(--text-2);
   line-height: 1.65;
 }
+/* 能力卡片：把「我能做什么」摆出来，替代大段文字自述 */
+.hello-caps {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  text-align: left;
+}
+.hello-cap {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  padding: 10px 12px;
+}
+.hello-cap-title {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-1);
+}
+.hello-cap-desc {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  line-height: 1.55;
+}
 .hello-note {
-  margin-top: 10px;
+  margin-top: 14px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
