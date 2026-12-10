@@ -1,10 +1,13 @@
 package com.agri.cms.system.service.playback;
 
 import com.agri.cms.common.exception.ServiceException;
+import com.agri.cms.system.domain.EffectivePointBuffer;
 import com.agri.cms.system.domain.TrajectoryInfo;
+import com.agri.cms.system.mapper.EffectivePointBufferMapper;
 import com.agri.cms.system.mapper.TrajectoryPlaybackMapper;
 import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.io.WKTReader;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import java.time.*;
 import java.util.*;
@@ -15,6 +18,12 @@ public class TrajectoryPlaybackService {
     public static final int MAX_POINTS=50000;
     private final TrajectoryPlaybackMapper mapper;
     private final RawPlaybackReader raw;
+    /**
+     * 未归档作业单的实时轨迹来源：effective_point_buffer 暂存点。
+     * 用字段注入而不是构造参数，避免破坏既有单测的构造方式。
+     */
+    @Autowired(required = false)
+    private EffectivePointBufferMapper bufferMapper;
     public TrajectoryPlaybackService(TrajectoryPlaybackMapper mapper,RawPlaybackReader raw) {this.mapper=mapper;this.raw=raw;}
 
     public Result query(Query query,Actor actor) {
@@ -47,13 +56,24 @@ public class TrajectoryPlaybackService {
             for(TrajectoryInfo order:orders) {
                 if(Short.valueOf((short)2).equals(order.getStatus()))continue;
                 if(!actor.admin()&&!owned(order,actor))throw new ServiceException("作业单数据范围异常",403);
+                LocalDateTime from=order.getStartTime()==null?start:(start.isAfter(order.getStartTime())?start:order.getStartTime());
+                LocalDateTime to=order.getEndTime()==null?end:(end.isBefore(order.getEndTime())?end:order.getEndTime());
                 var archive=mapper.archive(order.getTrajectoryInfoId());
-                if(archive==null||archive.geometry()==null) {warnings.add("作业单 "+order.getTrajectoryInfoId()+" 尚无已保存的有效轨迹；暂存点不会被冒充为归档轨迹");continue;}
+                if(archive==null||archive.geometry()==null) {
+                    // 未归档：回退到暂存点，保证作业中/待核算的单也能看到实时轨迹。
+                    List<Sample> live=liveBufferSamples(order,from,to);
+                    if(live.isEmpty()) {
+                        warnings.add("作业单 "+order.getTrajectoryInfoId()+" 尚无已保存的有效轨迹；暂存点不会被冒充为归档轨迹");
+                        continue;
+                    }
+                    counts[2]+=live.size();
+                    tracks.add(track(order,"LIVE_BUFFER",live,from,to,counts));
+                    warnings.add("作业单 "+order.getTrajectoryInfoId()+" 尚未归档，当前展示暂存点实时轨迹，未经去漂移与地块裁剪，面积仅供参考");
+                    continue;
+                }
                 List<Sample> points=decodeArchive(archive.geometry(),archive.times());
                 if(counts[2]+points.size()>MAX_POINTS)throw new ServiceException("轨迹超过50000点，请缩小时间范围");
                 counts[2]+=points.size();
-                LocalDateTime from=order.getStartTime()==null?start:(start.isAfter(order.getStartTime())?start:order.getStartTime());
-                LocalDateTime to=order.getEndTime()==null?end:(end.isBefore(order.getEndTime())?end:order.getEndTime());
                 tracks.add(track(order,"POSTGIS_ARCHIVE",points,from,to,counts));
             }
             warnings.add("有效轨迹为已保存的作业点序列，不代表每个返回点都参与面积核算；面积仍以裁剪去重后的核算结果为准");
@@ -94,6 +114,22 @@ public class TrajectoryPlaybackService {
         } catch(ServiceException limit){throw limit;}
         catch(Exception invalid){throw new ServiceException("已保存轨迹的坐标与时间数据不匹配或格式损坏，无法可靠回放");}
     }
+    private List<Sample> liveBufferSamples(TrajectoryInfo order, LocalDateTime start, LocalDateTime end) {
+        if(bufferMapper==null||order==null||order.getPhoneNumber()==null||order.getPlotId()==null
+                ||order.getWidth()==null||order.getWidth()<1||order.getWorkType()==null)return List.of();
+        if(!order.getPhoneNumber().matches("[0-9]{5,20}")||start==null||end==null||!start.isBefore(end))return List.of();
+        int workType;
+        try {workType=Integer.parseInt(order.getWorkType().trim());}
+        catch(NumberFormatException invalid) {return List.of();}
+        List<EffectivePointBuffer> rows=bufferMapper.recentWorkOrderPoints(order.getPhoneNumber(),order.getPlotId(),
+                workType,order.getWidth(),start,end,MAX_POINTS+1);
+        if(rows.size()>MAX_POINTS)throw new ServiceException("轨迹超过50000点，请缩小时间范围");
+        List<Sample> samples=new ArrayList<>(rows.size());
+        for(EffectivePointBuffer row:rows)
+            samples.add(new Sample(row.getLongitude(),row.getLatitude(),row.getDeviceTime()));
+        return samples;
+    }
+
     private Track track(TrajectoryInfo order,String source,List<Sample> input,LocalDateTime start,LocalDateTime end,int[] counts) {
         if(input.size()>MAX_POINTS)throw new ServiceException("轨迹超过50000点，请缩小时间范围");
         Set<Sample> unique=new HashSet<>();List<Sample> points=new ArrayList<>();

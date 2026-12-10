@@ -3,6 +3,7 @@
     <PageHeader title="轨迹与面积核算" desc="轨迹核算与作业单管理">
       <template #actions>
         <el-button v-if="canLoadWorkorders" :icon="Download" @click="exportCsv">导出核算清单</el-button>
+        <el-button v-if="canLoadWorkorders" type="success" plain @click="openArchiveDialog">归档作业单</el-button>
         <el-button v-if="canLoadWorkorders" type="primary" :icon="MagicStick" @click="openAiReview">异常研判</el-button>
       </template>
     </PageHeader>
@@ -369,6 +370,25 @@
         <el-button type="primary" disabled :loading="correctionSubmitting" @click="submitCorrect" title="提交功能待后续明确授权后接入">提交修正（待授权，不可执行）</el-button>
       </template>
     </el-dialog>
+
+    <!-- 归档作业单：把已结束（待核算）单子的暂存点加工成正式有效轨迹并冻结面积 -->
+    <el-dialog v-model="archiveVisible" title="归档作业单" width="480px" :close-on-click-modal="false">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
+        title="作业单必须已结束（待核算）。归档会按该单的时间窗、手机号、地块和作业类型取暂存点，生成正式有效轨迹并写入核算面积。" />
+      <el-form label-width="88px">
+        <el-form-item label="作业单号" required>
+          <el-input v-model="archiveOrderId" placeholder="WO-20261209-XXXXXX" clearable @keyup.enter="submitArchive" />
+        </el-form-item>
+      </el-form>
+      <div class="hint" style="font-size: 12px; line-height: 1.7">
+        · 归档成功后该单会出现在下方「作业单核算列表」，App 端刷新详情即可看到点数和面积。<br />
+        · 同一单重复归档会返回「已归档」，不会重复计算。
+      </div>
+      <template #footer>
+        <el-button :disabled="archiving" @click="archiveVisible = false">取消</el-button>
+        <el-button type="primary" :loading="archiving" @click="submitArchive">确认归档</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -453,6 +473,51 @@ async function load() {
   }
 }
 const reload = () => load()
+
+// ---- 归档作业单 ----
+const archiveVisible = ref(false)
+const archiveOrderId = ref('')
+const archiving = ref(false)
+
+function openArchiveDialog() {
+  archiveOrderId.value = ''
+  archiveVisible.value = true
+}
+
+async function submitArchive() {
+  const id = archiveOrderId.value.trim()
+  if (!/^WO-\d{8}-[A-Za-z0-9]+$/i.test(id)) {
+    ElMessage.warning('请填写完整作业单号，形如 WO-20261209-XXXXXX')
+    return
+  }
+  if (archiving.value) return
+  try {
+    await ElMessageBox.confirm(`确认归档作业单 ${id}？归档后轨迹点与面积会被冻结。`, '确认归档', {
+      confirmButtonText: '确认归档',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+  } catch {
+    return
+  }
+  archiving.value = true
+  try {
+    const res = await archiveWorkorder(id)
+    const area = res?.areaMu ?? res?.data?.areaMu
+    const already = res?.alreadyArchived ?? res?.data?.alreadyArchived
+    ElMessage.success(
+      already
+        ? `该单此前已归档${area != null ? `，归档面积 ${area} 亩` : ''}`
+        : `归档成功${area != null ? `，核算面积 ${area} 亩` : ''}`
+    )
+    archiveVisible.value = false
+    await reload()
+  } catch (e) {
+    ElMessage.error(e?.message || '归档失败，请检查单号与单据状态')
+  } finally {
+    archiving.value = false
+  }
+}
 const alertType = computed(() => (loadError.value?.kind === 'forbidden' ? 'warning' : 'error'))
 // S14.53C-7A（FE-2）：不再在 setup 阶段无条件加载；挂载后按角色门禁决定是否发起请求
 onMounted(() => {

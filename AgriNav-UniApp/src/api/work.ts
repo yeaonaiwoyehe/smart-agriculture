@@ -54,11 +54,12 @@ function fmtTime(value: unknown): string {
   )
 }
 
-function mapRealStatus(status: unknown): WorkStatus {
+// trajectory_info.status 的真实语义是「0 进行中 / 1 已结束」，不是 App 的 0..3。
+// 1 不能直接当成「作业中」，必须结合 endTime / area 再判断是「待核算」还是「已完成」。
+function mapRealStatus(status: unknown, endedStatus: WorkStatus = 2): WorkStatus {
   if (status === 3 || status === '3' || status === 'finished') return 3
   if (status === 2 || status === '2') return 2
-  if (status === 1 || status === '1' || status === 'working') return 1
-  // trajectory_info.status：0 进行中 / 1 已完成（业务层语义）
+  if (status === 1 || status === '1' || status === 'working') return endedStatus
   if (status === 0 || status === '0') return 1
   return 0
 }
@@ -251,7 +252,7 @@ function mapTrajectoryRow(
 
   // 后端 trajectory_info.status：0=进行中 1=已完成；有结束时间但面积未回填时仍是待核算
   const fallbackStatus = !r.endTime ? 1 : r.area == null ? 2 : 3
-  const status = mapRealStatus(r.status ?? fallbackStatus)
+  const status = mapRealStatus(r.status ?? fallbackStatus, fallbackStatus)
 
   return {
     trajectoryInfoId: String(r.trajectoryInfoId ?? ''),

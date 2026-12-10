@@ -55,6 +55,9 @@ public class TrajectoryAccountingService {
                 || (!actor.admin() && !String.valueOf(actor.userId()).equals(order.getCreatedBy())
                 && (actor.username() == null || !actor.username().equals(order.getPhoneNumber()))))
             throw new ServiceException("作业单不存在或无权访问", 403);
+        // 作业中不做面积核算：此时轨迹还在增长，任何数字都会误导机手。
+        if (Short.valueOf((short) 0).equals(order.getStatus()))
+            throw new ServiceException("作业进行中，尚无可核算轨迹，请结束作业后再查看面积");
         int width = width(order.getWidth());
         var saved = playback.query(new PlaybackModels.Query("EFFECTIVE", trajectoryId, null, null, null),
                 new PlaybackModels.Actor(actor.userId(), actor.username(), actor.admin()));
@@ -68,11 +71,14 @@ public class TrajectoryAccountingService {
             throw new ServiceException("归档轨迹与作业单地块不一致，请先复核");
         var coordinates = track.segments().stream().map(segment -> segment.stream()
                 .map(point -> new Coordinate(point.longitude(), point.latitude())).toList()).toList();
+        boolean live = "LIVE_BUFFER".equals(track.source());
         List<String> warnings = new ArrayList<>(saved.warnings());
         warnings.add("归档回放按超过5分钟的间隔及同刻异位点分段；本次不连接片段，也不替代B-11异常识别");
         warnings.add("使用当前地块边界及当前启用的排除区重算，历史边界可能不同，差值仅供复核");
+        if (live) warnings.add("该作业单尚未归档，面积按暂存点预估算出；归档后以归档核算结果为准");
         // recorded 为农户/终端上报面积；平台核算的 GPS 实际面积在 calculation.effectiveAreaMu 中。
-        return calculate(trajectoryId, order.getPlotId(), width, points(coordinates), "POSTGIS_ARCHIVE",
+        return calculate(trajectoryId, order.getPlotId(), width, points(coordinates),
+                live ? "LIVE_BUFFER_ESTIMATE" : "POSTGIS_ARCHIVE",
                 order.getReportedArea(), warnings, actor);
     }
 

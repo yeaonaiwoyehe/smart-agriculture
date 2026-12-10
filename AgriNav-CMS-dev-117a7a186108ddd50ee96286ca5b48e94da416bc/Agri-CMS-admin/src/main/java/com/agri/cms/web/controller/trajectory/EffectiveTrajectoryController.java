@@ -84,8 +84,13 @@ public class EffectiveTrajectoryController extends BaseController {
         AjaxResult ajaxResult = AjaxResult.success();
         LoginUser loginUser = getLoginUser();
         Page<Trajectory> trajectories = new Page<>();
+        boolean fullScope = SecurityUtils.isAdmin(getUserId()) || SecurityUtils.hasRole("admin")
+                || SecurityUtils.hasRole("team_leader");
         if (StringUtils.isEmpty(sortMessage.getPhone())) {
-            trajectories = trajectoryPointsService.queryByConditions(sortMessage, loginUser.getUsername(), pageNum, pageSize);
+            // 全量范围账号不带手机号时查全部机手的作业单（平台核算/监控需要看到所有作业单）；
+            // 其余账号仍只看本人手机号。
+            trajectories = trajectoryPointsService.queryByConditions(sortMessage,
+                    fullScope ? null : loginUser.getUsername(), pageNum, pageSize);
         } else {
             if (!sortMessage.getPhone().equals(loginUser.getUsername()) && !SecurityUtils.isAdmin(getUserId()) && !SecurityUtils.hasRole("admin")) {
                 return AjaxResult.error(403,"无权查询其他终端的轨迹");

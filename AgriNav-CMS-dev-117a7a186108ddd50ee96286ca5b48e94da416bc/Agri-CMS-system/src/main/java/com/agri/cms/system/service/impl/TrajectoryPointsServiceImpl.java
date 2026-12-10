@@ -60,6 +60,8 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
     private TrajectoryExcludeService trajectoryExcludeService;
     @Autowired
     private SysUserServiceImpl userService;
+    @Autowired
+    private EffectivePointBufferMapper effectivePointBufferMapper;
     private static final int MIN_POINTS = 2;
 
     @Override
@@ -118,7 +120,8 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
 
         // 创建查询条件
         LambdaQueryWrapper<TrajectoryInfo> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(TrajectoryInfo::getPhoneNumber, phoneNumber);
+        // phoneNumber 为空表示全量范围账号（管理员/队长）要查看全部机手的作业单，此时不加手机号过滤。
+        wrapper.eq(StringUtils.isNotBlank(phoneNumber), TrajectoryInfo::getPhoneNumber, phoneNumber);
         // status 是作业状态：0进行中、1已完成、2已删除；历史空状态也可查看。
         wrapper.and(state -> state.isNull(TrajectoryInfo::getStatus).or().ne(TrajectoryInfo::getStatus, 2));
         //根据创建时间倒序排序
@@ -127,8 +130,18 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         // 执行分页查询
         IPage<TrajectoryInfo> infoPage = trajectoryInfoMapper.selectPage(page, wrapper);
         infoPage.getRecords().forEach(item -> {
-            String userName = userService.selectUserById(Long.parseLong(item.getCreatedBy())).getUserName();
-            item.setCreatedBy(userName);
+            // created_by 可能是用户 id，也可能是 App 写入的手机号/账号；解析失败或查不到用户时保留原值，避免整页 500。
+            String createdBy = item.getCreatedBy();
+            if (StringUtils.isNotBlank(createdBy)) {
+                try {
+                    var owner = userService.selectUserById(Long.parseLong(createdBy));
+                    if (owner != null && StringUtils.isNotBlank(owner.getUserName())) {
+                        item.setCreatedBy(owner.getUserName());
+                    }
+                } catch (NumberFormatException ignored) {
+                    // 非数字账号保持原样
+                }
+            }
         });
 
         // 创建结果分页对象
@@ -159,6 +172,11 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
                 // 解析点数据和时间数据
                 List<Point> trajectoryPoints = parsePoints(points.getPoints(), points.getTimes());
                 trajectoryChecked.setPoints(trajectoryPoints);
+            } else {
+                // 未归档：trajectory_points 里没有记录，回退到 effective_point_buffer 暂存点，
+                // 让平台核算列表/详情在归档前就能看到实时轨迹（与 playback 的 LIVE_BUFFER 回退保持一致）。
+                List<Point> livePoints = liveBufferPoints(info);
+                if (!livePoints.isEmpty()) trajectoryChecked.setPoints(livePoints);
             }
             // 查询并设置location信息
             LandPlot landPlot = null;
@@ -203,6 +221,34 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         return resultPage;
     }
 
+    private List<Point> liveBufferPoints(TrajectoryInfo info) {
+        if (info.getPhoneNumber() == null || info.getPlotId() == null || info.getWidth() == null
+                || info.getWorkType() == null || info.getStartTime() == null) {
+            return List.of();
+        }
+        int workType;
+        try {
+            workType = Integer.parseInt(info.getWorkType().trim());
+        } catch (NumberFormatException invalid) {
+            return List.of();
+        }
+        LocalDateTime start = info.getStartTime();
+        LocalDateTime end = info.getEndTime() == null
+                ? LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")) : info.getEndTime();
+        if (!start.isBefore(end)) {
+            return List.of();
+        }
+        var rows = effectivePointBufferMapper.recentWorkOrderPoints(info.getPhoneNumber(), info.getPlotId(),
+                workType, info.getWidth(), start, end, 10001);
+        List<Point> result = new ArrayList<>(rows.size());
+        for (EffectivePointBuffer row : rows) {
+            Point point = new Point(row.getLongitude(), row.getLatitude());
+            point.setTime(row.getDeviceTime());
+            result.add(point);
+        }
+        return result;
+    }
+
     private List<Point> parsePoints(Polygon polygon, String times) {
         List<Point> points = new ArrayList<>();
         String[] timeArray = times.split(",");
@@ -235,7 +281,8 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
 
         // 创建查询条件
         LambdaQueryWrapper<TrajectoryInfo> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(TrajectoryInfo::getPhoneNumber, phoneNumber);
+        // phoneNumber 为空表示全量范围账号（管理员/队长）要查看全部机手的作业单，此时不加手机号过滤。
+        wrapper.eq(StringUtils.isNotBlank(phoneNumber), TrajectoryInfo::getPhoneNumber, phoneNumber);
         wrapper.and(state -> state.isNull(TrajectoryInfo::getStatus).or().ne(TrajectoryInfo::getStatus, 2));
         wrapper.orderByDesc(TrajectoryInfo::getCreatedTime);
 
@@ -272,8 +319,18 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         // 执行分页查询
         IPage<TrajectoryInfo> infoPage = trajectoryInfoMapper.selectPage(page, wrapper);
         infoPage.getRecords().forEach(item -> {
-            String userName = userService.selectUserById(Long.parseLong(item.getCreatedBy())).getUserName();
-            item.setCreatedBy(userName);
+            // created_by 可能是用户 id，也可能是 App 写入的手机号/账号；解析失败或查不到用户时保留原值，避免整页 500。
+            String createdBy = item.getCreatedBy();
+            if (StringUtils.isNotBlank(createdBy)) {
+                try {
+                    var owner = userService.selectUserById(Long.parseLong(createdBy));
+                    if (owner != null && StringUtils.isNotBlank(owner.getUserName())) {
+                        item.setCreatedBy(owner.getUserName());
+                    }
+                } catch (NumberFormatException ignored) {
+                    // 非数字账号保持原样
+                }
+            }
         });
 
         // 创建结果分页对象
