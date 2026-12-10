@@ -25,7 +25,7 @@ import java.util.List;
 public class WorkOrderTrajectoryArchiveService {
     public record Result(String trajectoryId, BigDecimal areaMu, boolean alreadyArchived) { }
     public record LivePoint(double longitude, double latitude, long timestamp) { }
-    public record LiveTrack(List<LivePoint> points, boolean truncated) { }
+    public record LiveTrack(List<LivePoint> points, boolean truncated, BigDecimal areaMu) { }
 
     private static final int LIVE_POINT_LIMIT = 500;
     private static final ZoneOffset WORK_OFFSET = ZoneOffset.ofHours(8);
@@ -53,7 +53,7 @@ public class WorkOrderTrajectoryArchiveService {
         var start = order.getStartTime();
         var end = order.getEndTime() == null ? LocalDateTime.now(WORK_OFFSET) : order.getEndTime();
         if (order.getArea() != null || start == null || !start.isBefore(end)) {
-            return new LiveTrack(List.of(), false);
+            return new LiveTrack(List.of(), false, order.getArea());
         }
         int workType = workTypeForBuffer(order);
         var rows = buffer.recentWorkOrderPoints(order.getPhoneNumber(), order.getPlotId(), workType,
@@ -65,7 +65,23 @@ public class WorkOrderTrajectoryArchiveService {
                 .map(point -> new LivePoint(point.getLongitude(), point.getLatitude(),
                         point.getTime().toInstant(WORK_OFFSET).toEpochMilli()))
                 .toList();
-        return new LiveTrack(track, truncated);
+        // 作业中实时核算面积：用当前已上报的轨迹按幅宽试算，随轨迹增长而变化
+        BigDecimal areaMu = order.getArea();
+        if (areaMu == null && track.size() >= 2) {
+            try {
+                var segments = List.of(track.stream()
+                        .map(p -> new AccountingModels.Coordinate(p.longitude(), p.latitude()))
+                        .toList());
+                var preview = accounting.preview(
+                        new AccountingModels.PreviewRequest(order.getPlotId(), order.getWidth(), segments), actor);
+                if (preview != null && preview.calculation() != null) {
+                    areaMu = preview.calculation().effectiveAreaMu();
+                }
+            } catch (Exception ignored) {
+                // 试算失败不影响轨迹回显，等待下次轮询
+            }
+        }
+        return new LiveTrack(track, truncated, areaMu);
     }
 
     @DSTransactional(rollbackFor = Exception.class)

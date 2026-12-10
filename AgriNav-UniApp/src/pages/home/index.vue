@@ -368,7 +368,6 @@ function openSync() {
         </view>
         <view v-else-if="currentTask" class="hero-task">
           {{ (currentPlot || currentTask.plot).plotName }}
-          <text class="hero-task-code">{{ (currentPlot || currentTask.plot).plotNo }}</text>
         </view>
         <view v-else class="hero-task" style="font-size: 40rpx">今天暂时没有任务</view>
 
@@ -493,7 +492,6 @@ function openSync() {
           <view class="grow">
             <view class="plot-name">
               {{ (currentPlot || currentTask.plot).plotName }}
-              <text class="plot-code">{{ (currentPlot || currentTask.plot).plotNo }}</text>
             </view>
             <view class="task-meta">
               <text>{{ currentTask.workTypeName }}</text>
