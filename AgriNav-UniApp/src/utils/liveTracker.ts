@@ -54,11 +54,51 @@ let routeCursor = 0
 let lastStamp = 0
 /** 单次最多补多少点（后台标签最多压到 1 分钟一次，12 点足够覆盖） */
 const MAX_CATCHUP_STEPS = 12
+/**
+ * 上一次推出去的坐标与单号。
+ * H5 端页面来回切换会重建上报器，如果每次都从路径第一个点重新出发，
+ * 平台看到的轨迹会从地里瞬移回起点（表现为一条 150m 的假超速），
+ * 所以重开时按最后坐标就近接上，并在推进时挡住异常大跨步。
+ */
+let lastPushed: { longitude: number; latitude: number } | null = null
+let lastOrderId = ''
+
+/** 刷新页面后内存变量会丢，用本地缓存记住「这台机器走到哪了」，重开后接着走而不是回到起点 */
+const CURSOR_KEY = 'app.liveCursor'
+function saveCursor(orderId: string, point: { longitude: number; latitude: number }) {
+  // #ifdef H5
+  try {
+    if (orderId && typeof uni !== 'undefined') {
+      uni.setStorageSync(CURSOR_KEY, { orderId, longitude: point.longitude, latitude: point.latitude })
+    }
+  } catch (e) { /* 缓存失败不影响上报 */ }
+  // #endif
+}
+function loadCursor(orderId: string): { longitude: number; latitude: number } | null {
+  // #ifdef H5
+  try {
+    if (typeof uni === 'undefined') return null
+    const saved = uni.getStorageSync(CURSOR_KEY) as any
+    if (saved && saved.orderId === orderId && Number.isFinite(saved.longitude) && Number.isFinite(saved.latitude)) {
+      return { longitude: Number(saved.longitude), latitude: Number(saved.latitude) }
+    }
+  } catch (e) { /* ignore */ }
+  // #endif
+  return null
+}
+
+const M_PER_DEG_LAT = 110540
+function metresBetween(a: { longitude: number; latitude: number }, b: { longitude: number; latitude: number }) {
+  const kx = 111320 * Math.cos((a.latitude * Math.PI) / 180)
+  return Math.hypot((b.longitude - a.longitude) * kx, (b.latitude - a.latitude) * M_PER_DEG_LAT)
+}
 
 function pushPoint(point: Point) {
   queue.push(point)
   if (queue.length > MAX_QUEUE) queue = queue.slice(queue.length - MAX_QUEUE)
   liveReporter.pendingPoints = queue.length
+  lastPushed = { longitude: point.longitude, latitude: point.latitude }
+  saveCursor(liveReporter.orderId, lastPushed)
 }
 
 function sampleOnce() {
@@ -78,6 +118,21 @@ function sampleOnce() {
         routeCursor = 1
       }
       const next = route[routeCursor++]
+      // 跨步太大说明路径/游标被重置过：就近重新接上，宁可少一个点，也不往平台塞一个瞬移点
+      const stepMetres = ROUTE_SPEED_MPS * (SAMPLE_INTERVAL_MS / 1000)
+      if (lastPushed && metresBetween(lastPushed, next) > stepMetres * 3) {
+        let best = routeCursor
+        let bestD = Infinity
+        for (let k = 0; k < route.length; k += 1) {
+          const d = metresBetween(lastPushed, route[k])
+          if (d < bestD) {
+            bestD = d
+            best = k
+          }
+        }
+        routeCursor = Math.min(route.length - 1, best + 1)
+        continue
+      }
       pushPoint({
         longitude: next.longitude,
         latitude: next.latitude,
@@ -154,12 +209,30 @@ export function startLiveReporting(orderId: string, options: LiveStartOptions = 
     })
     if (!route.length) {
       liveReporter.lastError = '该任务缺少地块边界，已改用设备定位上报'
+    } else if (lastPushed || loadCursor(orderId)) {
+      // 同一单重开（页面切换 / 刷新重建上报器）：按最后坐标就近接上，别从第一个点重新出发
+      const resumeAt = lastPushed || loadCursor(orderId)!
+      let best = 0
+      let bestD = Infinity
+      for (let i = 0; i < route.length; i += 1) {
+        const d = metresBetween(resumeAt, route[i])
+        if (d < bestD) {
+          bestD = d
+          best = i
+        }
+      }
+      routeCursor = Math.min(route.length - 1, best + 1)
+      lastPushed = resumeAt
     }
   }
   liveReporter.orderId = orderId
   liveReporter.running = true
-  lastStamp = 0
-  sampleOnce()
+  lastOrderId = orderId
+  // 续跑时不要立刻补点：上一单最后一点可能才过了 1～2 秒，
+  // 这时再推一个 25m 外的点会被判成 30km/h 的假超速；等一个采样周期再走。
+  const resumed = route.length > 1 && routeCursor > 0
+  lastStamp = resumed ? Date.now() : 0
+  if (!resumed) sampleOnce()
   sampleTimer = setInterval(sampleOnce, SAMPLE_INTERVAL_MS)
   flushTimer = setInterval(() => {
     if (queue.length >= FLUSH_SIZE || queue.length >= MAX_BATCH) void flush()
