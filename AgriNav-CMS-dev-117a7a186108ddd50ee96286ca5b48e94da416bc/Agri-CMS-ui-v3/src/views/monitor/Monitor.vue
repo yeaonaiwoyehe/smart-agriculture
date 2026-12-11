@@ -128,6 +128,7 @@
             :break-before="breakBefore"
             :selected-land="currentPlot?.id || ''"
             :fit-track="Boolean(activeWorkorder)"
+            :finished="Boolean(activeWorkorder && activeWorkorder.endAt)"
             :play-index="playIndex"
             :anomalies="mapAnomalies"
             :height="560"

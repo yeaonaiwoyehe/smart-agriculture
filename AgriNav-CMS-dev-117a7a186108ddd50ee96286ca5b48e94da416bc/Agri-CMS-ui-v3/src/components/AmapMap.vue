@@ -41,6 +41,8 @@ const props = defineProps({
   height: { type: Number, default: 420 },
   showLabels: { type: Boolean, default: true },
   showLegend: { type: Boolean, default: true },
+  // 是否已完工：没干完不画「终点」，避免看成作业已经收尾
+  finished: { type: Boolean, default: false },
   live: { type: String, default: '' }
 })
 // error：高德 API 加载/初始化失败时上报给父组件，由父组件回退到内置 SVG 示意图
@@ -115,10 +117,12 @@ function addLands(allPoints) {
     allPoints.push(...pts.map((p) => new AMap.LngLat(p[0], p[1])))
     const polygon = new AMap.Polygon({
       path: pts,
-      strokeColor: props.fitTrack ? '#98f5c8' : props.selectedLand === String(l.id) ? '#0f5537' : '#3b8f66',
-      strokeWeight: props.selectedLand === String(l.id) ? 3 : 1.5,
-      fillColor: props.selectedLand === String(l.id) ? '#a8e3c1' : '#b7e6cb',
-      fillOpacity: props.fitTrack ? 0.12 : 0.45,
+      // 卫星底图下用白线 + 淡绿填充：深绿描边会和绿色地块糊成一片，看不清边界
+      strokeColor: props.fitTrack ? '#ffffff' : props.selectedLand === String(l.id) ? '#0f5537' : '#3b8f66',
+      strokeWeight: props.fitTrack ? 2.5 : props.selectedLand === String(l.id) ? 3 : 1.5,
+      strokeOpacity: props.fitTrack ? 0.95 : 1,
+      fillColor: props.fitTrack ? '#7bf1a8' : props.selectedLand === String(l.id) ? '#a8e3c1' : '#b7e6cb',
+      fillOpacity: props.fitTrack ? 0.1 : 0.45,
       cursor: 'pointer'
     })
     polygon.on('click', () => emit('select-land', l))
@@ -178,7 +182,7 @@ function addTracks(allPoints) {
   })
   flush()
   addSegments(segments, props.fitTrack
-    ? { strokeColor: '#ffe066', strokeWeight: 4.5, isOutline: true, outlineColor: 'rgba(18,32,22,.85)', borderWeight: 2, zIndex: 60 }
+    ? { strokeColor: '#ffb020', strokeWeight: 6, isOutline: true, outlineColor: 'rgba(12,22,16,.9)', borderWeight: 2.4, zIndex: 60 }
     : { strokeColor: '#0f5537', strokeWeight: 5, strokeOpacity: 0.9 }, true)
   renderEndpoints(path.filter(Boolean))
   updateHead()
@@ -198,7 +202,7 @@ function renderEndpoints(points) {
     content: `<div style="transform:translate(6px,-18px)">${dot('#22c55e', '起点')}</div>`
   })
   map.add(start); overlays.push(start)
-  if (points.length > 1) {
+  if (props.finished && points.length > 1) {
     const end = new AMap.Marker({
       position: last, anchor: 'center', zIndex: 120,
       content: `<div style="transform:translate(6px,-18px)">${dot('#ef4444', '终点')}</div>`
@@ -411,8 +415,8 @@ onBeforeUnmount(() => { clearOverlays(); try { map?.destroy() } catch (e) {} })
 .amap-legend { position: absolute; bottom: 22px; left: 50%; z-index: 3; transform: translateX(-50%); display: flex; gap: 12px; padding: 6px 10px; border-radius: 6px; background: rgba(255,255,255,.94); color: #24352c; font-size: 11px; white-space: nowrap; pointer-events: none; }
 .amap-legend span { display: flex; align-items: center; gap: 4px; }
 .amap-legend i { width: 13px; height: 3px; border-radius: 2px; }
-.amap-legend .land-key { background: #13835b; }
-.amap-legend .track-key { background: #c99725; }
+.amap-legend .land-key { background: #7bf1a8; border: 1px solid #fff; }
+.amap-legend .track-key { background: #ffb020; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: #1fae6b; }
 .amap-toolbar { position: absolute; left: 12px; top: 12px; z-index: 3; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .amap-toolbar button {
