@@ -82,7 +82,7 @@
           >
             <title>{{ l.name }} · {{ l.area }} 亩 · {{ l.status }}</title>
           </polygon>
-          <g v-for="l in projectedLands" :key="'t' + l.id" pointer-events="none">
+          <g v-for="l in projectedLands" :key="'t' + l.id" class="land-label" @click="$emit('select-land', fitLands ? l.source : l)">
             <text
               v-if="showLabels"
               :x="l.center[0]"
@@ -465,6 +465,7 @@ const machineColor = (m) => {
   height: 100%;
   display: block;
 }
+.land-label { cursor: pointer; }
 .land-poly {
   cursor: pointer;
   transition: fill 0.2s;
