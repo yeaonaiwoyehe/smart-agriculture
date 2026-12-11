@@ -18,6 +18,7 @@ import com.agri.cms.ai.tool.AiSideContext;
 import java.util.HashMap;
 import java.time.LocalDate;
 import com.agri.cms.ai.tool.AiAgentContext;
+import com.agri.cms.ai.tool.AiIntentContext;
 import com.agri.cms.ai.prompt.PromptTemplateManager;
 import com.agri.cms.ai.prompt.AgentType;
 import com.agri.cms.ai.tool.ToolCallingService;
@@ -167,6 +168,8 @@ public class QuestionRoutingService {
             }
 
             IntentResult intent = intentRecognitionService.recognize(message, side, history);
+            // 记录本轮意图，供审计落库（运行监控页按意图筛选依赖它）
+            AiIntentContext.set(intent.intent() == null ? null : intent.intent().getCode());
             QueryRouteType routeType = QueryRouteType.fromIntent(intent.intent());
             log.info("问答路由：端={} 智能体={} 意图={} 路由类型={}", AiSideContext.get(),
                     agent == null ? "-" : agent.getCode(),
@@ -185,6 +188,7 @@ public class QuestionRoutingService {
         } finally {
             AiSideContext.clear();
             AiAgentContext.clear();
+            AiIntentContext.clear();
         }
     }
 

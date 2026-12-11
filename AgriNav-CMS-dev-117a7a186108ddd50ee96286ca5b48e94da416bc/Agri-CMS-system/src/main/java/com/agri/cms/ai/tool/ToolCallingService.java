@@ -339,6 +339,9 @@ public class ToolCallingService {
     private void writeAudit(String userMessage, ToolConversation result, long costMs) {
         try {
             AgentAuditLog auditLog = new AgentAuditLog();
+            // 端与意图必须落库，否则运行监控页的「端 / 意图」两列为空、按它们筛选也无效
+            auditLog.setSide(AiSideContext.get());
+            auditLog.setIntent(AiIntentContext.get());
             auditLog.setMessage(userMessage);
             auditLog.setStatus(result.status());
             auditLog.setReply(result.reply());
