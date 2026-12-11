@@ -94,12 +94,20 @@ public class ToolCallingService {
                                    String extraContext) {
         long startNanos = System.nanoTime();
         List<ChatMessage> messages = new ArrayList<>();
-        // 未显式提供系统提示词时，加载默认工具调度提示词，让纯自然语言也能准确选工具
-        String effectivePrompt = (systemPrompt != null && !systemPrompt.isBlank())
-                ? systemPrompt
-                : promptTemplateManager.renderTemplate(DEFAULT_TOOL_PROMPT_PATH, Map.of());
-        if (effectivePrompt != null && !effectivePrompt.isBlank()) {
-            messages.add(ChatMessage.system(effectivePrompt));
+        // 工具调度规则（选工具、写参数、不得臆造工具名）必须始终存在；
+        // 智能体的角色提示词属于"附加人格"，不能整体替换掉它，
+        // 否则模型会丢掉函数调用规范（实测 MA-04 会把未解析的调用标记直接吐进回答）。
+        String toolRulePrompt = promptTemplateManager.renderTemplate(DEFAULT_TOOL_PROMPT_PATH, Map.of());
+        String agentPrompt = (systemPrompt != null && !systemPrompt.isBlank()) ? systemPrompt : null;
+        StringBuilder systemText = new StringBuilder();
+        if (toolRulePrompt != null && !toolRulePrompt.isBlank()) {
+            systemText.append(toolRulePrompt);
+        }
+        if (agentPrompt != null) {
+            systemText.append("\n\n【当前智能体角色】\n").append(agentPrompt);
+        }
+        if (systemText.length() > 0) {
+            messages.add(ChatMessage.system(systemText.toString()));
         }
         // 明确告知当前端：提示词里同时写了 App 与管理端两套规则，模型需要知道该套用哪一条，
         // 否则管理端问「某机手的任务」时会被误判成 App 端而拒绝（实测踩过）。

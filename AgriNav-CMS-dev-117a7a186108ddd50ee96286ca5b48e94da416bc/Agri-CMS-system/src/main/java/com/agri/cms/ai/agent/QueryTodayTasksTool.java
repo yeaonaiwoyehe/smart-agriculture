@@ -2,6 +2,7 @@ package com.agri.cms.ai.agent;
 
 import com.agri.cms.ai.tool.AgentTool;
 import com.agri.cms.ai.tool.ToolResult;
+import com.agri.cms.ai.tool.AiSideContext;
 import com.agri.cms.common.utils.SecurityUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -101,8 +102,17 @@ public class QueryTodayTasksTool implements AgentTool {
      * 只输出卡片条目，不再附加「今天没有可接的新任务」等说明文字，
      * 让 App 端的回复样式与任务卡片保持一致（编号、名称、地块、面积、单价、金额、截止）。
      */
-    /** 当前调用者是否是管理端视角（管理员 / 公司管理员 / 片区组长） */
+    /**
+     * 当前调用者是否是管理端视角。
+     *
+     * 先看所属端：App 端（ag）一律按机手视角作答，即使登录人是管理员
+     * （管理员拿手机用 App 时看的也是"自己的活"，不该输出管理端口吻）；
+     * 再看角色：管理端里的 admin / company_admin / team_leader 走管理视角。
+     */
     private boolean isManagerView() {
+        if (AiSideContext.APP.equals(AiSideContext.get())) {
+            return false;
+        }
         try {
             Long userId = SecurityUtils.getUserId();
             return SecurityUtils.isAdmin(userId)
