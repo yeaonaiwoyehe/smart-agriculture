@@ -150,17 +150,19 @@ function dashboardGated() {
  * @returns {Promise<{percent: number|null}>}
  */
 async function fetchFarmWorkCompletion() {
-  const [all, deleted, finished] = await Promise.all([
-    listTasks({ pageNum: 1, pageSize: 1 }),
-    listTasks({ status: 2, pageNum: 1, pageSize: 1 }),
-    listTasks({ status: 1, pageNum: 1, pageSize: 1 })
-  ])
-  const total = Number(all?.total)
-  const deletedCount = Number(deleted?.total) || 0
-  const finishedCount = Number(finished?.total) || 0
-  const base = total - deletedCount
-  if (!Number.isFinite(base) || base <= 0) return { percent: null }
-  return { percent: Number(((finishedCount / base) * 100).toFixed(2)) }
+  // 状态取值（与 FarmWorkList 的文案映射一致）：0 可接单 / 1 已下架 / 2 已删除 / 3 已完成。
+  // 注意：后端 Constants.AGRICULTURAL_MACHINERY_FINISHED_STATUS 曾写成 "1"，
+  // 于是大屏完成率实际按"已下架"统计，把 8/10 算成了 2/10。
+  const res = await listTasks({ pageNum: 1, pageSize: 500 })
+  const list = res?.list || []
+  const valid = list.filter((t) => Number(t.status) !== 2)
+  const finished = valid.filter((t) => Number(t.status) === 3)
+  if (!valid.length) return { percent: null, finished: 0, total: 0 }
+  return {
+    percent: Number(((finished.length / valid.length) * 100).toFixed(2)),
+    finished: finished.length,
+    total: valid.length
+  }
 }
 export async function getDashboard() {
   const admin = isAdminUser()
@@ -217,7 +219,13 @@ export async function getDashboard() {
     },
     heat: { points: heatPoints, error: heatRes.error, gated: !admin },
     totalArea: { value: dashboardNumber(areaRes.value?.landArea), error: areaRes.error, gated: !admin },
-    completionRate: { value: dashboardNumber(completionRes.value?.percent), error: completionRes.error, gated: !admin },
+    completionRate: {
+      value: dashboardNumber(completionRes.value?.percent),
+      finished: completionRes.value?.finished ?? null,
+      total: completionRes.value?.total ?? null,
+      error: completionRes.error,
+      gated: !admin
+    },
     activeRate: { value: dashboardNumber(activeRes.value?.percent), error: activeRes.error, gated: !admin },
     // Agent 交互审计记录数（分页 total，不是工具调用次数/tokens）
     agentAudit: { total: dashboardNumber(agentAuditRes.value?.total), error: agentAuditRes.error, gated: !admin }
