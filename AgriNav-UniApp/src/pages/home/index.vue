@@ -14,6 +14,7 @@ import { fetchWorkStats } from '@/api/work'
 import { fetchSettlementList, fetchSettlementSummary } from '@/api/settlement'
 import { fetchPlotById, fetchPlots } from '@/api/user'
 import { useAppStore } from '@/stores/app'
+import { getLiveSource } from '@/config'
 import { useUserStore } from '@/stores/user'
 import { useWorkStore } from '@/stores/work'
 import { formatArea, formatMoney, formatDuration, formatTime } from '@/utils/format'
@@ -228,7 +229,10 @@ async function handleStart() {
 
   showLoading('开工中')
   try {
-    await app.requestGps()
+    // 定位只用于记录开工位置，绝不能卡住开工：H5 会弹权限、被拒或超时都会让按钮一直转圈
+    if (getLiveSource() !== 'route') {
+      await Promise.race([app.requestGps(), new Promise((resolve) => setTimeout(resolve, 3000))])
+    }
     const order = await work.start({
       taskId: task.id,
       farmWorkId: task.farmWorkId,
@@ -236,6 +240,7 @@ async function handleStart() {
       plotName: task.plot.plotName,
       workTypeId: task.workTypeId,
       workTypeName: task.workTypeName,
+      unitPrice: task.unitPrice,
       ...workOptions
     })
     hideLoading()

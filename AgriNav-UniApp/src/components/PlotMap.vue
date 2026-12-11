@@ -35,8 +35,29 @@ const props = withDefaults(
 const instance = getCurrentInstance()
 const canvasId = `plotmap${Math.random().toString(36).slice(2, 9)}`
 const sys = uni.getSystemInfoSync()
-const widthPx = Math.floor((sys.windowWidth * props.widthRpx) / 750)
-const heightPx = Math.floor((sys.windowWidth * props.heightRpx) / 750)
+// 地图/画布尺寸取「实际容器宽度」，不能直接用 windowWidth：
+// 在电脑浏览器（评委演示、F11 全屏、分屏）里 windowWidth 是整屏宽度，
+// 而组件只占中间一列，按整屏宽度画会让多边形和地图瓦片全部跑到可视区右侧之外（表现为一片空白）。
+const sysWidth = Math.floor((sys.windowWidth * props.widthRpx) / 750)
+const boxWidth = ref(0)
+const widthPx = computed(() => boxWidth.value || sysWidth)
+const heightPx = computed(() => Math.max(80, Math.round((widthPx.value * props.heightRpx) / props.widthRpx)))
+
+/** 量一次根容器宽度，并按 widthRpx:heightRpx 的比例换算高度 */
+function measureBox(): Promise<number> {
+  return new Promise((resolve) => {
+    uni
+      .createSelectorQuery()
+      .in(instance?.proxy as any)
+      .select('.plot-map')
+      .boundingClientRect((rect: any) => {
+        const w = Number(rect?.width) || 0
+        if (w > 0) boxWidth.value = Math.round(w)
+        resolve(w)
+      })
+      .exec()
+  })
+}
 
 // ------------------- 模式控制 -------------------
 type MapMode = 'schematic' | 'normal' | 'satellite'
@@ -95,7 +116,7 @@ const mapBoxStyle = computed<any>(() => {
       zIndex: 1000
     }
   }
-  return { width: widthPx + 'px', height: heightPx + 'px' }
+  return { width: widthPx.value + 'px', height: heightPx.value + 'px' }
 })
 
 /** App 端额外需要 display 控制显隐 */
@@ -105,8 +126,8 @@ const appMapBoxStyle = computed<any>(() => {
     return { ...mapBoxStyle.value, display: visible ? 'block' : 'none' }
   }
   return {
-    width: widthPx + 'px',
-    height: heightPx + 'px',
+    width: widthPx.value + 'px',
+    height: heightPx.value + 'px',
     display: visible ? 'block' : 'none',
     position: visible ? 'relative' : 'absolute',
     zIndex: visible ? 1 : -1
@@ -309,16 +330,21 @@ onBeforeUnmount(() => destroyRealMap())
 
 // ------------------- 示意图（Canvas，两端通用） -------------------
 function drawPlaceholder(ctx: any) {
+  const W = widthPx.value
+  const H = heightPx.value
   ctx.setFillStyle('#E9EFEB')
-  ctx.fillRect(0, 0, widthPx, heightPx)
+  ctx.fillRect(0, 0, W, H)
   ctx.setFillStyle('#8B978F')
   ctx.setFontSize(13)
   ctx.setTextAlign('center')
-  ctx.fillText('暂无地块数据', widthPx / 2, heightPx / 2)
+  ctx.fillText('暂无地块数据', W / 2, H / 2)
   ctx.draw()
 }
 
 function draw() {
+  const W = widthPx.value
+  const H = heightPx.value
+  if (!W || !H) return
   const ctx = uni.createCanvasContext(canvasId, instance?.proxy as any)
   const plot = props.plot
   if (!plot || !plot.boundary || plot.boundary.length < 3) {
@@ -341,24 +367,24 @@ function draw() {
   const spanX = Math.max((lngMax - lngMin) * kx, 1e-6)
   const spanY = Math.max(latMax - latMin, 1e-6)
   // 加大 padding，让视野包含更多周围土地，地块框只是中心一部分
-  const padding = Math.round(Math.min(widthPx, heightPx) * 0.24)
-  const scale = Math.min((widthPx - padding * 2) / spanX, (heightPx - padding * 2) / spanY)
+  const padding = Math.round(Math.min(W, H) * 0.24)
+  const scale = Math.max(0.01, Math.min((W - padding * 2) / spanX, (H - padding * 2) / spanY))
 
   const project = (p: MapPoint) => ({
-    x: widthPx / 2 + (p.longitude - lngMid) * kx * scale,
-    y: heightPx / 2 - (p.latitude - latMid) * scale
+    x: W / 2 + (p.longitude - lngMid) * kx * scale,
+    y: H / 2 - (p.latitude - latMid) * scale
   })
 
   ctx.setFillStyle('#F7FAF8')
-  ctx.fillRect(0, 0, widthPx, heightPx)
+  ctx.fillRect(0, 0, W, H)
 
   ctx.setStrokeStyle('#E7EEEA')
   ctx.setLineWidth(1)
   for (let i = 1; i < 4; i += 1) {
-    const y = (heightPx / 4) * i
+    const y = (H / 4) * i
     ctx.beginPath()
     ctx.moveTo(0, y)
-    ctx.lineTo(widthPx, y)
+    ctx.lineTo(W, y)
     ctx.stroke()
   }
 
@@ -438,14 +464,47 @@ watch(currentMode, (v) => {
   // #endif
 })
 
-onMounted(() => {
+// 量到真实容器宽度后尺寸会变一次：必须按新尺寸重画，否则多边形会按旧宽度画偏、被容器裁掉
+watch([widthPx, heightPx], () => {
   if (currentMode.value === 'schematic') {
-    nextTick(() => setTimeout(draw, 200))
+    nextTick(() => setTimeout(draw, 30))
   } else {
     // #ifdef H5
-    nextTick(() => setTimeout(initRealMap, 200))
+    if (aMap) setTimeout(() => { if (aMap) aMap.resize() }, 120)
     // #endif
   }
+})
+
+// 容器宽度变化（窗口缩放、分屏、F11 全屏）后重画：示意图重绘，真实地图 resize
+function onViewportChange() {
+  measureBox().then(() => {
+    if (currentMode.value === 'schematic') setTimeout(draw, 30)
+    // #ifdef H5
+    else if (aMap) setTimeout(() => { if (aMap) aMap.resize() }, 120)
+    // #endif
+  })
+}
+
+onMounted(() => {
+  // 先量容器再画：容器宽度可能是 0（浮层刚展开）或与 windowWidth 不等
+  measureBox().then(() => nextTick(() => setTimeout(() => {
+    if (currentMode.value === 'schematic') {
+      draw()
+    } else {
+      // #ifdef H5
+      initRealMap()
+      // #endif
+    }
+  }, 60)))
+  // #ifdef H5
+  window.addEventListener('resize', onViewportChange)
+  // #endif
+})
+
+onBeforeUnmount(() => {
+  // #ifdef H5
+  window.removeEventListener('resize', onViewportChange)
+  // #endif
 })
 
 defineExpose({ redraw: draw })
