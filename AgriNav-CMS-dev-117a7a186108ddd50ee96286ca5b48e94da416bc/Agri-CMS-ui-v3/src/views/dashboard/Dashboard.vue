@@ -33,11 +33,11 @@
       <StatCard label="农机总数" :value="machineTotalText" unit="台" icon="Van" tone="blue" :foot="machineFoot" />
       <StatCard label="已上架农机" :value="listedText" unit="台" icon="Van" tone="blue"
         foot="上架状态，非实时在线" />
-      <StatCard label="作业完成率" :value="completionText" unit="%" icon="CircleCheck" tone="amber"
+      <StatCard label="农活完成率" :value="completionText" unit="%" icon="CircleCheck" tone="amber"
         :foot="completionFoot" />
       <StatCard label="用户活跃率" :value="activeText" unit="%" icon="DataLine" tone="amber" :foot="activeFoot" />
-      <StatCard label="超时未完成" :value="ops.timeout" unit="单" icon="Warning" tone="red"
-        foot="超过截止时间仍未完成" />
+      <StatCard label="派单完成率" :value="ops.dispatchRate" unit="%" icon="Promotion" tone="blue"
+        foot="派单口径：已完成 / 已派单，与农活完成率分母不同" />
     </div>
 
     <!-- S15.4 队长工作台：全部数据来自后端已按片区过滤的真实接口，逐模块错误隔离 -->
@@ -115,8 +115,40 @@
       </div>
     </div>
 
-    <!-- 地图：team_leader 仅加载片区地块（农机/热力已按角色门禁）；finance 整体隐藏 -->
-    <div class="mt-3" v-if="!financeUser">
+    <!-- 进行中作业 + 地图：一栏看人在干什么，一栏看位置；finance 整体隐藏 -->
+    <div class="mt-3 dash-split" v-if="!financeUser">
+      <PanelCard title="进行中作业" :sub="workingSub" flush>
+        <template #extra>
+          <el-button text size="small" @click="$router.push('/dispatch')">去调度 →</el-button>
+        </template>
+        <div v-if="workingError" class="pad-alert">
+          <el-alert type="warning" :closable="false" show-icon :title="workingError" />
+        </div>
+        <div v-else-if="!workingRows.length" class="pad-empty">
+          <el-empty description="当前没有机手在作业" :image-size="70" />
+        </div>
+        <table v-else class="wk-table">
+          <thead>
+            <tr>
+              <th>机手</th>
+              <th>作业内容</th>
+              <th>农机</th>
+              <th>接单时间</th>
+              <th>截止</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="w in workingRows" :key="w.id">
+              <td class="wk-strong">{{ w.assigneeNick || w.assigneeName || '—' }}</td>
+              <td :title="w.farmWorkName">{{ w.farmWorkName || '—' }}</td>
+              <td>{{ w.machineName || '—' }}</td>
+              <td class="wk-mono">{{ (w.acceptTime || '').slice(5, 16) || '—' }}</td>
+              <td class="wk-mono">{{ (w.deadline || '').slice(5, 10) || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </PanelCard>
+
       <PanelCard title="地图化作业分布" :sub="mapSub" flush>
         <template #extra>
           <el-button text size="small" @click="$router.push('/monitor')">实时监控 →</el-button>
@@ -128,10 +160,10 @@
             </ul>
           </el-alert>
         </div>
-        <FarmMap :lands="lands" :machines="machines" :heat="heatPoints" :height="360"
+        <FarmMap :lands="lands" :machines="machines" :heat="heatPoints" :height="300"
           @select-land="goLand" @select-machine="goMachine" />
         <div v-if="!mapErrors.length && !lands.length && !machines.length && !heatPoints.length" class="pad-empty">
-          <el-empty description="暂无地块、农机或热力数据" />
+          <el-empty description="暂无地块、农机或热力数据" :image-size="70" />
         </div>
       </PanelCard>
     </div>
@@ -145,7 +177,7 @@ import { useRouter } from 'vue-router'
 import { MagicStick, Refresh, Promotion, Tickets, TrendCharts, ChatDotRound, View, Warning, Document } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
-import { getDashboard, getLeaderDashboard, getDispatchStats, listAgentAlerts, listReviewRequests } from '@/services/api'
+import { getDashboard, getLeaderDashboard, getDispatchStats, listAgentAlerts, listReviewRequests, listDispatches, getReport } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -259,7 +291,7 @@ const completionText = computed(() => {
 const completionFoot = computed(() => {
   if (data.value?.completionRate?.error) return data.value.completionRate.error.message
   if (data.value?.completionRate?.value === null) return '暂无数据'
-  return '实时：已完成 / 全部（不含已删除）'
+  return dayOverDayText.value ? '实时口径 · ' + dayOverDayText.value : '实时：已完成 / 全部（不含已删除）'
 })
 
 const activeText = computed(() => {
@@ -311,7 +343,7 @@ const mapSub = computed(() => {
 })
 
 /* ---- 今日运营条：管理者视角看"团队现在卡在哪"，不是"我有什么待办" ---- */
-const ops = ref({ dispatched: '—', working: '—', timeout: '—', alertPending: '—', reviewPending: '—' })
+const ops = ref({ dispatched: '—', working: '—', timeout: '—', alertPending: '—', reviewPending: '—', dispatchRate: '—' })
 const opsLoading = ref(false)
 
 async function loadOps() {
@@ -338,7 +370,10 @@ async function loadOps() {
     working: dispatch ? String(dispatch.accepted ?? 0) : '—',
     timeout: dispatch ? String(dispatch.timeout ?? 0) : '—',
     alertPending: alerts ? String(alerts.total ?? 0) : '—',
-    reviewPending: String(pendingReviews)
+    reviewPending: String(pendingReviews),
+    dispatchRate: dispatch && dispatch.completionRate !== null && dispatch.completionRate !== undefined
+      ? Number(dispatch.completionRate).toFixed(1)
+      : '—'
   }
   opsLoading.value = false
 }
@@ -350,6 +385,54 @@ const opsItems = computed(() => [
   { key: 'alertPending', label: '待处理异常', value: ops.value.alertPending, unit: '条', tone: 'red', path: '/monitor', hint: '机手上报的异常还没处置' },
   { key: 'review', label: '待复核', value: ops.value.reviewPending, unit: '单', tone: 'blue', path: '/workorders', hint: '面积/轨迹争议等复核申请' }
 ])
+/* ---- 进行中作业（派单 status=ACCEPTED）：老板视角看"谁在干活" ---- */
+const workingRows = ref([])
+const workingError = ref('')
+const workingSub = computed(() => {
+  if (workingError.value) return '接口不可用'
+  if (!workingRows.value.length) return '暂无作业中的派单'
+  return `共 ${workingRows.value.length} 单进行中`
+})
+
+async function loadWorking() {
+  if (!adminAll.value) return
+  try {
+    const res = await listDispatches({ status: 'ACCEPTED', pageNum: 1, pageSize: 5 })
+    workingRows.value = res.list || []
+    workingError.value = ''
+  } catch (e) {
+    workingRows.value = []
+    workingError.value = '进行中作业加载失败：' + (e?.message || '接口不可用')
+  }
+}
+
+/* ---- 环比：用报表 7 日趋势的最后两天算"较昨日" ---- */
+const reportTrend = ref(null)
+async function loadReportTrend() {
+  if (!adminAll.value) return
+  try {
+    const rep = await getReport('week')
+    reportTrend.value = rep?.trend7 || null
+  } catch (e) {
+    reportTrend.value = null
+  }
+}
+const dayOverDay = computed(() => {
+  const t = reportTrend.value
+  if (!t?.area?.length || t.area.length < 2) return null
+  const n = t.area.length
+  const today = Number(t.area[n - 1]) || 0
+  const yesterday = Number(t.area[n - 2]) || 0
+  if (yesterday <= 0) return { today, yesterday, pct: null }
+  return { today, yesterday, pct: ((today - yesterday) / yesterday) * 100 }
+})
+const dayOverDayText = computed(() => {
+  const d = dayOverDay.value
+  if (!d) return ''
+  if (d.pct === null) return d.today > 0 ? `今日 ${d.today.toFixed(1)} 亩，昨日无作业` : ''
+  const sign = d.pct >= 0 ? '+' : ''
+  return `今日 ${d.today.toFixed(1)} 亩，较昨日 ${sign}${d.pct.toFixed(0)}%`
+})
 async function load() {
   // S14.53C-6B / S15.4：finance 及未识别角色不发起任何 Dashboard 数据请求（api.js 层已同步门禁）。
   // team_leader 走 getLeaderDashboard（真实片区接口聚合），admin 走原 getDashboard（全局指标）。
@@ -367,8 +450,10 @@ async function load() {
       }
     } else {
       data.value = await getDashboard()
-      // 与主体数据并行拉取今日运营指标
+      // 与主体数据并行拉取今日运营指标、进行中作业与环比
       loadOps()
+      loadWorking()
+      loadReportTrend()
     }
   } catch (err) {
     fatalError.value = '运营数据加载失败，请稍后重试。'
@@ -388,6 +473,43 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* 进行中作业 + 地图 两栏 */
+.dash-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 1200px) {
+  .dash-split { grid-template-columns: 1fr; }
+}
+.wk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.wk-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-3);
+  font-size: 11px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  white-space: nowrap;
+}
+.wk-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-table tr:hover td { background: #f7fbf9; }
+.wk-strong { color: var(--text-1); font-weight: 600; }
+.wk-mono { font-variant-numeric: tabular-nums; }
 /* 今日运营条 */
 .ops-strip {
   display: grid;
