@@ -8,6 +8,7 @@
         <div class="seg">
           <button v-for="t in timeOptions" :key="t.value" :class="{ active: !filters.range && timeDim === t.value }" @click="selectPreset(t.value)">{{ t.label }}</button>
         </div>
+        <el-button :icon="MagicStick" @click="openAiAnalysis">AI 分析</el-button>
         <el-button v-if="canLoadReport" type="primary" :icon="Download" :disabled="loading || !report.hasData" @click="exportCsv">导出报表</el-button>
       </template>
     </PageHeader>
@@ -315,6 +316,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useAppStore } from '@/stores/app'
 import { Download, MagicStick, Refresh } from '@element-plus/icons-vue'
 import {
   getReport, getRegionStats, getProvinceDetailed, classifyApiError,
@@ -328,6 +330,7 @@ import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import ChartPanel from '@/components/ChartPanel.vue'
 
+const store = useAppStore()
 const loading = ref(false)
 
 /* 报表数据范围标志（与 api.js getReport 门禁口径一致，双层防御）。
@@ -711,6 +714,10 @@ function resetFilters() {
   selectPreset('week')
   filters.dimension = '片区'
   opPage.value = 1
+}
+/** 唤起右下角悬浮助手并指定 MA-04（数据分析），自动带上"当前页面：统计报表" */
+function openAiAnalysis() {
+  store.openAssistant('MA-04')
 }
 function onOpSort({ prop, order }) {
   opSort.prop = prop || 'area'
