@@ -5,6 +5,7 @@
       desc="智能体调用审计查看"
     >
       <template #actions>
+        <el-button :icon="Download" :disabled="!list.length" @click="exportCsv">导出当前页</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
       </template>
     </PageHeader>
@@ -103,6 +104,30 @@
       </div>
     </PanelCard>
 
+    <!-- 意图分布 + 需要关注的问题：把审计日志变成可读的质量视图 -->
+    <div class="grid mt-3 agent-insight" v-if="canUseMonitor && list.length">
+      <PanelCard title="意图分布" sub="当前页 · 按识别出的意图聚合">
+        <div v-if="!intentStats.length" class="hint-line">当前页没有记录到意图（旧数据未落库）</div>
+        <div v-else class="intent-list">
+          <div v-for="item in intentStats" :key="item.intent" class="intent-row">
+            <span class="intent-name">{{ item.intent }}</span>
+            <span class="intent-bar"><i :style="{ width: (item.count / list.length) * 100 + '%' }" /></span>
+            <span class="intent-count">{{ item.count }}</span>
+          </div>
+        </div>
+      </PanelCard>
+
+      <PanelCard title="需要关注" sub="失败 / 待补参数 / 未调用工具">
+        <div v-if="!problemRows.length" class="hint-line">当前页没有异常记录</div>
+        <div v-else class="problem-list">
+          <div v-for="row in problemRows" :key="row.id" class="problem-row" @click="openDetail(row)">
+            <span class="problem-time mono">{{ (row.createTime || '').slice(11, 16) }}</span>
+            <span class="problem-q">{{ row.question || '（无问题）' }}</span>
+            <span class="problem-why">{{ row.status === 'FAILED' ? '失败' : row.status === 'NEED_PARAMS' ? '缺参数' : '未调工具' }}</span>
+          </div>
+        </div>
+      </PanelCard>
+    </div>
     <!-- S14.53C-7B：非 admin 不挂载告警面板，避免子组件 onMounted 独立请求 /agent/alert 绕过页面门禁 -->
     <AgentAlertPanel v-if="canUseMonitor" />
 
@@ -135,7 +160,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Refresh, Search } from '@element-plus/icons-vue'
+import { Download, Refresh, Search } from '@element-plus/icons-vue'
 import { listAgentAuditLogs, getAgentAuditLogDetail } from '@/services/api'
 import { isAdminUser } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
@@ -238,6 +263,51 @@ const avgCostText = computed(() => {
   return String(Math.round(values.reduce((sum, value) => sum + value, 0) / values.length))
 })
 
+/* ---- 意图分布（当前页）：让"哪些意图最常被调用"一眼可见 ---- */
+const intentStats = computed(() => {
+  const map = new Map()
+  for (const row of list.value) {
+    const key = row.intent || '未记录'
+    map.set(key, (map.get(key) || 0) + 1)
+  }
+  return [...map.entries()]
+    .map(([intent, count]) => ({ intent, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 6)
+})
+
+/* ---- 需要关注的问题：失败 / 模型没调工具 / 待补充参数 ---- */
+const problemRows = computed(() =>
+  list.value
+    .filter((row) => row.status === 'FAILED' || row.status === 'NEED_PARAMS' || !row.toolName)
+    .slice(0, 5)
+)
+
+/** 导出当前页为 CSV（带 BOM，Excel 打开不乱码） */
+function exportCsv() {
+  if (!list.value.length) return
+  const header = ['时间', '用户', '端', '智能体意图', '用户问题', '工具', '状态', '耗时(ms)', '回执号']
+  const lines = list.value.map((row) => [
+    row.createTime || '',
+    row.user || '',
+    sideText(row.side),
+    row.intent || '',
+    (row.question || '').replace(/[\r\n]+/g, ' '),
+    row.toolName || '',
+    row.statusLabel || row.status || '',
+    row.costMs === null || row.costMs === undefined ? '' : row.costMs,
+    row.receiptNo || ''
+  ])
+  const escape = (v) => `"${String(v).replace(/"/g, '""')}"`
+  const csv = [header.map(escape).join(','), ...lines.map((r) => r.map(escape).join(','))].join('\r\n')
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `agent-audit-${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
 async function openDetail(row) {
   if (!canUseMonitor || !row?.id) return
   detailId.value = row.id
@@ -261,6 +331,29 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* 意图分布 / 需要关注 */
+.agent-insight {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: start;
+}
+@media (max-width: 1200px) {
+  .agent-insight { grid-template-columns: 1fr; }
+}
+.intent-list { display: flex; flex-direction: column; gap: 8px; }
+.intent-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.intent-name { width: 150px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.intent-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.intent-bar i { display: block; height: 100%; background: var(--brand-600); border-radius: 3px; }
+.intent-count { width: 26px; text-align: right; color: var(--text-1); font-variant-numeric: tabular-nums; }
+.problem-list { display: flex; flex-direction: column; gap: 6px; }
+.problem-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border-radius: 7px; cursor: pointer; border: 1px solid transparent;
+}
+.problem-row:hover { background: #f7fbf9; border-color: var(--border); }
+.problem-time { font-size: 11px; color: var(--text-3); }
+.problem-q { flex: 1; font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.problem-why { font-size: 11px; color: #b45309; background: #fef3c7; border-radius: 5px; padding: 1px 6px; }
 .stat-grid { grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
 .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 .state-block { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: 8px 0; }
