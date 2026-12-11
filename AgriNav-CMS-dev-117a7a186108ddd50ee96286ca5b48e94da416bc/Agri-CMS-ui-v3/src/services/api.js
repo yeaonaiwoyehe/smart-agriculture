@@ -140,6 +140,28 @@ function dashboardGated() {
   return { gated: true, value: null }
 }
 
+/**
+ * 实时计算农活完成率：已完成 / 全部（不含逻辑删除）。
+ *
+ * 后端 /screen/getFinishedFarmWorkPercentage 读的是 Redis 日更缓存，
+ * 数据一改首页就是旧值（实测页面 22.2%，实际 20.0%），因此改为前端按列表 total 现算。
+ * 只用 pageSize=1 取 total，不拉明细。
+ *
+ * @returns {Promise<{percent: number|null}>}
+ */
+async function fetchFarmWorkCompletion() {
+  const [all, deleted, finished] = await Promise.all([
+    listTasks({ pageNum: 1, pageSize: 1 }),
+    listTasks({ status: 2, pageNum: 1, pageSize: 1 }),
+    listTasks({ status: 1, pageNum: 1, pageSize: 1 })
+  ])
+  const total = Number(all?.total)
+  const deletedCount = Number(deleted?.total) || 0
+  const finishedCount = Number(finished?.total) || 0
+  const base = total - deletedCount
+  if (!Number.isFinite(base) || base <= 0) return { percent: null }
+  return { percent: Number(((finishedCount / base) * 100).toFixed(2)) }
+}
 export async function getDashboard() {
   const admin = isAdminUser()
   const tlOnly = !admin && isTeamLeader()
@@ -150,7 +172,8 @@ export async function getDashboard() {
     admin ? dashboardCall(() => listMachines()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteLandHeatmap()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteScreen.totalArea()) : Promise.resolve(dashboardGated()),
-    admin ? dashboardCall(() => remote.remoteScreen.farmWork()) : Promise.resolve(dashboardGated()),
+    // 完成率改为实时统计（原 /screen 接口读 Redis 日更缓存，数据变化后页面上是旧值）
+    admin ? dashboardCall(() => fetchFarmWorkCompletion()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteScreen.activeUser()) : Promise.resolve(dashboardGated()),
     // 仅取真实分页总数，pageSize=1 避免拉取无用明细；total 为后端 TableDataInfo 原值
     admin ? dashboardCall(() => listAgentAuditLogs({ pageNum: 1, pageSize: 1 })) : Promise.resolve(dashboardGated())

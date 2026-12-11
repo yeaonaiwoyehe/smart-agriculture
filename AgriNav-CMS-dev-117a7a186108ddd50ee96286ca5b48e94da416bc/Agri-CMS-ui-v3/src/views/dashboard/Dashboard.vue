@@ -259,7 +259,7 @@ const completionText = computed(() => {
 const completionFoot = computed(() => {
   if (data.value?.completionRate?.error) return data.value.completionRate.error.message
   if (data.value?.completionRate?.value === null) return '暂无数据'
-  return '全量农活完成率'
+  return '实时：已完成 / 全部（不含已删除）'
 })
 
 const activeText = computed(() => {
