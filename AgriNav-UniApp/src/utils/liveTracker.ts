@@ -37,8 +37,8 @@ const FLUSH_SIZE = 1
 const MAX_BATCH = 100
 /** 本地队列上限 */
 const MAX_QUEUE = 300
-/** 路线模式的默认行进速度（米/秒）：12.6 km/h，压在 20 km/h 超速阈值下 */
-const ROUTE_SPEED_MPS = 3.5
+/** 路线模式的默认行进速度（米/秒）：18 km/h，仍压在 20 km/h 超速阈值下，演示时看得出机车在走 */
+const ROUTE_SPEED_MPS = 5
 
 type Point = { longitude: number; latitude: number; time: number }
 

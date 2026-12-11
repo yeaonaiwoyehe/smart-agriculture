@@ -476,7 +476,7 @@ function openSync() {
             :trajectory="work.current.trajectory"
             :executed="work.current.trajectory"
             :width-rpx="614"
-            :height-rpx="232"
+            :height-rpx="154"
             :legend="false"
           />
         </view>
@@ -512,7 +512,7 @@ function openSync() {
           <PlotMap
             :plot="currentPlot || currentTask.plot"
             :width-rpx="614"
-            :height-rpx="232"
+            :height-rpx="154"
             :legend="false"
           />
         </view>

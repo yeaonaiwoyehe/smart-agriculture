@@ -29,7 +29,7 @@ const props = withDefaults(
     /** 是否允许用户在 UI 上切换模式 */
     switchable?: boolean
   }>(),
-  { heightRpx: 420, widthRpx: 686, trajectory: () => [], executed: () => [], current: null, legend: true, mode: 'schematic', switchable: true }
+  { heightRpx: 420, widthRpx: 686, trajectory: () => [], executed: () => [], current: null, legend: true, mode: 'satellite', switchable: true }
 )
 
 const instance = getCurrentInstance()
@@ -184,6 +184,75 @@ let aPolyExecuted: any = null
 let aPolyTrack: any = null
 let aMarkers: any[] = []
 
+let aNameMarker: any = null
+let aCurMarker: any = null
+
+/** 轨迹点到达后只更新图元路径，不重建地图（重建会丢掉视野与交互状态） */
+function syncOverlays() {
+  if (!aMap) return
+  const toPath = (arr: any[]) => arr.map((p) => [p.longitude, p.latitude])
+
+  const exe = gcjExecuted.value
+  if (exe.length > 1) {
+    if (!aPolyExecuted) {
+      aPolyExecuted = new window.AMap.Polyline({
+        path: toPath(exe),
+        strokeColor: '#14513d',
+        strokeWeight: 5,
+        strokeLinecap: 'round',
+        zIndex: 60
+      })
+      aPolyExecuted.setMap(aMap)
+    } else {
+      aPolyExecuted.setPath(toPath(exe))
+    }
+  }
+
+  const trk = gcjTrajectory.value
+  if (trk.length > 1) {
+    if (!aPolyTrack) {
+      aPolyTrack = new window.AMap.Polyline({
+        path: toPath(trk),
+        strokeColor: '#F0A63A',
+        strokeWeight: 3,
+        strokeStyle: 'dashed',
+        zIndex: 55
+      })
+      aPolyTrack.setMap(aMap)
+    } else {
+      aPolyTrack.setPath(toPath(trk))
+    }
+  }
+
+  const b = gcjBoundary.value
+  if (b.length && !aNameMarker) {
+    aNameMarker = new window.AMap.Marker({
+      position: [b[0].longitude, b[0].latitude],
+      content: `<div style="padding:4px 10px;background:rgba(28,106,79,0.92);color:#fff;border-radius:12px;font-size:12px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.18);">${props.plot?.plotName || '地块'}</div>`,
+      offset: new window.AMap.Pixel(-40, -12),
+      anchor: 'bottom-center',
+      zIndex: 80
+    })
+    aNameMarker.setMap(aMap)
+  }
+
+  const cur = gcjCurrent.value
+  if (cur) {
+    if (!aCurMarker) {
+      aCurMarker = new window.AMap.Marker({
+        position: [cur.longitude, cur.latitude],
+        anchor: 'center',
+        content:
+          '<div style="width:34px;height:34px;border-radius:50%;background:#1C6A4F;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;font-size:18px;line-height:1;">🚜</div>',
+        zIndex: 90
+      })
+      aCurMarker.setMap(aMap)
+    } else {
+      aCurMarker.setPosition([cur.longitude, cur.latitude])
+    }
+  }
+}
+
 function destroyRealMap() {
   if (aMap) {
     try { aMap.destroy() } catch {}
@@ -193,6 +262,8 @@ function destroyRealMap() {
   aPolyExecuted = null
   aPolyTrack = null
   aMarkers = []
+  aNameMarker = null
+  aCurMarker = null
 }
 
 function initRealMap() {
@@ -215,8 +286,7 @@ function initRealMap() {
   const opts: any = {
     zoom: 17,
     center: center ? [center.longitude, center.latitude] : [114.807, 38.007],
-    viewMode: '3D',
-    pitch: 35
+    viewMode: '2D'
   }
   if (currentMode.value === 'satellite') {
     // 卫星影像：卫星图层作为唯一底图，并关掉矢量要素
@@ -233,58 +303,46 @@ function initRealMap() {
     strokeWeight: 3.5,
     strokeStyle: 'solid',
     fillColor: '#C8F45A',
-    fillOpacity: 0.35,
+    fillOpacity: currentMode.value === 'satellite' ? 0.16 : 0.3,
     zIndex: 50
   })
   aPolygon.setMap(aMap)
 
-  if (gcjExecuted.value.length > 1) {
-    aPolyExecuted = new window.AMap.Polyline({
-      path: gcjExecuted.value.map((p) => [p.longitude, p.latitude]),
-      strokeColor: '#14513d',
-      strokeWeight: 5,
-      strokeLinecap: 'round',
-      zIndex: 60
-    })
-    aPolyExecuted.setMap(aMap)
-  }
+  syncOverlays()
 
-  if (gcjTrajectory.value.length > 1) {
-    aPolyTrack = new window.AMap.Polyline({
-      path: gcjTrajectory.value.map((p) => [p.longitude, p.latitude]),
-      strokeColor: '#F0A63A',
-      strokeWeight: 3,
-      strokeStyle: 'dashed',
-      zIndex: 55
-    })
-    aPolyTrack.setMap(aMap)
+  if (aPolygon) {
+    // 自己算中心与层级，避免 setFitView 依据内部尺寸算错导致地块跑偏/被裁
+    const fitH5 = () => {
+      try {
+        const box = document.getElementById(mapContainerId)
+        if (box) {
+          box.style.width = widthPx.value + 'px'
+          box.style.height = heightPx.value + 'px'
+        }
+        aMap.resize()
+        const lngs = gcjBoundary.value.map((p) => p.longitude)
+        const lats = gcjBoundary.value.map((p) => p.latitude)
+        const minLng = Math.min(...lngs)
+        const maxLng = Math.max(...lngs)
+        const minLat = Math.min(...lats)
+        const maxLat = Math.max(...lats)
+        const midLat = (minLat + maxLat) / 2
+        const wM = (maxLng - minLng) * 111320 * Math.cos((midLat * Math.PI) / 180)
+        const hM = (maxLat - minLat) * 110540
+        const px = Math.max(60, widthPx.value * 0.88)
+        const py = Math.max(60, heightPx.value * 0.88)
+        const z = Math.min(
+          Math.log2((156543.03392 * Math.cos((midLat * Math.PI) / 180) * px) / Math.max(1, wM)),
+          Math.log2((156543.03392 * Math.cos((midLat * Math.PI) / 180) * py) / Math.max(1, hM)),
+          17
+        )
+        aMap.setZoomAndCenter(z, [(minLng + maxLng) / 2, midLat], false, 0)
+      } catch (e) {}
+    }
+    fitH5()
+    setTimeout(fitH5, 260)
+    setTimeout(fitH5, 900)
   }
-
-  if (gcjBoundary.value.length) {
-    const first = gcjBoundary.value[0]
-    const nameMarker = new window.AMap.Marker({
-      position: [first.longitude, first.latitude],
-      content: `<div style="padding:4px 10px;background:rgba(28,106,79,0.92);color:#fff;border-radius:12px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,0.18);">${props.plot?.plotName || '地块'}</div>`,
-      offset: new window.AMap.Pixel(-40, -12),
-      anchor: 'bottom-center',
-      zIndex: 80
-    })
-    nameMarker.setMap(aMap)
-    aMarkers.push(nameMarker)
-  }
-
-  if (gcjCurrent.value) {
-    const curMarker = new window.AMap.Marker({
-      position: [gcjCurrent.value.longitude, gcjCurrent.value.latitude],
-      icon: 'https://webapi.amap.com/theme/v1.3/markers/n/mark_r.png',
-      anchor: 'bottom-center',
-      zIndex: 90
-    })
-    curMarker.setMap(aMap)
-    aMarkers.push(curMarker)
-  }
-
-  if (aPolygon) aMap.setFitView([aPolygon], false, [140, 140, 140, 140])
 }
 // #endif
 
@@ -465,6 +523,16 @@ watch(currentMode, (v) => {
 })
 
 // 量到真实容器宽度后尺寸会变一次：必须按新尺寸重画，否则多边形会按旧宽度画偏、被容器裁掉
+// 新轨迹点到达：只更新折线与机车标记，保持当前视野
+watch(
+  [gcjTrajectory, gcjExecuted, gcjCurrent],
+  () => {
+    // #ifdef H5
+    syncOverlays()
+    // #endif
+  },
+  { deep: true }
+)
 watch([widthPx, heightPx], () => {
   if (currentMode.value === 'schematic') {
     nextTick(() => setTimeout(draw, 30))
@@ -514,6 +582,7 @@ defineExpose({ redraw: draw })
 <script module="amapRender" lang="renderjs">
 let aMap = null
 let aMapType = null
+let fitted = false
 let aOverlays = []
 let loading = false
 let lastTick = null
@@ -575,8 +644,7 @@ function render(data, retry) {
     const opts = {
       zoom: 17,
       center: c ? [c.longitude, c.latitude] : [114.807, 38.007],
-      viewMode: '3D',
-      pitch: 35
+      viewMode: '2D'
     }
     if (data.mapType === 'satellite') {
       // 卫星影像：卫星图层作为唯一底图，并关掉矢量要素
@@ -596,7 +664,7 @@ function render(data, retry) {
     const polygon = new AMap.Polygon({
       path: data.boundary.map(p => [p.longitude, p.latitude]),
       strokeColor: '#1C6A4F', strokeWeight: 3.5, strokeStyle: 'solid',
-      fillColor: '#C8F45A', fillOpacity: 0.35, zIndex: 50
+      fillColor: '#C8F45A', fillOpacity: data.mapType === 'satellite' ? 0.16 : 0.3, zIndex: 50
     })
     polygon.setMap(aMap)
     aOverlays.push(polygon)
@@ -604,13 +672,41 @@ function render(data, retry) {
     const first = data.boundary[0]
     const marker = new AMap.Marker({
       position: [first.longitude, first.latitude],
-      content: `<div style="padding:4px 10px;background:rgba(28,106,79,0.92);color:#fff;border-radius:12px;font-size:12px;">${data.plotName}</div>`,
+      content: `<div style="padding:4px 10px;background:rgba(28,106,79,0.92);color:#fff;border-radius:12px;font-size:12px;white-space:nowrap;">${data.plotName}</div>`,
       offset: new AMap.Pixel(-40, -12), anchor: 'bottom-center', zIndex: 80
     })
     marker.setMap(aMap)
     aOverlays.push(marker)
 
-    aMap.setFitView([polygon], false, [140, 140, 140, 140])
+    // 只在地图首次成型时定位一次，后续补点不再重置视野
+    if (!fitted) {
+      const fitApp = () => {
+        try {
+          aMap.resize()
+          const lngs = data.boundary.map((p) => p.longitude)
+          const lats = data.boundary.map((p) => p.latitude)
+          const minLng = Math.min(...lngs)
+          const maxLng = Math.max(...lngs)
+          const minLat = Math.min(...lats)
+          const maxLat = Math.max(...lats)
+          const midLat = (minLat + maxLat) / 2
+          const cos = Math.cos((midLat * Math.PI) / 180)
+          const wM = (maxLng - minLng) * 111320 * cos
+          const hM = (maxLat - minLat) * 110540
+          const px = Math.max(60, el.offsetWidth * 0.88)
+          const py = Math.max(60, el.offsetHeight * 0.88)
+          const z = Math.min(
+            Math.log2((156543.03392 * cos * px) / Math.max(1, wM)),
+            Math.log2((156543.03392 * cos * py) / Math.max(1, hM)),
+            17
+          )
+          aMap.setZoomAndCenter(z, [(minLng + maxLng) / 2, midLat], false, 0)
+          fitted = true
+        } catch (e) {}
+      }
+      fitApp()
+      setTimeout(fitApp, 250)
+    }
   }
 
   if (data.executed && data.executed.length > 1) {
@@ -632,8 +728,10 @@ function render(data, retry) {
   if (data.current) {
     const m = new AMap.Marker({
       position: [data.current.longitude, data.current.latitude],
-      icon: 'https://webapi.amap.com/theme/v1.3/markers/n/mark_r.png',
-      anchor: 'bottom-center', zIndex: 90
+      anchor: 'center',
+      content:
+        '<div style="width:34px;height:34px;border-radius:50%;background:#1C6A4F;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;font-size:18px;line-height:1;">🚜</div>',
+      zIndex: 90
     })
     m.setMap(aMap); aOverlays.push(m)
   }
@@ -747,7 +845,7 @@ export default {
 
     <view v-if="legend" class="plot-map__legend">
       <view class="legend-item"><view class="legend-dot legend-dot--plot" />地块边界</view>
-      <view class="legend-item"><view class="legend-dot legend-dot--track" />演示轨迹</view>
+      <view class="legend-item"><view class="legend-dot legend-dot--track" />作业轨迹</view>
       <view class="legend-item"><view class="legend-dot legend-dot--done" />已作业</view>
       <text class="legend-note">{{ currentMode === 'satellite' ? '卫星影像（高德）' : currentMode === 'normal' ? '普通地图（高德）' : '本地示意图' }}</text>
     </view>

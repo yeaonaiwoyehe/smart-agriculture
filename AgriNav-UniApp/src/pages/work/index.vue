@@ -68,14 +68,9 @@ const receptionStatus = computed(() => {
   return pointCount.value ? '已收到轨迹' : '等待终端上报'
 })
 
-// 定位状态：按当前来源口径显示，作业中读上报结果
+// 定位状态：只写来源口径，不再混上报点数
 function gpsStatusText(): string {
-  if (getLiveSource() === 'route') {
-    if (liveReporter.running) {
-      return `按地块作业路径 · 已推 ${liveReporter.acceptedPoints} 点`
-    }
-    return '按地块作业路径'
-  }
+  if (getLiveSource() === 'route') return '按地块作业路径'
   return app.gpsLabel
 }
 
@@ -429,17 +424,19 @@ function openResultDetail() {
           </view>
           <view class="info-row">
             <text>轨迹采集</text>
-            <text>{{ paused ? '待核算' : '作业中' }} · {{ pointCount }} 点</text>
+            <text>{{ app.mockEnabled ? `演示数据 · ${pointCount} 点` : `平台已存 · ${pointCount} 点` }}</text>
           </view>
           <view class="info-row">
             <text>{{ app.mockEnabled ? '数据上传' : '轨迹接收' }}</text>
-            <text :style="{ color: order.pendingPoints ? '#b8730a' : '#16794a' }">
-              {{ app.mockEnabled ? (order.pendingPoints ? `${order.pendingPoints} 条待上传` : '已同步') : receptionStatus }}
+            <text :style="{ color: liveReporter.pendingPoints || order.pendingPoints ? '#b8730a' : '#16794a' }">
+              {{
+                app.mockEnabled
+                  ? order.pendingPoints
+                    ? `${order.pendingPoints} 条待上传`
+                    : '已同步'
+                  : `本机已推 ${liveReporter.acceptedPoints} 点 · ${liveReporter.pendingPoints} 点待传`
+              }}
             </text>
-          </view>
-          <view class="info-row">
-            <text>数据来源</text>
-            <text>{{ app.mockEnabled ? '演示轨迹' : '定位上报' }}</text>
           </view>
           <view class="info-row">
             <text>作业数据归属</text>
