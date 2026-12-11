@@ -31,8 +31,8 @@ export const liveReporter = reactive({
 
 /** 取定位间隔：5 秒一个点，平台把 20 秒无点判为离线 */
 const SAMPLE_INTERVAL_MS = 5000
-/** 攒够多少点发一次（通常 1 个周期 1 个点，攒 3 个发一次即可） */
-const FLUSH_SIZE = 3
+/** 攒够多少点发一次：1 = 采到立刻发，平台的 5 秒实时面板才不会滞后 10 秒以上 */
+const FLUSH_SIZE = 1
 /** 单次最多上报点数，与后端 MAX_REPORT_POINTS 对齐 */
 const MAX_BATCH = 100
 /** 本地队列上限 */
@@ -50,6 +50,10 @@ let sampling = false
 /** 路线模式：预生成的作业点序列与当前下标；为空表示走设备定位 */
 let route: LatLngPoint[] = []
 let routeCursor = 0
+/** 上一个路线采样点的时间戳，用于后台节流后补点 */
+let lastStamp = 0
+/** 单次最多补多少点（后台标签最多压到 1 分钟一次，12 点足够覆盖） */
+const MAX_CATCHUP_STEPS = 12
 
 function pushPoint(point: Point) {
   queue.push(point)
@@ -61,13 +65,27 @@ function sampleOnce() {
   if (sampling) return
   // 路线模式：按预生成作业点依次推进，点时间取当前时间戳，与设备采集同格式
   if (route.length) {
-    if (routeCursor >= route.length) {
-      // 走完一遍后原路折返（不跳回起点）：轨迹连续、不产生跳点，覆盖面积也不再增加
-      route = route.slice().reverse()
-      routeCursor = 1
+    // 浏览器后台标签会把定时器压到 1 分钟一次，切回来时必须补点：
+    // 按「距上一点过去了几个采样周期」一次推进同样数量的点（时间戳按间隔回填），
+    // 否则演示时切到后台再切回来，大屏上会看到数据长时间停住。
+    const now = Date.now()
+    const elapsed = lastStamp ? now - lastStamp : SAMPLE_INTERVAL_MS
+    const steps = Math.min(MAX_CATCHUP_STEPS, Math.max(1, Math.round(elapsed / SAMPLE_INTERVAL_MS)))
+    for (let i = steps; i >= 1; i -= 1) {
+      if (routeCursor >= route.length) {
+        // 走完一遍后原路折返（不跳回起点）：轨迹连续、不产生跳点，覆盖面积也不再增加
+        route = route.slice().reverse()
+        routeCursor = 1
+      }
+      const next = route[routeCursor++]
+      pushPoint({
+        longitude: next.longitude,
+        latitude: next.latitude,
+        time: now - (i - 1) * SAMPLE_INTERVAL_MS
+      })
     }
-    const next = route[routeCursor++]
-    pushPoint({ longitude: next.longitude, latitude: next.latitude, time: Date.now() })
+    lastStamp = now
+    if (queue.length) void flush()
     return
   }
   sampling = true
@@ -139,11 +157,23 @@ export function startLiveReporting(orderId: string, options: LiveStartOptions = 
   }
   liveReporter.orderId = orderId
   liveReporter.running = true
+  lastStamp = 0
   sampleOnce()
   sampleTimer = setInterval(sampleOnce, SAMPLE_INTERVAL_MS)
   flushTimer = setInterval(() => {
     if (queue.length >= FLUSH_SIZE || queue.length >= MAX_BATCH) void flush()
   }, SAMPLE_INTERVAL_MS)
+  // 切回前台立即补点：后台标签的定时器会被浏览器压到每分钟一次
+  // #ifdef H5
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisible)
+  }
+  // #endif
+}
+
+function onVisible() {
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
+  if (liveReporter.running) sampleOnce()
 }
 
 /** 停止上报（作业结束、单号变化或退出真实模式时调用），保留统计值供页面展示 */
@@ -154,6 +184,12 @@ export function stopLiveReporting() {
   flushTimer = null
   route = []
   routeCursor = 0
+  lastStamp = 0
+  // #ifdef H5
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisible)
+  }
+  // #endif
   // 停止前把剩余点尽力发一次，失败就留在队列里等下次开工
   if (liveReporter.orderId && queue.length) void flush()
   liveReporter.running = false

@@ -556,6 +556,8 @@ export interface StartWorkInput {
   widthCm?: number
   /** 农户/终端上报的作业面积（亩，可选，用于和 GPS 实际面积核算差异率） */
   reportedAreaMu?: number
+  /** 派单单价（元/亩）：作业单接口不返回价格，开工时把任务卡上的派单价带进来 */
+  unitPrice?: number
 }
 
 function nowText(): string {
@@ -737,6 +739,7 @@ export async function startWork(
     status: 1,
     startTime: nowText(),
     reportedArea: input.reportedAreaMu != null ? Number(input.reportedAreaMu) : undefined,
+    unitPrice: input.unitPrice && input.unitPrice > 0 ? Number(input.unitPrice) : undefined,
     width: input.widthCm ? Number((input.widthCm / 100).toFixed(2)) : 0,
     totalPoints: 0,
     pendingPoints: 0,

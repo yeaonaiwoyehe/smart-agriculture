@@ -9,6 +9,7 @@ import type { Plot, WorkOrder } from '@/types'
 import type { TrackPoint } from '@/mock/trajectory'
 import { pointsBefore } from '@/mock/trajectory'
 import { fetchPlotById, fetchPlots } from '@/api/user'
+import { fetchTaskList } from '@/api/task'
 import { useAppStore } from '@/stores/app'
 import { getLiveSource } from '@/config'
 import { useWorkStore } from '@/stores/work'
@@ -76,6 +77,27 @@ function gpsStatusText(): string {
     return '按地块作业路径'
   }
   return app.gpsLabel
+}
+
+/** 作业单接口不带单价，价格来自派单：开工结果里带过来，刷新后按地块回填，取不到就显示 — */
+const taskPrice = ref(0)
+const priceText = computed(() => {
+  const p = order.value?.unitPrice || taskPrice.value || 0
+  return p > 0 ? p.toFixed(2) : '—'
+})
+
+async function fillTaskPrice() {
+  if (!order.value || (order.value.unitPrice && order.value.unitPrice > 0)) return
+  try {
+    const tasks = await fetchTaskList()
+    const plotId = order.value.plotId
+    const hit =
+      tasks.find((t) => t.plot?.plotId === plotId && t.workTypeName === order.value!.workTypeName) ||
+      tasks.find((t) => t.plot?.plotId === plotId)
+    taskPrice.value = hit?.unitPrice || 0
+  } catch {
+    // 价格只是展示，取不到保持 —
+  }
 }
 
 const currentPlot = computed<Plot | null>(() => {
@@ -172,6 +194,7 @@ async function load() {
       if (hit) plots.value.push(hit)
     }
     startTick()
+    void fillTaskPrice()
   } catch (e) {
     toast(errorMessage(e, '作业数据加载失败'))
   } finally {
@@ -367,7 +390,7 @@ function openResultDetail() {
       </view>
 
       <view style="padding: 28rpx 32rpx 0">
-        <view class="map-box" style="height: 572rpx">
+        <view class="map-box">
           <PlotMap
             :plot="currentPlot"
             :trajectory="showTrack ? visibleTrack : []"
@@ -442,7 +465,7 @@ function openResultDetail() {
           </view>
           <view class="info-row">
             <text>作业单价</text>
-            <text>{{ (order.unitPrice || 0).toFixed(2) }} 元/亩</text>
+            <text>{{ priceText }} 元/亩</text>
           </view>
           <view class="info-row">
             <text>开始时间</text>
