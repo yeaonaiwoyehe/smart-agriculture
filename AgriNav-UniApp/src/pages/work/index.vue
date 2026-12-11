@@ -57,10 +57,11 @@ const receptionStatus = computed(() => {
   if (!app.mockEnabled) {
     if (liveReporter.lastError) return liveReporter.lastError
     if (liveReporter.running && !liveReporter.acceptedPoints) return '定位上报中'
-    if (liveReporter.acceptedPoints) {
+    if (liveReporter.acceptedPoints || pointCount.value) {
+      const pushed = Math.max(liveReporter.acceptedPoints, pointCount.value)
       return liveReporter.pendingPoints
-        ? `已推 ${liveReporter.acceptedPoints} 点 · ${liveReporter.pendingPoints} 点待传`
-        : `已推 ${liveReporter.acceptedPoints} 点`
+        ? `已推 ${pushed} 点 · ${liveReporter.pendingPoints} 点待传`
+        : `已推 ${pushed} 点`
     }
   }
   if (liveError.value) return '轨迹刷新失败'
@@ -434,7 +435,7 @@ function openResultDetail() {
                   ? order.pendingPoints
                     ? `${order.pendingPoints} 条待上传`
                     : '已同步'
-                  : `本机已推 ${liveReporter.acceptedPoints} 点 · ${liveReporter.pendingPoints} 点待传`
+                  : `本机已推 ${Math.max(liveReporter.acceptedPoints, pointCount)} 点 · ${liveReporter.pendingPoints} 点待传`
               }}
             </text>
           </view>
