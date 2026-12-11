@@ -8,6 +8,7 @@
         <div class="seg">
           <button v-for="t in timeOptions" :key="t.value" :class="{ active: !filters.range && timeDim === t.value }" @click="selectPreset(t.value)">{{ t.label }}</button>
         </div>
+        <el-button :icon="MagicStick" @click="openAiAnalysis">AI 分析</el-button>
         <el-button v-if="canLoadReport" type="primary" :icon="Download" :disabled="loading || !report.hasData" @click="exportCsv">导出报表</el-button>
       </template>
     </PageHeader>
@@ -306,15 +307,8 @@
 
     <div class="grid mt-3 report-bottom">
       <PanelCard v-if="canLoadReport" title="近期作业趋势" :sub="trendCutoff">
-        <ChartPanel :option="trend7Option" :height="300" />
+        <ChartPanel :option="trend7Option" :height="320" />
       </PanelCard>
-      <div ref="assistantRef" class="agent-col">
-        <div class="quick-qs">
-          <div class="qs-title"><el-icon :size="13"><MagicStick /></el-icon>向 MA-04 提问</div>
-          <button v-for="q in sampleQuestions" :key="q" @click="askAgent(q)">{{ q }}</button>
-        </div>
-        <AgentSidePanel agent-id="MA-04" title="MA-04 数据分析 Agent" desc="统计口径与区间可追溯，不推算缺失数据" :height="600" />
-      </div>
     </div>
   </div>
 </template>
@@ -322,6 +316,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useAppStore } from '@/stores/app'
 import { Download, MagicStick, Refresh } from '@element-plus/icons-vue'
 import {
   getReport, getRegionStats, getProvinceDetailed, classifyApiError,
@@ -334,8 +329,8 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import ChartPanel from '@/components/ChartPanel.vue'
-import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
+const store = useAppStore()
 const loading = ref(false)
 
 /* 报表数据范围标志（与 api.js getReport 门禁口径一致，双层防御）。
@@ -373,9 +368,7 @@ function availableOptions(key, selected) {
   return [...options, { value: selected, label: previousLabels.get(key + ':' + selected) || '当前区间无匹配记录' }]
 }
 const opPage = ref(1)
-const assistantRef = ref(null)
 const opSort = reactive({ prop: 'area', order: 'descending' })
-const sampleQuestions = ['本月哪个片区作业效率最高？', '近 7 天识别到多少异常作业？', '各机手作业面积排行前 3 是谁？']
 
 // S15.5A：只格式化后端返回的真实数值；缺失、空串、非数值统一显示「—」，
 // 不把数据结构异常或空值伪装成 0（原 num(n = 0) 会把 null 显示成 0、undefined 显示成 NaN）。
@@ -722,14 +715,14 @@ function resetFilters() {
   filters.dimension = '片区'
   opPage.value = 1
 }
+/** 唤起右下角悬浮助手并指定 MA-04（数据分析），自动带上"当前页面：统计报表" */
+function openAiAnalysis() {
+  store.openAssistant('MA-04')
+}
 function onOpSort({ prop, order }) {
   opSort.prop = prop || 'area'
   opSort.order = order
   opPage.value = 1
-}
-function askAgent(q) {
-  assistantRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  ElMessage.info(`请在右侧「MA-04 数据分析 Agent」中输入：${q}`)
 }
 
 const comboOption = computed(() => {
@@ -899,48 +892,8 @@ function exportCsv() {
   padding: 4px 14px 10px;
 }
 .report-bottom {
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-}
-.agent-col {
-  scroll-margin-top: 14px;
-}
-.quick-qs {
-  margin-bottom: 10px;
-  padding: 11px 12px;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-.qs-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--brand-700);
-  margin-bottom: 7px;
-}
-.quick-qs button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  margin-bottom: 6px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  border-radius: 7px;
-  padding: 6px 9px;
-  font-size: 11.5px;
-  color: var(--text-2);
-  cursor: pointer;
-}
-.quick-qs button:last-child {
-  margin-bottom: 0;
-}
-.quick-qs button:hover {
-  border-color: var(--brand-300);
-  background: var(--brand-50);
-  color: var(--brand-700);
 }
 /* S13.30 区域统计样式 */
 .ss-note {

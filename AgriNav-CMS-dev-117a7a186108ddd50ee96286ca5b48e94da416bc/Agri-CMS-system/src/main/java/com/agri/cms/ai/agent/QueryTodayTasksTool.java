@@ -101,17 +101,62 @@ public class QueryTodayTasksTool implements AgentTool {
      * 只输出卡片条目，不再附加「今天没有可接的新任务」等说明文字，
      * 让 App 端的回复样式与任务卡片保持一致（编号、名称、地块、面积、单价、金额、截止）。
      */
+    /** 当前调用者是否是管理端视角（管理员 / 公司管理员 / 片区组长） */
+    private boolean isManagerView() {
+        try {
+            Long userId = SecurityUtils.getUserId();
+            return SecurityUtils.isAdmin(userId)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader");
+        } catch (Exception e) {
+            return false;
+        }
+    }
     private String render(TaskQueryResult result) {
         List<TaskCard> available = result.availableTasks() == null ? List.of() : result.availableTasks();
         List<TaskCard> mine = result.myTasks() == null ? List.of() : result.myTasks();
+
+        if (isManagerView()) {
+            // 管理端：只讲"待派规模 + 明细 + 下一步去哪操作"，不出现"你接单 / 你名下"这类机手话术
+            if (available.isEmpty() && mine.isEmpty()) {
+                return "当前没有待派任务，也没有进行中的作业。";
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("当前作业需求：待派 ").append(available.size()).append(" 条");
+            if (!mine.isEmpty()) {
+                sb.append("，进行中 ").append(mine.size()).append(" 条");
+            }
+            sb.append("。\n");
+            appendCards(sb, limit(available, 3), "待派");
+            if (available.size() > 3) {
+                sb.append("（仅列前 3 条，完整清单见「作业调度管理」）\n");
+            }
+            if (!mine.isEmpty()) {
+                sb.append("\n进行中的作业：\n");
+                appendCards(sb, limit(mine, 3), "进行中");
+            }
+            sb.append("\n如需指派给具体机手，请在「作业调度管理」页操作；")
+                    .append("也可以告诉我机手姓名或编号，我查他手上的任务。");
+            return sb.toString().trim();
+        }
+
+        // App 机手端：只讲"你能接什么、你已经接了什么"
         if (available.isEmpty() && mine.isEmpty()) {
             return "今天没有可接的新任务，你名下也没有进行中的任务。";
         }
-
         StringBuilder sb = new StringBuilder();
         appendCards(sb, available, "可接单");
         appendCards(sb, mine, "已认领");
         return sb.toString().trim();
+    }
+
+    /** 取前 n 条，避免管理端一次刷屏 */
+    private List<TaskCard> limit(List<TaskCard> cards, int n) {
+        if (cards == null || cards.isEmpty()) {
+            return List.of();
+        }
+        return cards.size() <= n ? cards : cards.subList(0, n);
     }
 
     private void appendCards(StringBuilder sb, List<TaskCard> cards, String defaultStatus) {

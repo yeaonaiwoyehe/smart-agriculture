@@ -76,6 +76,71 @@ public class IntentRecognitionService {
      * @param side     所属端 ag / ma，为 null 时加载全部意图
      * @param history  最近若干轮会话消息（按时间正序），可空
      */
+    /**
+     * 规则快通道：短指令（开始作业 / 收工 / 认领 / 问单价）直接命中，不占用模型调用。
+     *
+     * 背景：模型对「开始作业」「结束作业」「我要认领这个任务」这类短祈使句经常返回 UNKNOWN，
+     * 而它们正是 App 端最高频的操作；这里用确定性的关键词兜底，命中即返回高置信度意图。
+     *
+     * @return 命中的意图；未命中返回 null（继续走模型识别）
+     */
+    private IntentResult ruleBased(String text, String side) {
+        String t = text == null ? "" : text.trim();
+        if (t.isEmpty()) {
+            return null;
+        }
+        String compact = t.replaceAll("\\s+", "");
+        // 开始作业
+        if (compact.matches("^(开始作业|开工|下地|开干|开始干活|开始施工).*")) {
+            return rule(IntentType.START_WORK, t, IntentParams.WORK_ORDER_NO,
+                    extractWorkOrderNo(compact));
+        }
+        // 结束作业
+        if (compact.matches("^(结束作业|收工|完工|干完了|结束作业单|停一下).*")) {
+            return rule(IntentType.END_WORK, t, IntentParams.WORK_ORDER_NO,
+                    extractWorkOrderNo(compact));
+        }
+        // 认领任务
+        if (compact.matches("^(我要认领|认领|接单|我要接单|我接|接这个|接下这个任务).*")) {
+            return rule(IntentType.CLAIM_TASK, t, IntentParams.TASK_ID, extractTaskId(compact));
+        }
+        // 单价 / 价格（走业务数据：查真实单价规则，而不是制度口径）
+        if (compact.matches(".*(单价|多少钱一亩|每亩多少钱|一亩多少钱|每亩多少|价格是多少|收费标准).*")) {
+            return rule(IntentType.QUERY_PRICING, t, null, null);
+        }
+        return null;
+    }
+
+    /** 构造单参数意图结果；参数缺失时由上层触发一次追问 */
+    private IntentResult rule(IntentType intent, String rawText, String paramKey, String paramValue) {
+        Map<String, Object> params = new HashMap<>();
+        List<String> missing = new ArrayList<>();
+        if (paramKey != null && paramValue != null && !paramValue.isBlank()) {
+            params.put(paramKey, paramValue);
+        }
+        if (intent.getRequiredParams() != null) {
+            for (String key : intent.getRequiredParams()) {
+                if (!params.containsKey(key) && !"taskId".equals(key) && !"workOrderNo".equals(key)) {
+                    missing.add(key);
+                }
+            }
+        }
+        log.info("规则命中意图：{} 原文={}", intent.getCode(), rawText);
+        return IntentResult.of(intent, 0.95, params, missing, rawText);
+    }
+
+    /** 从文本里提取作业单号（WO- 开头或 UUID） */
+    private String extractWorkOrderNo(String text) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(WO-[A-Za-z0-9-]+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+                .matcher(text);
+        return m.find() ? m.group(1) : null;
+    }
+
+    /** 从文本里提取任务编号（同上格式） */
+    private String extractTaskId(String text) {
+        return extractWorkOrderNo(text);
+    }
     public IntentResult recognize(String userText, String side, List<AgentConversationMessage> history) {
         if (userText == null || userText.isBlank()) {
             return IntentResult.unknown(userText);

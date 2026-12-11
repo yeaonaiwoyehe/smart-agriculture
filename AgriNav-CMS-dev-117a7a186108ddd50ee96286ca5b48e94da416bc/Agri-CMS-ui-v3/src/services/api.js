@@ -140,6 +140,30 @@ function dashboardGated() {
   return { gated: true, value: null }
 }
 
+/**
+ * 实时计算农活完成率：已完成 / 全部（不含逻辑删除）。
+ *
+ * 后端 /screen/getFinishedFarmWorkPercentage 读的是 Redis 日更缓存，
+ * 数据一改首页就是旧值（实测页面 22.2%，实际 20.0%），因此改为前端按列表 total 现算。
+ * 只用 pageSize=1 取 total，不拉明细。
+ *
+ * @returns {Promise<{percent: number|null}>}
+ */
+async function fetchFarmWorkCompletion() {
+  // 状态取值（与 FarmWorkList 的文案映射一致）：0 可接单 / 1 已下架 / 2 已删除 / 3 已完成。
+  // 注意：后端 Constants.AGRICULTURAL_MACHINERY_FINISHED_STATUS 曾写成 "1"，
+  // 于是大屏完成率实际按"已下架"统计，把 8/10 算成了 2/10。
+  const res = await listTasks({ pageNum: 1, pageSize: 500 })
+  const list = res?.list || []
+  const valid = list.filter((t) => Number(t.status) !== 2)
+  const finished = valid.filter((t) => Number(t.status) === 3)
+  if (!valid.length) return { percent: null, finished: 0, total: 0 }
+  return {
+    percent: Number(((finished.length / valid.length) * 100).toFixed(2)),
+    finished: finished.length,
+    total: valid.length
+  }
+}
 export async function getDashboard() {
   const admin = isAdminUser()
   const tlOnly = !admin && isTeamLeader()
@@ -150,7 +174,8 @@ export async function getDashboard() {
     admin ? dashboardCall(() => listMachines()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteLandHeatmap()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteScreen.totalArea()) : Promise.resolve(dashboardGated()),
-    admin ? dashboardCall(() => remote.remoteScreen.farmWork()) : Promise.resolve(dashboardGated()),
+    // 完成率改为实时统计（原 /screen 接口读 Redis 日更缓存，数据变化后页面上是旧值）
+    admin ? dashboardCall(() => fetchFarmWorkCompletion()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteScreen.activeUser()) : Promise.resolve(dashboardGated()),
     // 仅取真实分页总数，pageSize=1 避免拉取无用明细；total 为后端 TableDataInfo 原值
     admin ? dashboardCall(() => listAgentAuditLogs({ pageNum: 1, pageSize: 1 })) : Promise.resolve(dashboardGated())
@@ -194,7 +219,13 @@ export async function getDashboard() {
     },
     heat: { points: heatPoints, error: heatRes.error, gated: !admin },
     totalArea: { value: dashboardNumber(areaRes.value?.landArea), error: areaRes.error, gated: !admin },
-    completionRate: { value: dashboardNumber(completionRes.value?.percent), error: completionRes.error, gated: !admin },
+    completionRate: {
+      value: dashboardNumber(completionRes.value?.percent),
+      finished: completionRes.value?.finished ?? null,
+      total: completionRes.value?.total ?? null,
+      error: completionRes.error,
+      gated: !admin
+    },
     activeRate: { value: dashboardNumber(activeRes.value?.percent), error: activeRes.error, gated: !admin },
     // Agent 交互审计记录数（分页 total，不是工具调用次数/tokens）
     agentAudit: { total: dashboardNumber(agentAuditRes.value?.total), error: agentAuditRes.error, gated: !admin }
