@@ -267,6 +267,13 @@ public class QuestionRoutingService {
     private RoutedAnswer handleBusinessData(IntentResult intent, String message,
                                             List<AgentConversationMessage> history,
                                             String agentPrompt) {
+        // 问单价时必须查真实单价规则，不能拿制度口径话术顶替具体数字
+        if (intent.intent() == IntentType.QUERY_PRICING) {
+            String hint = "用户询问作业单价：请调用 query_pricing_rule 工具查询当前有效单价，"
+                    + "回答中必须给出具体金额（元/每亩）与适用作业类型；查不到时才说明无单价规则，"
+                    + "不要把制度条款当作单价数字回答。";
+            agentPrompt = (agentPrompt == null || agentPrompt.isBlank()) ? hint : agentPrompt + "\n\n" + hint;
+        }
         if (intent.intent() != IntentType.START_WORK) {
             return RoutedAnswer.fromTool(toolCallingService.handle(agentPrompt, message, history));
         }

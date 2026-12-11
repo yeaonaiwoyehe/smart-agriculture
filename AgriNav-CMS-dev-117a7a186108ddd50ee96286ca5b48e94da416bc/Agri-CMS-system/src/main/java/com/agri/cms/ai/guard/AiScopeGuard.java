@@ -72,6 +72,13 @@ public class AiScopeGuard {
     private static final Pattern SHORT_ANSWER = Pattern.compile("^[A-Za-z0-9\\s\\-_.]{1,12}$");
 
     /**
+     * 多轮对话中的追问句式：本身不含业务关键词，但依赖上文（如「那第二个呢」「这个怎么算」「还有呢」）。
+     * 只有存在会话历史时才按续问放行，避免把独立提问误判进来。
+     */
+    private static final Pattern FOLLOW_UP = Pattern.compile(
+            "^(那|那么|这个|那个|它|他|她|其|还有|继续|然后|其中)?[^。！？!?]{0,12}(呢|吗|怎么样|怎么算|怎样算|如何|为什么|多少|哪个|第一|第二|第三|具体|展开)[？?]?$");
+
+    /**
      * 硬性拒绝检查：违法有害、越权隐私、高危农事。返回拒绝话术，null 表示放行。
      */
     public String hardRefusal(String message) {
@@ -122,6 +129,10 @@ public class AiScopeGuard {
         }
         String text = message.trim();
         if (SHORT_ANSWER.matcher(text).matches()) {
+            return true;
+        }
+        // 有上文时的追问（「那第二个呢」「这个怎么算」「还有呢」），不应被判成越界
+        if (history != null && !history.isEmpty() && FOLLOW_UP.matcher(text).matches()) {
             return true;
         }
         if (history != null && !history.isEmpty()) {
