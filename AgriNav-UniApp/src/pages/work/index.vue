@@ -153,7 +153,7 @@ watch(liveOrderId, async (id, _, onCleanup) => {
   // 带上地块边界与幅宽，供"路线"来源生成贴地作业路径（设备定位来源忽略这两个参数）
   startLiveReporting(id, {
     boundary: currentPlot.value?.boundary,
-    widthCm: order.value?.width
+    widthMetres: order.value?.width
   })
   void refreshLiveTrack(id)
   const interval = setInterval(() => void refreshLiveTrack(id), 3000)
