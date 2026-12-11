@@ -15,11 +15,11 @@
 
     <!-- 角色数据范围提示 -->
     <el-alert v-if="financeUser" title="财务视角：已按全平台数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
-      description="数据范围与结算、单价口径一致（全平台）。全国省份地块分布、轨迹分析、用户活跃/位置统计为管理员专用，财务不加载。" />
+      description="数据范围与结算、单价口径一致（全平台）。" />
     <el-alert v-else-if="!canLoadReport" title="当前角色数据范围受限，统计报表暂不可用" type="info" :closable="false" show-icon class="mt-3"
       description="统计报表仅面向管理员、片区负责人与财务开放。" />
     <el-alert v-else-if="!adminAll" title="已按片区数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
-      description="主报表仅统计所属片区数据；全国省份地块分布、轨迹分析、用户活跃/位置统计为全局指标，需管理员权限，暂不可用。" />
+      description="报表仅统计所属片区的作业、派单与结算数据。" />
 
     <el-alert v-if="canLoadReport && reportError" :title="reportError" type="error" :closable="false" show-icon class="mt-3">
       <el-button v-if="canRetry" link type="primary" @click="load">重试</el-button>
@@ -69,16 +69,17 @@
     </div>
 
     <div class="grid cols-2 mt-3" v-if="canLoadReport">
-      <PanelCard title="农机效率排行" sub="所选区间 · 仅统计可唯一关联的农机与时长有效的作业">
+      <PanelCard title="农机效率排行" sub="按每小时有效作业面积排序">
         <ChartPanel :option="machineOption" :height="252" />
       </PanelCard>
-      <PanelCard title="异常类型分布" sub="归档轨迹识别、系统剔除及仍有效的人工修正">
+      <PanelCard title="异常类型分布" sub="异常来源与处理情况">
         <ChartPanel :option="pieOption" :height="252" />
       </PanelCard>
     </div>
 
-    <PanelCard title="机手工作量排行" sub="所选范围内的机手作业 · 支持点击表头排序" class="mt-3" flush v-if="canLoadReport">
-      <el-table :data="pagedOperators" size="small" style="width: 100%" :default-sort="{ prop: 'area', order: 'descending' }" @sort-change="onOpSort">
+    <div class="grid cols-2 mt-3" v-if="canLoadReport">
+      <PanelCard title="机手工作量排行" sub="按作业面积排序，可点击表头切换" flush>
+        <el-table :data="pagedOperators" size="small" style="width: 100%" :default-sort="{ prop: 'area', order: 'descending' }" @sort-change="onOpSort">
         <el-table-column prop="name" label="机手" min-width="100">
           <template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template>
         </el-table-column>
@@ -98,215 +99,8 @@
       <div class="panel-pager">
         <el-pagination v-model:current-page="opPage" :page-size="5" :total="sortedOperators.length" layout="total, prev, pager, next" size="small" />
       </div>
-    </PanelCard>
-
-    <!-- S13.30 区域统计：全国全局指标，仅管理员可见（S14.53C-6B） -->
-    <div class="grid cols-2 mt-3" v-if="adminAll">
-      <PanelCard title="全国省份地块分布" sub="后端 /screen/getLandPlotsWithinProvince · 裸 JSON（与 getLandPlotCountByProvice 等价，前端只调一次）">
-        <ChartPanel
-          v-if="region.series.provincePlots.length && !region.errors.provincePlots"
-          :option="provinceOption"
-          :height="260"
-          @chart-click="(p) => handleProvinceClick(p.name)"
-        />
-        <el-alert v-else-if="region.errors.provincePlots" type="error" :closable="false" show-icon
-          title="省份地块分布加载失败" :description="region.errors.provincePlots.message" />
-        <el-empty v-else description="后端暂无省份地块数据" />
-        <p v-if="canDrilldown && region.series.provincePlots.length" class="ss-note">
-          点击柱状图中的某个省份，可下钻查看该省下级行政区划的地块数量（/screen/getLandPlotCountInDetailedProvince）。
-        </p>
       </PanelCard>
-
-      <PanelCard title="农活最多省份 & 省内下钻" sub="后端 /screen/getMostFarmWorkProvince + /screen/getLandPlotCountInDetailedProvince">
-        <div class="top-work-row">
-          <span class="tw-label">发布农活最多的省份：</span>
-          <span v-if="region.errors.provinceTopWork" class="tw-err">加载失败：{{ region.errors.provinceTopWork.message }}</span>
-          <span v-else-if="region.regionMeta?.topWorkProvince" class="tw-value">
-            {{ region.regionMeta.topWorkProvince.name }}
-            <small class="tw-sub"> · {{ region.regionMeta.topWorkProvince.value == null ? '—' : num(region.regionMeta.topWorkProvince.value) }} 条任务</small>
-          </span>
-          <span v-else class="tw-muted">后端未返回数据</span>
-        </div>
-
-        <el-alert v-if="region.regionMeta?.provincesError" type="warning" :closable="false" show-icon
-          title="省份下钻暂不可用"
-          :description="`未获取到行政区划编码（可能缺少 field:address:check 权限）：${region.regionMeta.provincesError.message}`" />
-
-        <template v-else>
-          <div class="drilldown-header">
-            <span v-if="drilldownProvinceName">
-              当前下钻：<b>{{ drilldownProvinceName }}</b>
-            </span>
-            <span v-else class="tw-muted">点击左图省份或在此选择，触发省内下钻</span>
-            <el-select
-              v-if="region.series.provincePlots.length"
-              v-model="drilldownProvinceName"
-              placeholder="选择省份触发下钻"
-              clearable
-              size="small"
-              style="width: 180px"
-              @change="(val) => val && handleProvinceClick(val)"
-            >
-              <el-option
-                v-for="p in region.series.provincePlots"
-                :key="p.name"
-                :label="`${p.name}（${p.value == null ? '—' : num(p.value)} 块）`"
-                :value="p.name"
-              />
-            </el-select>
-          </div>
-
-          <ChartPanel
-            v-if="drilldownProvinceName && !drilldownError && drilldownData.length && !drilldownLoading"
-            :option="provinceDetailOption"
-            :height="220"
-          />
-          <div v-else-if="drilldownLoading" class="drilldown-loading">加载中…</div>
-          <el-alert v-else-if="drilldownError" type="error" :closable="false" show-icon
-            :title="drilldownError.title || '下钻加载失败'" :description="drilldownError.message" />
-          <el-empty v-else-if="drilldownProvinceName && !drilldownLoading" description="后端无该省行政区划地块数据（可能返回 null）" />
-          <div v-else class="tw-muted" style="padding: 20px 0">等待触发下钻</div>
-        </template>
-      </PanelCard>
-    </div>
-
-    <!-- S14.18A 数据分析：全局轨迹/用户统计，仅管理员可见（S14.53C-6B） -->
-    <div class="grid cols-2 mt-3" v-if="adminAll">
-      <PanelCard title="轨迹分析（时间范围）" sub="GET /analysis/trajectory/overview（近30天）与 /time-range · 聚合统计">
-        <div class="traj-toolbar">
-          <el-date-picker
-            v-model="trajRange"
-            type="datetimerange"
-            value-format="YYYY-MM-DD HH:mm:ss"
-            start-placeholder="开始时间"
-            end-placeholder="结束时间"
-            size="small"
-            style="width: 340px"
-          />
-          <el-button size="small" type="primary" :disabled="traj.loading || !trajRange" @click="loadTrajByRange">按时间查询</el-button>
-          <el-button size="small" :disabled="traj.loading" @click="loadTrajOverview">近30天概览</el-button>
-          <el-button size="small" circle :icon="Refresh" :disabled="traj.loading" aria-label="刷新轨迹分析" @click="traj.data ? loadTrajByRange() : loadTrajOverview()" />
-        </div>
-        <el-alert v-if="traj.error" type="error" :closable="false" show-icon :title="traj.error.title" :description="traj.error.message" class="mt-2" />
-        <template v-else>
-          <div v-if="traj.loading" v-loading="true" class="traj-loading" />
-          <template v-else-if="traj.data">
-            <div class="traj-summary">
-              统计区间 <b>{{ traj.data.startTime || '—' }}</b> ~ <b>{{ traj.data.endTime || '—' }}</b>
-              <span class="traj-sep">·</span>轨迹总数
-              <b>{{ traj.data.totalTrajectories == null ? '—' : num(traj.data.totalTrajectories) }}</b>
-            </div>
-            <el-table v-if="trajPlotRows.length" :data="trajPlotRows" size="small" max-height="220" style="width: 100%">
-              <el-table-column prop="plotId" label="地块ID" min-width="90" />
-              <el-table-column prop="total" label="轨迹数" width="80" align="right" :formatter="cellOrDash" />
-              <el-table-column prop="valid" label="有效" width="70" align="right" :formatter="cellOrDash" />
-              <el-table-column prop="invalid" label="无效" width="70" align="right" :formatter="cellOrDash" />
-              <el-table-column prop="score" label="质量分" width="90" align="right" :formatter="cellOrDash" />
-            </el-table>
-            <el-empty v-else description="所选范围内无地块轨迹质量数据" :image-size="60" />
-          </template>
-          <el-empty v-else description="点击「近30天概览」或选择时间范围后查询" :image-size="60" />
-        </template>
-      </PanelCard>
-
-      <PanelCard title="地块轨迹质量" sub="GET /analysis/trajectory/quality/{plotId} · 仅聚合统计，不含原始轨迹点">
-        <div class="traj-toolbar">
-          <el-select
-            v-model="plotQual.plotId"
-            filterable
-            clearable
-            placeholder="选择地块（首页 50 条）"
-            size="small"
-            style="width: 240px"
-            @visible-change="(v) => v && ensureLandOptions()"
-            @change="loadPlotQuality"
-          >
-            <el-option v-for="o in landOptions" :key="o.id" :label="`${o.name}（${o.id}）`" :value="o.id">
-              <span>{{ o.name }}</span>
-              <span class="opt-sub">{{ o.address || '无地址' }}</span>
-            </el-option>
-          </el-select>
-          <el-button size="small" circle :icon="Refresh" :disabled="plotQual.loading || !plotQual.plotId" aria-label="刷新地块质量" @click="loadPlotQuality" />
-          <span v-if="!landOptions.length && !plotQual.loading" class="tw-muted">地块列表加载失败或为空，可稍后下拉重试</span>
-        </div>
-        <el-alert v-if="plotQual.error" type="error" :closable="false" show-icon :title="plotQual.error.title" :description="plotQual.error.message" class="mt-2" />
-        <template v-else-if="plotQual.loading">
-          <div v-loading="true" class="traj-loading" />
-        </template>
-        <template v-else-if="plotQual.data">
-          <div class="traj-summary">
-            质量分 <b>{{ plotQual.data.qualityScore == null ? '—' : plotQual.data.qualityScore }}</b>
-            <span class="traj-sep">·</span>地块面积
-            <b>{{ plotQual.data.plotArea == null ? '—' : num(plotQual.data.plotArea) }} 亩</b>
-            <span class="traj-sep">·</span>最新轨迹
-            <b>{{ plotQual.data.latestTrajectoryTime || '—' }}</b>
-          </div>
-          <el-table :data="plotQualityDetailRows" size="small" style="width: 100%">
-            <el-table-column prop="label" label="指标" min-width="110" />
-            <el-table-column label="数值" min-width="160" align="right">
-              <template #default="{ row }">{{ row.value == null ? '—' : row.value }}</template>
-            </el-table-column>
-          </el-table>
-          <template v-if="workTypeRows.length">
-            <div class="wt-title">工作类型分布（轨迹数 / 平均作业面积）</div>
-            <el-table :data="workTypeRows" size="small" max-height="160" style="width: 100%">
-              <el-table-column prop="type" label="类型" min-width="110" />
-              <el-table-column prop="count" label="轨迹数" width="90" align="right" />
-              <el-table-column label="平均面积(亩)" width="120" align="right">
-                <template #default="{ row }">{{ row.area == null ? '—' : row.area }}</template>
-              </el-table-column>
-            </el-table>
-          </template>
-        </template>
-        <el-empty v-else description="选择地块后查看该地块的轨迹质量聚合" :image-size="60" />
-      </PanelCard>
-    </div>
-
-    <div class="grid cols-2 mt-3" v-if="adminAll">
-      <PanelCard title="用户活跃统计" sub="GET /static/user/dau · lc · rc · 仅聚合数值，无个体信息">
-        <template #extra>
-          <el-button size="small" circle :icon="Refresh" :disabled="userStats.loading" aria-label="刷新用户统计" @click="loadUserStats" />
-        </template>
-        <el-alert
-          v-if="userStats.failed.length"
-          type="warning"
-          :closable="false"
-          show-icon
-          title="部分统计加载失败"
-          :description="userStats.failed.join('；')"
-          class="mt-2"
-          style="margin-bottom: 10px"
-        />
-        <div v-loading="userStats.loading" class="us-grid">
-          <div class="us-item">
-            <div class="us-value">{{ userStats.dau == null ? '—' : num(userStats.dau) }}</div>
-            <div class="us-label">今日活跃用户（DAU）</div>
-          </div>
-          <div class="us-item">
-            <div class="us-value">{{ userStats.lc == null ? '—' : num(userStats.lc) }}</div>
-            <div class="us-label">登录次数（累计）</div>
-          </div>
-          <div class="us-item">
-            <div class="us-value">{{ userStats.rc == null ? '—' : num(userStats.rc) }}</div>
-            <div class="us-label">注册用户数（累计）</div>
-          </div>
-        </div>
-        <p class="ss-note">加载失败或后端未返回的指标显示为「—」，不显示为 0。</p>
-      </PanelCard>
-
-      <PanelCard title="用户位置分布" sub="GET /static/user/location · 仅聚合的地区访问次数与占比">
-        <template #extra>
-          <el-button size="small" circle :icon="Refresh" :disabled="locStats.loading" aria-label="刷新位置分布" @click="loadLocationStats" />
-        </template>
-        <el-alert v-if="locStats.error" type="error" :closable="false" show-icon title="位置分布加载失败" :description="locStats.error.message" />
-        <ChartPanel v-else-if="locStats.list.length" :option="locationOption" :height="240" />
-        <div v-else-if="locStats.loading" v-loading="true" class="traj-loading" />
-        <el-empty v-else description="后端暂无登录位置统计数据" :image-size="60" />
-      </PanelCard>
-    </div>
-
-    <div class="grid mt-3 report-bottom">
-      <PanelCard v-if="canLoadReport" title="近期作业趋势" :sub="trendCutoff">
+      <PanelCard title="近期作业趋势" :sub="trendCutoff">
         <ChartPanel :option="trend7Option" :height="320" />
       </PanelCard>
     </div>
@@ -314,16 +108,11 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores/app'
-import { Download, MagicStick, Refresh } from '@element-plus/icons-vue'
-import {
-  getReport, getRegionStats, getProvinceDetailed, classifyApiError,
-  getTrajectoryAnalysisOverviewData, getTrajectoryAnalysisByTimeRange, getTrajectoryQualityByPlot,
-  getStaticUserDauCount, getStaticUserLoginCount, getStaticUserRegisterCount,
-  getStaticUserLocationStats, listLandOptions
-} from '@/services/api'
+import { Download, MagicStick } from '@element-plus/icons-vue'
+import { getReport, classifyApiError } from '@/services/api'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -334,8 +123,8 @@ const store = useAppStore()
 const loading = ref(false)
 
 /* 报表数据范围标志（与 api.js getReport 门禁口径一致，双层防御）。
- * admin：全部报表与全局统计（含全国省份下钻）。team_leader：仅主报表（后端按片区手机号过滤）。
- * finance：主报表（后端按全量返回，与结算/单价口径一致），不加载全国省份下钻。
+ * admin：全部报表；team_leader：仅主报表（后端按片区手机号过滤）。
+ * finance：主报表（后端按全量返回，与结算/单价口径一致）。
  * 其余未识别角色：不加载，fail-closed。 */
 const adminAll = computed(() => isAdminUser())
 const financeUser = computed(() => isFinance())
@@ -421,282 +210,7 @@ async function load() {
   }
 }
 
-/* S13.30 区域统计：独立加载，不受主报表筛选影响 */
-const region = ref({
-  series: { provincePlots: [] },
-  regionMeta: { topWorkProvince: null, provinceMap: {}, provincesError: null },
-  errors: {}
-})
-const drilldownLoading = ref(false)
-const drilldownError = ref(null)
-const drilldownData = ref([])
-const drilldownProvinceName = ref('')
-let drilldownSeq = 0
-
-async function loadRegion() {
-  // S14.53C-6B：全国省份统计为全局指标，仅管理员加载（面板已对其他角色隐藏）
-  if (!adminAll.value) return
-  try {
-    const result = await getRegionStats()
-    if (analysisAlive.value) region.value = result
-  } catch (e) {
-    // S15.5A：getRegionStats 内部已分项降级；若聚合函数本身仍抛错，必须显式写入失败态，
-    // 不能保持初始空 region —— 否则模板会显示「后端暂无省份地块数据」，把请求失败伪装成空数据。
-    if (!analysisAlive.value) return
-    const error = classifyApiError(e, '区域统计加载失败')
-    region.value = {
-      series: { provincePlots: [] },
-      regionMeta: { topWorkProvince: null, provinceMap: {}, provincesError: error },
-      errors: { provincePlots: error, provinceTopWork: error }
-    }
-  }
-}
-
-const canDrilldown = computed(() => Object.keys(region.value.regionMeta?.provinceMap || {}).length > 0)
-
-async function handleProvinceClick(provinceName) {
-  // S14.53C-6B：下钻为全局指标，仅管理员可触发（面板已对其他角色隐藏）
-  if (!adminAll.value) return
-  const provinceMap = region.value.regionMeta?.provinceMap || {}
-  const code = provinceMap[provinceName]
-  if (!code) {
-    ElMessage.warning(`未获取到「${provinceName}」的行政区划编码，无法下钻（可能缺少 field:address:check 权限）`)
-    return
-  }
-  // S15.5A：连续点击不同省份时，用序号丢弃过期响应，避免旧请求后返回覆盖新省份的下钻结果。
-  const seq = ++drilldownSeq
-  drilldownProvinceName.value = provinceName
-  drilldownLoading.value = true
-  drilldownError.value = null
-  drilldownData.value = []
-  try {
-    const data = await getProvinceDetailed(code)
-    if (!analysisAlive.value || seq !== drilldownSeq) return
-    drilldownData.value = data
-  } catch (e) {
-    if (!analysisAlive.value || seq !== drilldownSeq) return
-    drilldownError.value = apiErrorOf(e, '省份下钻加载失败。')
-  } finally {
-    if (analysisAlive.value && seq === drilldownSeq) drilldownLoading.value = false
-  }
-}
-
-/* ===== S14.18A 数据分析（轨迹分析 + 用户统计）：独立加载，不随主报表筛选联动 ===== */
-const analysisAlive = ref(true)
-onBeforeUnmount(() => { analysisAlive.value = false })
-
-function apiErrorOf(err, fallback) {
-  const c = classifyApiError(err, fallback)
-  return {
-    title: c.kind === 'forbidden' ? '当前账号没有该统计权限' : (c.kind === 'network' ? '网络或服务异常' : '加载失败'),
-    message: c.message
-  }
-}
-
-/* --- 轨迹分析：近30天概览 / 指定时间范围（后端格式 yyyy-MM-dd HH:mm:ss） --- */
-const trajRange = ref(null)
-const traj = reactive({ loading: false, error: null, data: null })
-let trajSeq = 0
-const trajPlotRows = computed(() => {
-  const map = traj.data?.plotQualityMap || {}
-  // S15.5A：后端字段缺失/非数值时保留 null，由表格显示「—」，不回退成真实的 0。
-  return Object.entries(map).map(([plotId, q]) => ({
-    plotId,
-    total: q?.totalTrajectories ?? null,
-    valid: q?.validTrajectoryCount ?? null,
-    invalid: q?.invalidTrajectoryCount ?? null,
-    score: q?.qualityScore ?? null
-  }))
-})
-const cellOrDash = (row, column, value) => (value == null ? '—' : value)
-async function runTraj(task) {
-  const seq = ++trajSeq
-  traj.loading = true
-  traj.error = null
-  try {
-    const data = await task()
-    if (!analysisAlive.value || seq !== trajSeq) return
-    traj.data = data && typeof data === 'object' ? data : null
-    if (!traj.data) traj.error = { title: '后端未返回数据', message: '接口成功但响应为空，请稍后重试。' }
-  } catch (err) {
-    if (!analysisAlive.value || seq !== trajSeq) return
-    traj.data = null
-    traj.error = apiErrorOf(err, '轨迹分析加载失败。')
-  } finally {
-    if (analysisAlive.value && seq === trajSeq) traj.loading = false
-  }
-}
-const loadTrajOverview = () => runTraj(getTrajectoryAnalysisOverviewData)
-const loadTrajByRange = () => {
-  // S15.5A：后端 /analysis/trajectory/time-range 用
-  // @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") 解析 LocalDateTime；
-  // 该格式是零填充的定长时间串，可直接按字典序比较先后。
-  // 前端先拦住不完整或倒置的区间，避免把无效参数发给后端（后端空集合还会触发 SQL 异常 B11）。
-  const [startTime, endTime] = trajRange.value || []
-  if (!startTime || !endTime) {
-    ElMessage.warning('请选择完整的开始与结束时间')
-    return
-  }
-  if (String(startTime) > String(endTime)) {
-    ElMessage.warning('开始时间不能晚于结束时间')
-    return
-  }
-  runTraj(() => getTrajectoryAnalysisByTimeRange({ startTime, endTime }))
-}
-
-/* --- 地块轨迹质量：选择地块后查询聚合，不含原始轨迹点 --- */
-const plotQual = reactive({ loading: false, error: null, data: null, plotId: '' })
-let plotSeq = 0
-const landOptions = ref([])
-let landOptionsRequested = false
-async function ensureLandOptions() {
-  // S14.53C-6B：地块选项供轨迹质量分析使用（全局分析面板），仅管理员加载
-  if (!adminAll.value || landOptionsRequested) return
-  landOptionsRequested = true
-  try {
-    landOptions.value = await listLandOptions(50)
-  } catch {
-    // 保留空列表并在下拉旁提示；下次展开下拉时允许重试
-    landOptionsRequested = false
-  }
-}
-async function loadPlotQuality() {
-  // S14.53C-6B：地块轨迹质量为全局分析，仅管理员可查询（面板已对其他角色隐藏）
-  if (!adminAll.value) return
-  const plotId = plotQual.plotId
-  // S15.5A：清空选择也要让在途请求失效，否则旧请求返回后会把已清空的面板重新填回数据。
-  const seq = ++plotSeq
-  if (!plotId) {
-    plotQual.data = null
-    plotQual.error = null
-    plotQual.loading = false
-    return
-  }
-  plotQual.loading = true
-  plotQual.error = null
-  try {
-    const data = await getTrajectoryQualityByPlot(plotId)
-    if (!analysisAlive.value || seq !== plotSeq) return
-    plotQual.data = data && typeof data === 'object' ? data : null
-    if (!plotQual.data) plotQual.error = { title: '后端未返回数据', message: '接口成功但响应为空。' }
-  } catch (err) {
-    if (!analysisAlive.value || seq !== plotSeq) return
-    plotQual.data = null
-    plotQual.error = apiErrorOf(err, '地块轨迹质量加载失败。')
-  } finally {
-    if (analysisAlive.value && seq === plotSeq) plotQual.loading = false
-  }
-}
-const plotQualityDetailRows = computed(() => {
-  const d = plotQual.data
-  if (!d) return []
-  return [
-    { label: '轨迹总数', value: d.totalTrajectories ?? null },
-    { label: '有效轨迹数', value: d.validTrajectoryCount ?? null },
-    { label: '无效轨迹数', value: d.invalidTrajectoryCount ?? null },
-    { label: '平均作业面积（亩）', value: d.averageWorkArea ?? null }
-  ]
-})
-const workTypeRows = computed(() => {
-  const counts = plotQual.data?.workTypeDistribution || {}
-  const areas = plotQual.data?.workTypeAreaDistribution || {}
-  return Object.keys(counts).map((type) => ({ type, count: counts[type], area: areas[type] ?? null }))
-})
-
-/* --- 用户活跃统计：三项独立请求，失败项显示「—」并在告警中列出原因 --- */
-const userStats = reactive({ loading: false, dau: null, lc: null, rc: null, failed: [] })
-let userSeq = 0
-async function loadUserStats() {
-  const seq = ++userSeq
-  userStats.loading = true
-  userStats.failed = []
-  const jobs = [
-    ['今日活跃（DAU）', getStaticUserDauCount, 'dau'],
-    ['登录次数（累计）', () => getStaticUserLoginCount(), 'lc'],
-    ['注册用户数（累计）', () => getStaticUserRegisterCount(), 'rc']
-  ]
-  await Promise.all(jobs.map(async ([label, fn, key]) => {
-    try {
-      const v = await fn()
-      if (!analysisAlive.value || seq !== userSeq) return
-      const n = v == null || v === '' ? null : Number(v)
-      userStats[key] = Number.isFinite(n) ? n : null
-      if (userStats[key] == null) userStats.failed.push(`${label}：后端未返回数据`)
-    } catch (err) {
-      if (!analysisAlive.value || seq !== userSeq) return
-      userStats[key] = null
-      userStats.failed.push(`${label}：${classifyApiError(err, '加载失败').message}`)
-    }
-  }))
-  if (analysisAlive.value && seq === userSeq) userStats.loading = false
-}
-
-/* --- 用户位置分布：聚合的地区访问次数与占比 --- */
-const locStats = reactive({ loading: false, error: null, list: [] })
-let locSeq = 0
-async function loadLocationStats() {
-  const seq = ++locSeq
-  locStats.loading = true
-  locStats.error = null
-  try {
-    const data = await getStaticUserLocationStats()
-    if (!analysisAlive.value || seq !== locSeq) return
-    // S15.5A：visitCount 缺失/非法时保留 null（图表显示缺口），不转换成真实的 0 次访问。
-    locStats.list = (data || [])
-      .map((r) => {
-        const raw = r?.visitCount
-        const n = raw == null || raw === '' ? null : Number(raw)
-        return { name: r?.location || '未知', value: n !== null && Number.isFinite(n) ? n : null, pct: r?.percentage || '' }
-      })
-      .filter((r) => r.name)
-  } catch (err) {
-    if (!analysisAlive.value || seq !== locSeq) return
-    locStats.list = []
-    locStats.error = apiErrorOf(err, '位置分布加载失败。')
-  } finally {
-    if (analysisAlive.value && seq === locSeq) locStats.loading = false
-  }
-}
-const locationOption = computed(() => {
-  const list = [...locStats.list].sort((a, b) => (b.value ?? 0) - (a.value ?? 0)).slice(0, 10)
-  return {
-    grid: { left: 44, right: 36, top: 16, bottom: 40, containLabel: true },
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'shadow' },
-      formatter: (params) => {
-        const p = params?.[0]
-        if (!p) return ''
-        const row = list[p.dataIndex]
-        return `${row.name}<br/>访问次数：${row.value == null ? '—' : row.value}${row.pct ? `（${row.pct}）` : ''}`
-      }
-    },
-    xAxis: {
-      type: 'category',
-      data: list.map((d) => d.name),
-      axisTick: { show: false },
-      axisLabel: { fontSize: 9, interval: 0, rotate: 30 }
-    },
-    yAxis: { type: 'value', name: '次', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { lineStyle: { color: '#eef3f0' } } },
-    series: [{
-      name: '访问次数',
-      type: 'bar',
-      barWidth: 16,
-      data: list.map((d) => d.value),
-      itemStyle: { borderRadius: [3, 3, 0, 0], color: '#146b45' }
-    }]
-  }
-})
-
-function loadAnalysisAll() {
-  // S14.53C-6B：轨迹分析/用户统计/位置分布均为全局指标，仅管理员加载
-  if (!adminAll.value) return
-  loadTrajOverview()
-  loadUserStats()
-  loadLocationStats()
-}
-
-onMounted(() => { if (canLoadReport.value) load(); loadRegion(); loadAnalysisAll() })
+onMounted(() => { if (canLoadReport.value) load() })
 // 角色信息可能晚于页面挂载才就绪：若挂载时 canLoadReport 还是 false，load() 会直接 return，
 // 之后再没人触发加载，页面会一直空着。这里补一次「权限就绪后加载」。
 watch(canLoadReport, (ready) => { if (ready) load() })
@@ -806,45 +320,6 @@ const trend7Option = computed(() => {
   }
 })
 
-/* S13.30 区域统计图表 */
-const provinceOption = computed(() => {
-  const list = [...region.value.series.provincePlots].sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
-  return {
-    grid: { left: 44, right: 36, top: 16, bottom: 64, containLabel: true },
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: {
-      type: 'category',
-      data: list.map((d) => d.name),
-      axisTick: { show: false },
-      axisLabel: { fontSize: 9, interval: 0, rotate: 40 }
-    },
-    yAxis: { type: 'value', name: '块', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { lineStyle: { color: '#eef3f0' } } },
-    series: [{
-      name: '地块数量',
-      type: 'bar',
-      barWidth: 14,
-      data: list.map((d) => d.value),
-      itemStyle: { borderRadius: [3, 3, 0, 0], color: '#146b45' }
-    }]
-  }
-})
-const provinceDetailOption = computed(() => {
-  const list = [...drilldownData.value].sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
-  return {
-    grid: { left: 80, right: 36, top: 16, bottom: 24, containLabel: true },
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: { type: 'value', name: '块', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { lineStyle: { color: '#eef3f0' } } },
-    yAxis: { type: 'category', data: list.map((d) => d.name), axisTick: { show: false }, axisLabel: { fontSize: 10 } },
-    series: [{
-      name: '地块数量',
-      type: 'bar',
-      barWidth: 12,
-      data: list.map((d) => d.value),
-      itemStyle: { borderRadius: [0, 4, 4, 0], color: '#1fae6b' }
-    }]
-  }
-})
-
 function downloadCsv(rows, filename) {
   const csvCell = (cell) => {
     const value = String(cell ?? '')
@@ -890,127 +365,5 @@ function exportCsv() {
 }
 .panel-pager {
   padding: 4px 14px 10px;
-}
-.report-bottom {
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-}
-/* S13.30 区域统计样式 */
-.ss-note {
-  margin: 10px 0 0;
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--text-3, #93a19a);
-}
-.top-work-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface-2);
-  font-size: 12px;
-  margin-bottom: 12px;
-}
-.tw-label {
-  flex: 0 0 140px;
-  font-weight: 650;
-  color: var(--text-2);
-}
-.tw-value {
-  color: var(--brand-700);
-  font-weight: 650;
-  font-size: 13px;
-}
-.tw-sub {
-  font-weight: 400;
-  color: var(--text-2);
-}
-.tw-err { color: #c0392b; }
-.tw-muted { color: var(--text-3, #93a19a); }
-.drilldown-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
-  font-size: 12px;
-  color: var(--text-2);
-  flex-wrap: wrap;
-}
-.drilldown-header b {
-  color: var(--brand-700);
-}
-.drilldown-loading {
-  padding: 20px 0;
-  text-align: center;
-  color: var(--text-3, #93a19a);
-  font-size: 12px;
-}
-/* S14.18A 数据分析样式 */
-.traj-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.traj-toolbar .opt-sub {
-  float: right;
-  margin-left: 12px;
-  font-size: 11px;
-  color: var(--text-3, #93a19a);
-}
-.traj-loading {
-  min-height: 140px;
-}
-.traj-summary {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface-2);
-  font-size: 12px;
-  color: var(--text-2);
-  margin-bottom: 10px;
-}
-.traj-summary b {
-  color: var(--brand-700);
-}
-.traj-sep {
-  margin: 0 6px;
-  color: var(--text-3, #93a19a);
-}
-.wt-title {
-  margin: 10px 0 6px;
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--text-2);
-}
-.us-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-.us-item {
-  padding: 14px 10px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface-2);
-  text-align: center;
-}
-.us-value {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--brand-700);
-}
-.us-label {
-  margin-top: 4px;
-  font-size: 11.5px;
-  color: var(--text-3, #93a19a);
-}
-@media (max-width: 1280px) {
-  .report-bottom {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

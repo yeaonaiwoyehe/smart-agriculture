@@ -6,12 +6,17 @@
   align-items: flex-end;
   gap: 18px;
   margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.page-head > div:first-child {
+  min-width: 0;
 }
 .page-title {
   font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.2px;
   line-height: 1.25;
+  white-space: nowrap;
 }
 .page-desc {
   margin-top: 6px;
@@ -98,6 +103,27 @@
 }
 .cols-6 {
   grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+/* 窄屏降列：避免指标卡/图表被压成细条（笔记本分屏、投屏镜像、150% 缩放） */
+@media (max-width: 1500px) {
+  .cols-6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1180px) {
+  .cols-2,
+  .cols-3,
+  .cols-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cols-6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .cols-6 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* ---------------- 指标卡 ---------------- */
