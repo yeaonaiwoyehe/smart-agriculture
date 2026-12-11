@@ -88,7 +88,6 @@
               <div class="sub-cell">{{ row.district }}</div>
             </template>
           </el-table-column>
-          <el-table-column prop="crop" label="作物" width="62" />
           <el-table-column label="面积（亩）" width="77" align="right">
             <template #default="{ row }"><span class="num ledger-number">{{ row.area === null ? '—' : row.area.toFixed(3) }}</span></template>
           </el-table-column>
@@ -96,18 +95,6 @@
             <template #default="{ row }">
               <div class="sub-cell">行政村：{{ villageGroupLabel(row) }}</div>
               <div class="sub-cell">片区：{{ regionGroupLabel(row) }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="等级" width="48">
-            <template #default="{ row }"><span :class="row.grade ? '' : 'hint'">{{ row.grade || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="单价（元/亩）" width="91" align="right">
-            <template #default="{ row }"><span class="num ledger-number">{{ row.price === null ? '—' : row.price.toFixed(2) }}</span></template>
-          </el-table-column>
-          <el-table-column label="状态" width="74">
-            <template #default="{ row }">
-              <StatusTag v-if="row.status" :status="row.status" />
-              <span v-else class="hint">—</span>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="150">
@@ -180,8 +167,6 @@
           <div v-if="detail.quality" class="detail-field"><div class="detail-label">质量要求</div><div class="detail-value">{{ detail.quality }}</div></div>
           <div v-if="detail.updatedAt" class="detail-field"><div class="detail-label">更新时间</div><div class="detail-value">{{ detail.updatedAt }}</div></div>
           <div class="detail-field"><div class="detail-label">核算面积</div><div class="detail-value">{{ detail.area === null ? '—' : detail.area.toFixed(3) + ' 亩' }}</div></div>
-          <div class="detail-field"><div class="detail-label">作业单价</div><div class="detail-value">{{ detail.price === null ? '—' : detail.price.toFixed(2) + ' 元/亩' }}</div></div>
-          <div class="detail-field"><div class="detail-label">作物</div><div class="detail-value">{{ detail.crop }}</div></div>
           <div class="detail-field"><div class="detail-label">分组归属</div><div class="detail-value">{{ detailGroupText }}</div></div>
         </div>
 
@@ -219,7 +204,6 @@
             <div class="grid cols-2">
               <div class="mini-metric"><div class="v num">{{ detail.workCount === null ? '—' : detail.workCount }}</div><div class="l">累计作业次数</div></div>
               <div class="mini-metric"><div class="v num">{{ detail.lastWork || '—' }}</div><div class="l">最近作业日期</div></div>
-              <div class="mini-metric"><div class="v num">{{ detail.grade || '—' }}</div><div class="l">地力等级</div></div>
               <div class="mini-metric"><div class="v num">{{ detail.version || '—' }}</div><div class="l">当前版本</div></div>
             </div>
           </el-tab-pane>
