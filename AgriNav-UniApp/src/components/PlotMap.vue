@@ -197,8 +197,11 @@ function syncOverlays() {
     if (!aPolyExecuted) {
       aPolyExecuted = new window.AMap.Polyline({
         path: toPath(exe),
-        strokeColor: '#14513d',
-        strokeWeight: 5,
+        strokeColor: '#FF8A00',
+        strokeWeight: 6,
+        isOutline: true,
+        outlineColor: 'rgba(10,18,12,0.85)',
+        borderWeight: 2,
         strokeLinecap: 'round',
         zIndex: 60
       })
@@ -213,9 +216,12 @@ function syncOverlays() {
     if (!aPolyTrack) {
       aPolyTrack = new window.AMap.Polyline({
         path: toPath(trk),
-        strokeColor: '#F0A63A',
-        strokeWeight: 3,
+        strokeColor: '#FFE066',
+        strokeWeight: 4,
         strokeStyle: 'dashed',
+        isOutline: true,
+        outlineColor: 'rgba(10,18,12,0.7)',
+        borderWeight: 1.5,
         zIndex: 55
       })
       aPolyTrack.setMap(aMap)
@@ -299,11 +305,11 @@ function initRealMap() {
   const path = gcjBoundary.value.map((p) => [p.longitude, p.latitude])
   aPolygon = new window.AMap.Polygon({
     path,
-    strokeColor: '#1C6A4F',
-    strokeWeight: 3.5,
+    strokeColor: '#FFFFFF',
+    strokeWeight: 2.5,
     strokeStyle: 'solid',
-    fillColor: '#C8F45A',
-    fillOpacity: currentMode.value === 'satellite' ? 0.16 : 0.3,
+    fillColor: '#7BF1A8',
+    fillOpacity: currentMode.value === 'satellite' ? 0.1 : 0.26,
     zIndex: 50
   })
   aPolygon.setMap(aMap)
@@ -663,8 +669,8 @@ function render(data, retry) {
   if (data.boundary && data.boundary.length >= 3) {
     const polygon = new AMap.Polygon({
       path: data.boundary.map(p => [p.longitude, p.latitude]),
-      strokeColor: '#1C6A4F', strokeWeight: 3.5, strokeStyle: 'solid',
-      fillColor: '#C8F45A', fillOpacity: data.mapType === 'satellite' ? 0.16 : 0.3, zIndex: 50
+      strokeColor: '#FFFFFF', strokeWeight: 2.5, strokeStyle: 'solid',
+      fillColor: '#7BF1A8', fillOpacity: data.mapType === 'satellite' ? 0.1 : 0.26, zIndex: 50
     })
     polygon.setMap(aMap)
     aOverlays.push(polygon)
@@ -712,7 +718,7 @@ function render(data, retry) {
   if (data.executed && data.executed.length > 1) {
     const pl = new AMap.Polyline({
       path: data.executed.map(p => [p.longitude, p.latitude]),
-      strokeColor: '#14513d', strokeWeight: 5, zIndex: 60
+      strokeColor: '#FF8A00', strokeWeight: 6, isOutline: true, outlineColor: 'rgba(10,18,12,0.85)', borderWeight: 2, zIndex: 60
     })
     pl.setMap(aMap); aOverlays.push(pl)
   }
@@ -720,7 +726,7 @@ function render(data, retry) {
   if (data.trajectory && data.trajectory.length > 1) {
     const pl = new AMap.Polyline({
       path: data.trajectory.map(p => [p.longitude, p.latitude]),
-      strokeColor: '#F0A63A', strokeWeight: 3, strokeStyle: 'dashed', zIndex: 55
+      strokeColor: '#FFE066', strokeWeight: 4, strokeStyle: 'dashed', isOutline: true, outlineColor: 'rgba(10,18,12,0.7)', borderWeight: 1.5, zIndex: 55
     })
     pl.setMap(aMap); aOverlays.push(pl)
   }
@@ -964,9 +970,9 @@ export default {
   margin-right: 8rpx;
 }
 
-.legend-dot--plot { background: #e4f1e9; border: 1rpx solid #1c6a4f; }
-.legend-dot--track { background: #f0a63a; }
-.legend-dot--done  { background: #14513d; }
+.legend-dot--plot { background: rgba(123, 241, 168, 0.28); border: 2rpx solid #ffffff; }
+.legend-dot--track { background: #ffe600; border: 1rpx solid #7a4b00; }
+.legend-dot--done  { background: #ff8a00; border: 1rpx solid #7a3200; }
 
 .legend-note {
   margin-left: auto;

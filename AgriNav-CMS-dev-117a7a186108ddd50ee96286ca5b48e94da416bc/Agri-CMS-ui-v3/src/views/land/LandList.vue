@@ -340,7 +340,15 @@
           <el-input-number v-model="landForm.landArea" :min="0.01" :precision="2" :step="0.5" style="width: 160px" />
           <span class="hint" style="margin-left: 8px">亩，必须大于 0</span>
         </el-form-item>
-        <el-form-item label="边界 WKT" required><el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" /></el-form-item>
+        <el-form-item label="边界 WKT" required>
+          <div style="width: 100%">
+            <el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" />
+            <div class="hint" style="margin-top: 4px; line-height: 1.6">
+              边界只圈耕种地块本身：沿田埂或路肩内侧走线，机耕道、生产路、沟渠、树带以及相邻地块都不要圈进来；
+              地块有缺角、被道路切开的，就按实际形状多点描边，不要为了好画直接框成矩形。
+            </div>
+          </div>
+        </el-form-item>
         <el-form-item label="中心点 WKT" required><el-input v-model="landForm.centerPoint" placeholder="POINT(lng lat)" /></el-form-item>
         <el-form-item label="测量方法" required><el-input v-model="landForm.measurementMethod" placeholder="如：无人机测绘 / RTK 打点" /></el-form-item>
         <el-form-item label="所属者" required><el-input v-model="landForm.ownerName" placeholder="权属人姓名" /></el-form-item>

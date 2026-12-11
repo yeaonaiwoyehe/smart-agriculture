@@ -2,7 +2,7 @@
   <AmapMap
     v-if="useAmap"
     :fit-track="fitTrack"
-    v-bind="{ lands, machines, heat, tracks, activeTrack, breakBefore, playIndex, anomalies, selectedLand, height, showLabels, showLegend, live }"
+    v-bind="{ lands, machines, heat, tracks, activeTrack, breakBefore, playIndex, anomalies, selectedLand, height, showLabels, showLegend, live, finished }"
     @select-land="$emit('select-land', $event)"
     @select-machine="$emit('select-machine', $event)"
     @error="onAmapError"
@@ -205,6 +205,8 @@ const props = defineProps({
   showLabels: { type: Boolean, default: true },
   showLegend: { type: Boolean, default: true },
   live: { type: String, default: '' },
+  // 已完工才画终点
+  finished: { type: Boolean, default: false },
   // 计算投影范围的稳定原始点（WGS84）。传入时不受轨迹滤波、播放进度影响
   bounds: { type: Array, default: () => [] }
 })
