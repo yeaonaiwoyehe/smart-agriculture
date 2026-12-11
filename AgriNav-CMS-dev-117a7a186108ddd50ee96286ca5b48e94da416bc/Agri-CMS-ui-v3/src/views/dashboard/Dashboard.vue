@@ -291,7 +291,12 @@ const completionText = computed(() => {
 const completionFoot = computed(() => {
   if (data.value?.completionRate?.error) return data.value.completionRate.error.message
   if (data.value?.completionRate?.value === null) return '暂无数据'
-  return dayOverDayText.value ? '实时口径 · ' + dayOverDayText.value : '实时：已完成 / 全部（不含已删除）'
+  const d = data.value?.completionRate
+  // 状态口径：3 = 已完成，1 = 已下架（不计入分子）
+  const counts = d?.total
+    ? `已完成 ${d.finished} / ${d.total} 单`
+    : '已完成 / 全部（不含已删除）'
+  return dayOverDayText.value ? `${counts} · ${dayOverDayText.value}` : counts
 })
 
 const activeText = computed(() => {
