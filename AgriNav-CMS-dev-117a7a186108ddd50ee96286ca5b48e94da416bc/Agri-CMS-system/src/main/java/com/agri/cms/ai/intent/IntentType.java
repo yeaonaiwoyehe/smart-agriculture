@@ -57,6 +57,8 @@ public enum IntentType {
             List.of(), "查询地块面积、位置与分布，如：这个片区有多少亩"),
     QUERY_ALERT_LIST("QUERY_ALERT_LIST", "查询异常", "ma",
             List.of(), "查询异常告警与复核，如：有哪些异常工单"),
+    QUERY_PRICING("QUERY_PRICING", "查询作业单价", "ma",
+            List.of(), "查询某类作业的单价与计价规则，如：旋耕多少钱一亩、单价是多少"),
 
     // ===== 通用 =====
     CHITCHAT("CHITCHAT", "闲聊问候", "common",

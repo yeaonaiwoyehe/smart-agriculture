@@ -101,11 +101,26 @@ public class QueryTodayTasksTool implements AgentTool {
      * 只输出卡片条目，不再附加「今天没有可接的新任务」等说明文字，
      * 让 App 端的回复样式与任务卡片保持一致（编号、名称、地块、面积、单价、金额、截止）。
      */
+    /** 当前调用者是否是管理端视角（管理员 / 公司管理员 / 片区组长） */
+    private boolean isManagerView() {
+        try {
+            Long userId = SecurityUtils.getUserId();
+            return SecurityUtils.isAdmin(userId)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader");
+        } catch (Exception e) {
+            return false;
+        }
+    }
     private String render(TaskQueryResult result) {
         List<TaskCard> available = result.availableTasks() == null ? List.of() : result.availableTasks();
         List<TaskCard> mine = result.myTasks() == null ? List.of() : result.myTasks();
         if (available.isEmpty() && mine.isEmpty()) {
-            return "今天没有可接的新任务，你名下也没有进行中的任务。";
+            // 管理端问的是"全平台还有哪些活"，不该用"你名下"这种机手口吻
+            return isManagerView()
+                    ? "当前没有可接单的新任务，也没有进行中的作业。"
+                    : "今天没有可接的新任务，你名下也没有进行中的任务。";
         }
 
         StringBuilder sb = new StringBuilder();
