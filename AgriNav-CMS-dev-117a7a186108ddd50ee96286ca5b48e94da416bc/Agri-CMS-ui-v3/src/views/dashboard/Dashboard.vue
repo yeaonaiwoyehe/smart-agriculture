@@ -7,6 +7,25 @@
       </template>
     </PageHeader>
 
+    <!-- 今日运营条（老板/管理者视角）：一眼看出团队现在卡在哪，而不是"平台有多少东西" -->
+    <div v-if="adminAll" class="ops-strip">
+      <div
+        v-for="o in opsItems"
+        :key="o.key"
+        class="ops-item"
+        :class="o.tone"
+        :title="o.hint"
+        @click="router.push(o.path)"
+      >
+        <div class="ops-top">
+          <span class="ops-num">{{ o.value }}</span>
+          <span class="ops-unit">{{ o.unit }}</span>
+        </div>
+        <div class="ops-label">{{ o.label }}</div>
+        <div class="ops-hint">{{ o.hint }}</div>
+      </div>
+    </div>
+
     <!-- admin：运营总览原有全局指标，保持既有行为不变 -->
     <div class="grid stat-grid" v-if="adminAll">
       <StatCard label="地块总数" :value="landCount" unit="块" icon="MapLocation" :foot="landsFoot" />
@@ -17,8 +36,8 @@
       <StatCard label="作业完成率" :value="completionText" unit="%" icon="CircleCheck" tone="amber"
         :foot="completionFoot" />
       <StatCard label="用户活跃率" :value="activeText" unit="%" icon="DataLine" tone="amber" :foot="activeFoot" />
-      <StatCard label="Agent 交互审计记录数" :value="agentAuditText" unit="条" icon="Tickets"
-        :foot="agentAuditFoot" />
+      <StatCard label="超时未完成" :value="ops.timeout" unit="单" icon="Warning" tone="red"
+        foot="超过截止时间仍未完成" />
     </div>
 
     <!-- S15.4 队长工作台：全部数据来自后端已按片区过滤的真实接口，逐模块错误隔离 -->
@@ -126,7 +145,7 @@ import { useRouter } from 'vue-router'
 import { MagicStick, Refresh, Promotion, Tickets, TrendCharts, ChatDotRound, View, Warning, Document } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
-import { getDashboard, getLeaderDashboard } from '@/services/api'
+import { getDashboard, getLeaderDashboard, getDispatchStats, listAgentAlerts, listReviewRequests } from '@/services/api'
 import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -291,6 +310,46 @@ const mapSub = computed(() => {
   return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机 · ${heatPoints.value.length} 个热力点`
 })
 
+/* ---- 今日运营条：管理者视角看"团队现在卡在哪"，不是"我有什么待办" ---- */
+const ops = ref({ dispatched: '—', working: '—', timeout: '—', alertPending: '—', reviewPending: '—' })
+const opsLoading = ref(false)
+
+async function loadOps() {
+  if (!adminAll.value) return
+  opsLoading.value = true
+  // 逐项容错：某个接口失败只让该项显示「—」，不影响其他项
+  const safe = async (fn, fallback = '—') => {
+    try {
+      return await fn()
+    } catch (e) {
+      return fallback
+    }
+  }
+  const [dispatch, alerts, reviews] = await Promise.all([
+    safe(() => getDispatchStats(), null),
+    safe(() => listAgentAlerts({ pageNum: 1, pageSize: 1, status: 'PENDING' }), null),
+    safe(() => listReviewRequests({ pageNum: 1, pageSize: 200 }), null)
+  ])
+  const pendingReviews = Array.isArray(reviews)
+    ? reviews.filter((r) => String(r.status || '').toUpperCase().includes('PEND')).length
+    : '—'
+  ops.value = {
+    dispatched: dispatch ? String(dispatch.dispatched ?? 0) : '—',
+    working: dispatch ? String(dispatch.accepted ?? 0) : '—',
+    timeout: dispatch ? String(dispatch.timeout ?? 0) : '—',
+    alertPending: alerts ? String(alerts.total ?? 0) : '—',
+    reviewPending: String(pendingReviews)
+  }
+  opsLoading.value = false
+}
+
+const opsItems = computed(() => [
+  { key: 'dispatched', label: '待接单', value: ops.value.dispatched, unit: '单', tone: 'amber', path: '/dispatch', hint: '已派发但机手还没接，需要催办' },
+  { key: 'working', label: '机手作业中', value: ops.value.working, unit: '单', tone: 'green', path: '/monitor', hint: '已认领、正在田间作业' },
+  { key: 'timeout', label: '超时未完成', value: ops.value.timeout, unit: '单', tone: 'red', path: '/dispatch', hint: '超过截止时间仍未完成' },
+  { key: 'alertPending', label: '待处理异常', value: ops.value.alertPending, unit: '条', tone: 'red', path: '/monitor', hint: '机手上报的异常还没处置' },
+  { key: 'review', label: '待复核', value: ops.value.reviewPending, unit: '单', tone: 'blue', path: '/workorders', hint: '面积/轨迹争议等复核申请' }
+])
 async function load() {
   // S14.53C-6B / S15.4：finance 及未识别角色不发起任何 Dashboard 数据请求（api.js 层已同步门禁）。
   // team_leader 走 getLeaderDashboard（真实片区接口聚合），admin 走原 getDashboard（全局指标）。
@@ -308,6 +367,8 @@ async function load() {
       }
     } else {
       data.value = await getDashboard()
+      // 与主体数据并行拉取今日运营指标
+      loadOps()
     }
   } catch (err) {
     fatalError.value = '运营数据加载失败，请稍后重试。'
@@ -327,6 +388,35 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* 今日运营条 */
+.ops-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.ops-item {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--brand-600);
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+.ops-item:hover {
+  box-shadow: 0 6px 18px rgba(18, 52, 36, 0.1);
+  transform: translateY(-1px);
+}
+.ops-item.amber { border-left-color: #d97706; }
+.ops-item.green { border-left-color: #16a34a; }
+.ops-item.red { border-left-color: #dc2626; }
+.ops-item.blue { border-left-color: #2563eb; }
+.ops-top { display: flex; align-items: baseline; gap: 3px; }
+.ops-num { font-size: 24px; font-weight: 750; line-height: 1.1; color: var(--text-1); font-variant-numeric: tabular-nums; }
+.ops-unit { font-size: 11px; color: var(--text-3); }
+.ops-label { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.ops-hint { margin-top: 2px; font-size: 10.5px; color: var(--text-3); }
 .stat-grid { grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
 .quick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .quick-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; transition: border-color .15s; }
