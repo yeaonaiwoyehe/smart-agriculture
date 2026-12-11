@@ -134,9 +134,11 @@ function addLands(allPoints) {
       const c = toLngLat(l.centerLngLat || l.center) || pts[0]
       const marker = new AMap.Marker({
         position: c,
-        content: `<div style="background:#fff;border:1px solid #dfe8e2;border-radius:5px;padding:2px 6px;font-size:11px;color:#28473a;white-space:nowrap">${l.name} · ${l.area}亩</div>`,
+        content: `<div style="cursor:pointer;background:#fff;border:1px solid #dfe8e2;border-radius:5px;padding:2px 6px;font-size:11px;color:#28473a;white-space:nowrap">${l.name} · ${l.area}亩</div>`,
         offset: new AMap.Pixel(-30, -12)
       })
+      // 标签覆盖在地块中心，用户往往直接点名字；这里也派发同一事件
+      marker.on('click', () => emit('select-land', l))
       map.add(marker); overlays.push(marker)
     }
   })

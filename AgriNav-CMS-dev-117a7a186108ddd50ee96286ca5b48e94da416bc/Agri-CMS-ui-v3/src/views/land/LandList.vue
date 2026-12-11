@@ -377,6 +377,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, InfoFilled, MagicStick, Picture, Plus, Upload } from '@element-plus/icons-vue'
 import AddressCascade from '@/components/AddressCascade.vue'
@@ -806,9 +807,27 @@ function loadLands() {
   return Promise.all([loadLandPage(), loadLandSummary()])
 }
 
-onMounted(() => {
+const route = useRoute()
+
+onMounted(async () => {
   if (blocked.value) return // S14.53C-6D：finance/未识别角色不发起任何地块请求
-  loadLands()
+  await loadLands()
+  // 从地图点进来时带 ?focus=<地块id>：自动打开该地块详情
+  const focusId = route.query.focus
+  if (focusId) {
+    const row = lands.value.find((l) => String(l.id) === String(focusId))
+    if (row) {
+      openDetail(row)
+    } else {
+      // 列表未命中（可能不在当前分页），按 id 再拉一次
+      try {
+        const detailRow = await getLand(String(focusId))
+        if (detailRow) openDetail(detailRow)
+      } catch (e) {
+        ElMessage.warning('未找到该地块，可能已删除或不在当前权限范围')
+      }
+    }
+  }
 })
 
 watch([keyword, district], () => {

@@ -344,7 +344,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Picture, Plus, Refresh } from '@element-plus/icons-vue'
 import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, listWorkTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
@@ -358,6 +358,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
 
 const router = useRouter()
+const route = useRoute()
 const loading = ref(false)
 /* S14.43B：本页关键请求逐个超时保护，任一接口挂起不再导致整页永久 Loading */
 const DATA_REQUEST_TIMEOUT = 20000
@@ -947,9 +948,15 @@ async function retryBase() {
   await loadBase()
 }
 
-onMounted(() => {
+onMounted(async () => {
   // 类型字典 / 作物字典 / 农机列表 / 作业类型字典互不依赖，并行加载缩短首屏；地块不在首屏加载
-  Promise.allSettled([loadTypes(), loadCrops(), loadBase(), loadWorkTypeOptions()])
+  await Promise.allSettled([loadTypes(), loadCrops(), loadBase(), loadWorkTypeOptions()])
+  // 从地图点进来时带 ?focus=<农机id>：自动打开该农机详情
+  const focusId = route.query.focus
+  if (focusId) {
+    const row = (allMachines.value || []).find((m) => String(m.id) === String(focusId))
+    if (row) openDetail(row)
+  }
 })
 
 function openDetail(row) {
