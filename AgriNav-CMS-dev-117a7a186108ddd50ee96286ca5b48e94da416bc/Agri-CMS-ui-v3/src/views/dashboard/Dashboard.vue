@@ -468,10 +468,10 @@ async function load() {
 }
 
 function goLand(land) {
-  router.push(land?.id ? `/land?focus=${land.id}` : '/land')
+  router.push(land?.id ? `/lands?focus=${land.id}` : '/lands')
 }
 function goMachine(machine) {
-  router.push(machine?.id ? `/machinery?focus=${machine.id}` : '/machinery')
+  router.push(machine?.id ? `/machines?focus=${machine.id}` : '/machines')
 }
 
 onMounted(load)
