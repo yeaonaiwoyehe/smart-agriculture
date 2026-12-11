@@ -132,8 +132,8 @@ async function flush() {
 export interface LiveStartOptions {
   /** 地块边界（WGS84）：提供后可在「路线」来源下生成贴地作业路径 */
   boundary?: LatLngPoint[]
-  /** 作业幅宽（厘米），决定行距 */
-  widthCm?: number
+  /** 作业幅宽（米，与作业单 order.width 同单位），决定行距 */
+  widthMetres?: number
 }
 
 /** 开始上报：重复调用同一单号不会重复起定时器 */
@@ -146,7 +146,8 @@ export function startLiveReporting(orderId: string, options: LiveStartOptions = 
   route = []
   routeCursor = 0
   if (source === 'route') {
-    const widthMetres = options.widthCm && options.widthCm > 0 ? options.widthCm / 100 : 6
+    // 注意单位：作业单 order.width 是「米」（api/work.ts 已把后端厘米除以 100），这里不再换算
+    const widthMetres = options.widthMetres && options.widthMetres > 0 ? options.widthMetres : 6
     route = planSerpentineRoute(options.boundary || [], {
       widthMetres,
       stepMetres: ROUTE_SPEED_MPS * (SAMPLE_INTERVAL_MS / 1000)
