@@ -320,6 +320,7 @@
           <span class="hint" style="margin-right: auto">复核结果将写入作业单并进入结算候选，操作全程留痕。</span>
           <el-button v-if="canArchive" type="primary" :loading="archiveLoading" @click="runArchive">归档并核算</el-button>
           <el-tag v-else-if="hasArchivedWorkorder(detail)" type="success">已归档</el-tag>
+      <el-button v-if="canSubmitReview" type="warning" plain :loading="reviewSubmitting" @click="openSubmitReview">提交复核申请</el-button>
           <el-button v-if="canFinalReview" type="danger" plain :disabled="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
           <el-button v-else-if="canInitialReview" type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">驳回</el-button>
           <el-button :disabled="reviewLocked" @click="openCorrect">人工修正</el-button>
@@ -329,6 +330,32 @@
       </div>
     </el-drawer>
 
+    <!-- 提交复核申请：机手异议 → 队长初核 → 管理员终审 的第一步 -->
+    <el-dialog v-model="reviewSubmitVisible" title="提交复核申请" width="480px" :close-on-click-modal="false">
+      <el-form label-width="96px">
+        <el-form-item label="作业单">
+          <span class="mono">{{ detail?.id }}</span>
+        </el-form-item>
+        <el-form-item label="系统面积">
+          <span class="num">{{ fmtArea(detail?.effectiveArea) }} 亩</span>
+        </el-form-item>
+        <el-form-item label="主张面积">
+          <el-input v-model="reviewSubmitForm.claimedArea" placeholder="你主张的有效面积（亩，选填）" />
+        </el-form-item>
+        <el-form-item label="异议原因" required>
+          <el-input v-model="reviewSubmitForm.reason" type="textarea" :rows="3"
+            placeholder="如：GPS 轨迹漏采，实际作业 40 亩" />
+        </el-form-item>
+      </el-form>
+      <div class="hint-line">
+        <el-icon :size="13"><WarningFilled /></el-icon>
+        <span>提交后进入「待初核」，由队长初核、管理员终审；复核结果会写入作业单并进入结算候选。</span>
+      </div>
+      <template #footer>
+        <el-button @click="reviewSubmitVisible = false">取消</el-button>
+        <el-button type="primary" :loading="reviewSubmitting" @click="doSubmitReview">提交申请</el-button>
+      </template>
+    </el-dialog>
     <!-- S14.27F-2：轨迹点级人工修正「准备态」。只规划数据结构与交互，不接入 POST /corrections，
          任何按钮都不发送写请求；提交入口保持不可执行，待后续明确授权。 -->
     <el-dialog v-model="correctVisible" title="轨迹点人工修正（准备态 · 暂不可提交）" width="600px" :before-close="handleCorrectBeforeClose">
@@ -470,7 +497,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheckFilled, Download, InfoFilled, MagicStick, VideoPause, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, submitReviewRequest, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
 import { isAdminRole, isAdminUser, isSuperAdmin, isTeamLeader } from '@/stores/permission'
 import { useUserStore } from '@/stores/user'
 import { optionalNum } from '@/utils/adapter'
@@ -510,6 +537,9 @@ function toggleMapMode() {
 }
 const allRows = ref([])
 const reviewRequests = ref([])
+const reviewSubmitVisible = ref(false)
+const reviewSubmitting = ref(false)
+const reviewSubmitForm = reactive({ claimedArea: '', reason: '' })
 const reviewError = ref(null)
 const trajectoryTotal = ref(0)
 const trajectoryTruncated = ref(false)
@@ -883,6 +913,42 @@ const anomalyRuleList = computed(() => {
   return rows.filter((x) => x.value)
 })
 const maxIndex = computed(() => Math.max(displayTrack.value.length - 1, 0))
+// 还没有复核申请、且作业单已核算（或已归档）时才显示「提交复核申请」
+const canSubmitReview = computed(() => {
+  const d = detail.value
+  if (!d || !canLoadWorkorders.value) return false
+  if (!d.id?.startsWith('WO-')) return false
+  if (reviewFor(d.id)) return false
+  const status = webStatus(d)
+  return ['已核算', '待核算'].includes(status) || hasArchivedWorkorder(d)
+})
+function openSubmitReview() {
+  reviewSubmitForm.claimedArea = ''
+  reviewSubmitForm.reason = ''
+  reviewSubmitVisible.value = true
+}
+async function doSubmitReview() {
+  const d = detail.value
+  if (!d) return
+  if (!reviewSubmitForm.reason.trim()) {
+    ElMessage.warning('请填写异议原因')
+    return
+  }
+  if (reviewSubmitting.value) return
+  reviewSubmitting.value = true
+  try {
+    await submitReviewRequest(d.id, reviewSubmitForm.claimedArea, reviewSubmitForm.reason)
+    ElMessage.success('复核申请已提交，状态：待初核')
+    reviewSubmitVisible.value = false
+    await load()
+    const target = allRows.value.find((w) => w.id === d.id)
+    if (target) detail.value = target
+  } catch (error) {
+    ElMessage.error('提交复核申请失败：' + (error?.message || error?.payload?.msg || '未知错误'))
+  } finally {
+    reviewSubmitting.value = false
+  }
+}
 const reviewLocked = computed(() => {
   const r = detail.value ? reviewFor(detail.value.id) : null
   if (!r) return false
