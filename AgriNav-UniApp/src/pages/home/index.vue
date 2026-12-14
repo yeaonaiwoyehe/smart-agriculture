@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
+import { ensureLiveReporting } from '@/utils/liveSession'
 import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import AppTabBar from '@/components/AppTabBar.vue'
@@ -92,6 +93,7 @@ const quick = [
 ]
 
 onShow(() => {
+  void ensureLiveReporting()
   void load()
 })
 

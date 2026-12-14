@@ -3,6 +3,7 @@ import type { UserProfile } from '@/types'
 import { isMockEnabled } from '@/config'
 import * as authApi from '@/api/auth'
 import * as userApi from '@/api/user'
+import { stopLiveSession } from '@/utils/liveSession'
 import {
   clearAuth,
   getCachedUser,
@@ -101,6 +102,7 @@ export const useUserStore = defineStore('user', {
       return userApi.fetchMachineryList()
     },
     logout() {
+      stopLiveSession()
       void authApi.logout()
       this.token = ''
       this.rsaPublicKey = ''
