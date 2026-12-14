@@ -150,6 +150,10 @@ public class DispatchService {
         if (work.getStatus() != null && work.getStatus() == 1) {
             throw new ServiceException("农活 " + farmWorkId + " 已下架，无法派单");
         }
+        // 3 = 已完成：已完成的活不能再派一次，否则会重开作业、重复计面积
+        if (work.getStatus() != null && work.getStatus() == 3) {
+            throw new ServiceException("农活「" + work.getName() + "」已完成，不能重复派单");
+        }
         if (work.getStatus() != null && work.getStatus() == 4) {
             throw new ServiceException("农活「" + work.getName() + "」已截止，请先延长截止时间再派单");
         }
