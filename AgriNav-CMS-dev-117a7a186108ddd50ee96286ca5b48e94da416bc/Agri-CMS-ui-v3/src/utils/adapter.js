@@ -447,6 +447,10 @@ export function statementFromBackend(row = {}) {
     deduction: null, // 后端无扣减概念，生成时 totalAmount = Σ(area × unitPrice)
     status: row.statusText || statusMap[num(row.status, -1)] || '',
     statusRaw: row.status === null || row.status === undefined ? null : Number(row.status),
+    // 补差结算单：settlementType=1，sourceSettlementId 指向原结算单
+    settlementType: optionalNum(row.settlementType) ?? 0,
+    sourceSettlementId: str(row.sourceSettlementId),
+    remark: row.remark || '',
     createdAt: row.createTime || '',
     updatedAt: row.updateTime || '',
     createBy: row.createBy || '',

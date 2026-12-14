@@ -41,6 +41,15 @@ public class Settlement {
     /** 0 已生成 1 已确认 2 已付款 */
     private Short status;
 
+    /** 结算单类型：0 正常结算单，1 补差结算单 */
+    private Short settlementType;
+
+    /** 补差单对应的源结算单主键（正常单为空） */
+    private Long sourceSettlementId;
+
+    /** 备注（补差原因等） */
+    private String remark;
+
     private String createBy;
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
@@ -119,6 +128,30 @@ public class Settlement {
 
     public void setStatus(Short status) {
         this.status = status;
+    }
+
+    public Short getSettlementType() {
+        return settlementType;
+    }
+
+    public void setSettlementType(Short settlementType) {
+        this.settlementType = settlementType;
+    }
+
+    public Long getSourceSettlementId() {
+        return sourceSettlementId;
+    }
+
+    public void setSourceSettlementId(Long sourceSettlementId) {
+        this.sourceSettlementId = sourceSettlementId;
+    }
+
+    public String getRemark() {
+        return remark;
+    }
+
+    public void setRemark(String remark) {
+        this.remark = remark;
     }
 
     public String getCreateBy() {
