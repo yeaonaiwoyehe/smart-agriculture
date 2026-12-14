@@ -1225,7 +1225,7 @@ export async function listReviewRequests(params = {}) {
  */
 export async function applyReviewClaimedArea(reviewId) {
   if (!reviewId) throw new Error('缺少复核单号')
-  await post(`/reviewRequest/${reviewId}/apply-area`, {})
+  await remote.remoteReviewApplyArea(reviewId)
   return { ok: true }
 }
 export async function submitReviewRequest(trajectoryInfoId, claimedArea, reason) {

@@ -221,6 +221,7 @@ export const remoteReviewSubmit = (data) => post('/reviewRequest', data)
  * 复核接口后端使用 @RequestParam Long id 接收 ReviewRequest 主键。
  * 雪花 Long 需先转字符串再交给 request 层处理，避免 JS Number 丢精度。
  */
+export const remoteReviewApplyArea = (id) => post(/reviewRequest//apply-area, {})
 export const remoteReviewInitial = (id, pass, comment) => put('/reviewRequest/initial', undefined, { id: String(id), pass, comment })
 export const remoteReviewFinal = (id, pass, comment) => put('/reviewRequest/final', undefined, { id: String(id), pass, comment })
 export const remotePriceRuleList = (params = {}) => api.getPricingRuleList(params)
