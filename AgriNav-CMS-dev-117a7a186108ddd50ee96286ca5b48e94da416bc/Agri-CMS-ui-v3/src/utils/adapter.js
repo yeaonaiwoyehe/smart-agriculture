@@ -42,6 +42,22 @@ export function trajectoryPointsFromBackend(points) {
   return { track, trackTimes }
 }
 
+/**
+ * 后端 LocalDateTime 序列化成 "2026-12-09T20:36:14.600591"（6 位微秒、无时区）。
+ * 这种字符串不符合 ECMAScript 日期格式（小数位只能是 3 位），浏览器会回退成按 UTC 解析，
+ * 再按本地时区输出就整体偏 +8 小时（20:36 显示成次日 04:36）。
+ * 业务时间列本来就存北京时间墙上时间，这里统一裁成 "YYYY-MM-DD HH:mm:ss" 的墙上时间，
+ * 既消除解析歧义，也不再让下游任何 new Date() 做出时区换算。
+ */
+export function wallClockTime(value) {
+  const text = str(value).trim()
+  if (!text) return ''
+  const m = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?/)
+  if (!m) return text
+  const pad = (v) => String(v).padStart(2, '0')
+  return `${m[1]}-${pad(m[2])}-${pad(m[3])} ${pad(m[4])}:${m[5]}:${pad(m[6] || '0')}`
+}
+
 export const num = (v, d = 0) => {
   const n = Number(v)
   return Number.isFinite(n) ? n : d
@@ -278,6 +294,8 @@ export function farmWorkTaskFromBackend(row = {}) {
     // 后端 area 是 BigDecimal 可为 null（作业亩数）；S14.25B 改为缺失即 null，
     // 页面（FarmWorkList formatArea / DispatchBoard ?? '—'）按缺失态显示，真实 0 仍显示 0
     area: optionalNum(row.area),
+    // 实际完成面积：该农活下已归档作业单 GPS 核算面积合计，未核算前为 null
+    actualArea: optionalNum(row.actualArea),
     endTime: row.endTime || '',
     deadline: row.endTime || '',
     phoneNumber: row.phoneNumber || '',
@@ -340,8 +358,8 @@ export function workorderFromBackend(row = {}) {
   const parsed = trajectoryPointsFromBackend(row.points ?? row.boundary)
   const track = Array.isArray(row.track) ? row.track : parsed.track
   const trackTimes = Array.isArray(row.trackTimes) ? row.trackTimes : parsed.trackTimes
-  const startAt = row.startAt || row.startTime || row.createTime || ''
-  const endAt = row.endAt || row.endTime || ''
+  const startAt = wallClockTime(row.startAt || row.startTime || row.createTime || '')
+  const endAt = wallClockTime(row.endAt || row.endTime || '')
   const startText = String(startAt)
   const endText = String(endAt)
   const start = startAt ? new Date(startText.includes('T') ? startText : startText.replace(/-/g, '/')).getTime() : NaN
@@ -546,6 +564,12 @@ export function workDispatchFromBackend(row = {}) {
     farmWorkName: row.farmWorkName || '',
     plotId: toStringId(row.plotId),
     workType: row.workType || '',
+    // 作业类型名称：后端填 workTypeName，旧数据只有编码时退回编码展示
+    workTypeName: row.workTypeName || '',
+    machineId: toStringId(row.machineId),
+    machineName: row.machineName || '',
+    // 派单单价（元/亩）：可为空，null 表示未约定单价，由价格规则兜底
+    unitPrice: optionalNum(row.unitPrice),
     assigneeId: toStringId(row.assigneeId),
     assigneeName: row.assigneeName || '',
     assigneeNick: row.assigneeNick || '',

@@ -2,7 +2,7 @@
   <AmapMap
     v-if="useAmap"
     :fit-track="fitTrack"
-    v-bind="{ lands, machines, heat, tracks, activeTrack, breakBefore, playIndex, anomalies, selectedLand, height, showLabels, showLegend, live }"
+    v-bind="{ lands, machines, heat, tracks, activeTrack, breakBefore, playIndex, anomalies, selectedLand, height, showLabels, showLegend, live, finished }"
     @select-land="$emit('select-land', $event)"
     @select-machine="$emit('select-machine', $event)"
     @error="onAmapError"
@@ -82,7 +82,7 @@
           >
             <title>{{ l.name }} · {{ l.area }} 亩 · {{ l.status }}</title>
           </polygon>
-          <g v-for="l in projectedLands" :key="'t' + l.id" pointer-events="none">
+          <g v-for="l in projectedLands" :key="'t' + l.id" class="land-label" @click="$emit('select-land', fitLands ? l.source : l)">
             <text
               v-if="showLabels"
               :x="l.center[0]"
@@ -134,12 +134,12 @@
           </g>
         </g>
 
-        <!-- 异常点位 -->
+        <!-- 异常点位：多到一定程度就只画点位，避免标签糊满地图 -->
         <g v-for="(a, i) in anomalies" :key="'an' + i">
           <template v-if="projectedActiveTrack[a.point]">
-            <circle :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" r="12" fill="none" stroke="#e04b4b" stroke-width="2" opacity="0.75" class="pulse" />
-            <circle :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" r="3.5" fill="#e04b4b" />
-            <text :x="projectedActiveTrack[a.point][0] + 10" :y="projectedActiveTrack[a.point][1] - 8" font-size="9.5" fill="#c53030">{{ a.type }}</text>
+            <circle v-if="anomalies.length <= 12" :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" r="12" fill="none" stroke="#e04b4b" stroke-width="2" opacity="0.75" class="pulse" />
+            <circle :cx="projectedActiveTrack[a.point][0]" :cy="projectedActiveTrack[a.point][1]" :r="anomalies.length <= 12 ? 3.5 : 2.6" fill="#e04b4b" />
+            <text v-if="anomalies.length <= 12" :x="projectedActiveTrack[a.point][0] + 10" :y="projectedActiveTrack[a.point][1] - 8" font-size="9.5" fill="#c53030">{{ a.type }}</text>
           </template>
         </g>
 
@@ -205,6 +205,8 @@ const props = defineProps({
   showLabels: { type: Boolean, default: true },
   showLegend: { type: Boolean, default: true },
   live: { type: String, default: '' },
+  // 已完工才画终点
+  finished: { type: Boolean, default: false },
   // 计算投影范围的稳定原始点（WGS84）。传入时不受轨迹滤波、播放进度影响
   bounds: { type: Array, default: () => [] }
 })
@@ -465,6 +467,7 @@ const machineColor = (m) => {
   height: 100%;
   display: block;
 }
+.land-label { cursor: pointer; }
 .land-poly {
   cursor: pointer;
   transition: fill 0.2s;

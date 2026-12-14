@@ -140,6 +140,30 @@ function dashboardGated() {
   return { gated: true, value: null }
 }
 
+/**
+ * 实时计算农活完成率：已完成 / 全部（不含逻辑删除）。
+ *
+ * 后端 /screen/getFinishedFarmWorkPercentage 读的是 Redis 日更缓存，
+ * 数据一改首页就是旧值（实测页面 22.2%，实际 20.0%），因此改为前端按列表 total 现算。
+ * 只用 pageSize=1 取 total，不拉明细。
+ *
+ * @returns {Promise<{percent: number|null}>}
+ */
+async function fetchFarmWorkCompletion() {
+  // 状态取值（与 FarmWorkList 的文案映射一致）：0 可接单 / 1 已下架 / 2 已删除 / 3 已完成。
+  // 注意：后端 Constants.AGRICULTURAL_MACHINERY_FINISHED_STATUS 曾写成 "1"，
+  // 于是大屏完成率实际按"已下架"统计，把 8/10 算成了 2/10。
+  const res = await listTasks({ pageNum: 1, pageSize: 500 })
+  const list = res?.list || []
+  const valid = list.filter((t) => Number(t.status) !== 2)
+  const finished = valid.filter((t) => Number(t.status) === 3)
+  if (!valid.length) return { percent: null, finished: 0, total: 0 }
+  return {
+    percent: Number(((finished.length / valid.length) * 100).toFixed(2)),
+    finished: finished.length,
+    total: valid.length
+  }
+}
 export async function getDashboard() {
   const admin = isAdminUser()
   const tlOnly = !admin && isTeamLeader()
@@ -150,7 +174,8 @@ export async function getDashboard() {
     admin ? dashboardCall(() => listMachines()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteLandHeatmap()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteScreen.totalArea()) : Promise.resolve(dashboardGated()),
-    admin ? dashboardCall(() => remote.remoteScreen.farmWork()) : Promise.resolve(dashboardGated()),
+    // 完成率改为实时统计（原 /screen 接口读 Redis 日更缓存，数据变化后页面上是旧值）
+    admin ? dashboardCall(() => fetchFarmWorkCompletion()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteScreen.activeUser()) : Promise.resolve(dashboardGated()),
     // 仅取真实分页总数，pageSize=1 避免拉取无用明细；total 为后端 TableDataInfo 原值
     admin ? dashboardCall(() => listAgentAuditLogs({ pageNum: 1, pageSize: 1 })) : Promise.resolve(dashboardGated())
@@ -194,7 +219,13 @@ export async function getDashboard() {
     },
     heat: { points: heatPoints, error: heatRes.error, gated: !admin },
     totalArea: { value: dashboardNumber(areaRes.value?.landArea), error: areaRes.error, gated: !admin },
-    completionRate: { value: dashboardNumber(completionRes.value?.percent), error: completionRes.error, gated: !admin },
+    completionRate: {
+      value: dashboardNumber(completionRes.value?.percent),
+      finished: completionRes.value?.finished ?? null,
+      total: completionRes.value?.total ?? null,
+      error: completionRes.error,
+      gated: !admin
+    },
     activeRate: { value: dashboardNumber(activeRes.value?.percent), error: activeRes.error, gated: !admin },
     // Agent 交互审计记录数（分页 total，不是工具调用次数/tokens）
     agentAudit: { total: dashboardNumber(agentAuditRes.value?.total), error: agentAuditRes.error, gated: !admin }
@@ -894,6 +925,11 @@ export async function dispatchOne(payload = {}) {
     assigneeId: normalizeAssigneeId(payload.assigneeId),
     deadline: normalizeDeadline(payload.deadline)
   }
+  // 指定农机与派单单价必须随单提交，否则结算拿不到议价、也无法追溯是哪台车作业
+  const machineId = toStringId(payload.machineId)
+  if (machineId) body.machineId = machineId
+  const unitPrice = optionalNum(payload.unitPrice)
+  if (unitPrice !== null && unitPrice > 0) body.unitPrice = unitPrice
   if (payload.remark) body.remark = String(payload.remark)
   const res = await dispatchApi.postDispatch(body)
   return { ...workDispatchFromBackend(unwrapData(res)), message: res?.msg || '' }
@@ -913,6 +949,10 @@ export async function dispatchBatch(payload = {}) {
     assigneeId: normalizeAssigneeId(payload.assigneeId),
     deadline: normalizeDeadline(payload.deadline)
   }
+  const machineId = toStringId(payload.machineId)
+  if (machineId) body.machineId = machineId
+  const unitPrice = optionalNum(payload.unitPrice)
+  if (unitPrice !== null && unitPrice > 0) body.unitPrice = unitPrice
   if (payload.remark) body.remark = String(payload.remark)
   const res = await dispatchApi.postDispatchBatch(body)
   const list = rowsOf(unwrapData(res)).map(workDispatchFromBackend)
@@ -1556,9 +1596,11 @@ export async function getProvinceDetailed(provinceCode) {
  * 2. 后端每轮都会新建/续写会话记录，属写副作用，未确认鉴权与会话归属前不得在共享/生产环境启用；
  * 3. confirmToken 一律不消费（不调用 /llm/tool/confirm），写操作回到业务页面处理。
  */
-export async function routeQuestion({ message, side = 'ma', conversationId } = {}) {
+export async function routeQuestion({ message, side = 'ma', conversationId, agentId } = {}) {
+  // agentId：告诉后端本次由哪个智能体处理（MA-01/MA-02…），后端据此加载对应提示词
+  // 并收敛可用工具；不传则走通用引擎，兼容旧调用。
   const payload = await remote.remoteLlmRoute(
-    { message, side, conversationId: conversationId || undefined },
+    { message, side, conversationId: conversationId || undefined, agent: agentId || undefined },
     { timeout: 60000 }
   )
   const d = payload?.data || {}
@@ -1886,6 +1928,71 @@ export async function getTrajectoryPlayback({ type = 'EFFECTIVE', trajectoryId, 
   }
 }
 
+/** 实时作业监控：在作业单的最新定位与在线状态（GET /trajectory/live/monitor）
+ *
+ * 后端契约（TrajectoryLiveController + TrajectoryLiveService，2026-12-10 新增）：
+ *   rows[]  : { trajectoryId, phoneNumber, operatorName, workType, plotId, plotName, width,
+ *               startTime, longitude, latitude, lastTime, pointCount, online, idleSeconds }
+ *   summary : { working, online, offline, withPoint, onlineWindowSeconds, now }
+ * 数据源是「作业中（status=0 且未归档）」作业单在 effective_point_buffer 里的暂存点，
+ * 由 App 手机端在作业中每 5 秒上报（POST /trajectory/live/report）；
+ * online = 距最近一次上报 ≤ onlineWindowSeconds（当前 20 秒）。
+ * rows 为空表示当前没有人开工，不代表接口异常。
+ */
+export async function getLiveMonitor() {
+  const payload = await remote.remoteTrajectoryLiveMonitor()
+  const data = payload?.data || {}
+  const rows = (data.rows || []).map((r) => {
+    const lng = Number(r.longitude)
+    const lat = Number(r.latitude)
+    const hasFix = Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lng) <= 180 && Math.abs(lat) <= 90 && !(lng === 0 && lat === 0)
+    return {
+      trajectoryId: r.trajectoryId || '',
+      phoneNumber: r.phoneNumber || '',
+      operatorName: r.operatorName || '',
+      workType: r.workType || '',
+      plotId: toStringId(r.plotId),
+      plotName: r.plotName || '',
+      width: num(r.width),
+      startTime: r.startTime || '',
+      lastTime: r.lastTime || '',
+      pointCount: num(r.pointCount),
+      online: r.online === true,
+      idleSeconds: r.idleSeconds === null || r.idleSeconds === undefined ? null : num(r.idleSeconds),
+      lnglat: hasFix ? [lng, lat] : null
+    }
+  })
+  const s = data.summary || {}
+  return {
+    rows,
+    summary: {
+      working: num(s.working),
+      online: num(s.online),
+      offline: num(s.offline),
+      withPoint: num(s.withPoint),
+      windowSeconds: num(s.onlineWindowSeconds) || 20,
+      now: s.now || ''
+    }
+  }
+}
+
+/** 作业中实时轨迹点（GET /trajectory/accounting/live?trajectoryId=WO-xxx）
+ * 返回 points[{longitude,latitude,timestamp}]（WGS84），estimateAreaMu 是按幅宽推的预估，不是归档面积 */
+export async function getLiveTrack(trajectoryId) {
+  if (!trajectoryId) throw new Error('缺少作业单 ID')
+  const payload = await remote.remoteTrajectoryLiveTrack({ trajectoryId })
+  const data = payload?.data || {}
+  const points = (data.points || [])
+    .map((p) => [Number(p?.longitude), Number(p?.latitude)])
+    .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lng) <= 180 && Math.abs(lat) <= 90 && !(lng === 0 && lat === 0))
+  return {
+    points,
+    pointCount: num(data.pointCount) || points.length,
+    truncated: data.truncated === true,
+    estimateAreaMu: data.estimateAreaMu === null || data.estimateAreaMu === undefined ? null : num(data.estimateAreaMu)
+  }
+}
+
 const ANOMALY_LABELS = {
   GAP: '疑似漏采',
   ARCHIVE_GAP: '归档断点',
@@ -1954,8 +2061,13 @@ export async function getTrajectoryAnomalies({ trajectoryId, type = 'EFFECTIVE',
         endTime: end?.time || '',
         startSegmentIndex: start?.segmentIndex ?? null,
         startPointIndex: start?.pointIndex ?? null,
+        // 事件自带坐标：地图按坐标落点，不依赖当前回放轨迹的分段下标（换模式也不会标错）
+        startLongitude: start?.longitude ?? null,
+        startLatitude: start?.latitude ?? null,
         endSegmentIndex: end?.segmentIndex ?? null,
         endPointIndex: end?.pointIndex ?? null,
+        spikeLongitude: spike?.longitude ?? null,
+        spikeLatitude: spike?.latitude ?? null,
         // GPS_SPIKE 的落点是被怀疑的跳点本身，其余事件用 start 作为定位点
         spikeSegmentIndex: spike?.segmentIndex ?? null,
         spikePointIndex: spike?.pointIndex ?? null,
@@ -2150,33 +2262,33 @@ const TOOL_REGISTRY = [
 
 const AGENT_REGISTRY = [
   {
-    id: 'MA-01', name: '调度建议 Agent', type: '业务决策辅助', status: '运行中',
+    id: 'MA-01', name: '调度建议 Agent', type: '业务决策辅助', status: '就绪',
     desc: '列出可接单作业需求，结合农机与机手信息给出调度建议；农机实时位置、历史效率等后端接口待补充，不伪造匹配方案。',
-    tools: ['T02', 'T03'], model: 'GLM-4.5', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 6,
+    tools: ['T02', 'T03'], model: 'deepseek-chat', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 6,
     prompt: '你是调度建议 Agent，面向调度与管理人员。仅基于业务库真实数据回答可接单作业需求，派单需人工确认；后端未提供的农机位置、效率等信息不得臆造。'
   },
   {
-    id: 'MA-02', name: '异常研判 Agent', type: '风险研判', status: '运行中',
+    id: 'MA-02', name: '异常研判 Agent', type: '风险研判', status: '就绪',
     desc: '基于轨迹点位、边界与核算结果解释异常，对比 GPS 面积与有效作业面积；不估算面积、不直接修改复核状态。',
-    tools: ['T06', 'T07'], model: 'GLM-4.5', scope: '本片区 / 全公司', temperature: 0.2, maxTurns: 6,
+    tools: ['T06', 'T07'], model: 'deepseek-chat', scope: '本片区 / 全公司', temperature: 0.2, maxTurns: 6,
     prompt: '你是异常研判 Agent。仅依据轨迹点、地块边界与后端异常判定结果进行可追溯说明，不直接修改任何业务数据，复核操作由用户在业务页面完成。'
   },
   {
-    id: 'MA-03', name: '制度与口径问答 Agent', type: '知识问答', status: '运行中',
+    id: 'MA-03', name: '制度与口径问答 Agent', type: '知识问答', status: '就绪',
     desc: '围绕制度与口径问答，制度切片检索由后端 /knowledge/search 提供；回答可追溯至制度条款，不自动调用模型生成。',
     tools: ['T10'], model: 'Qwen2.5-32B', scope: '按知识域权限过滤', temperature: 0.1, maxTurns: 4,
     prompt: '你是制度与口径问答 Agent。回答必须基于知识库检索到的制度切片，引用可追溯来源；检索不到时明确说明，不编造制度条款。'
   },
   {
-    id: 'MA-04', name: '数据分析 Agent', type: '数据分析', status: '运行中',
+    id: 'MA-04', name: '数据分析 Agent', type: '数据分析', status: '就绪',
     desc: '展示后端统计接口真实返回的作业面积、完成率、活跃率等指标；片区排行、7 日趋势等未提供维度明确标注暂不可用。',
-    tools: ['T09'], model: 'GLM-4.5-Air', scope: '全公司（按用户角色收敛）', temperature: 0.3, maxTurns: 6,
+    tools: ['T09'], model: 'deepseek-chat', scope: '全公司（按用户角色收敛）', temperature: 0.3, maxTurns: 6,
     prompt: '你是数据分析 Agent。只展示后端统计接口真实返回的指标，不估算、不补全；后端未提供的维度需明确标注暂不可用。'
   },
   {
-    id: 'MA-05', name: '综合运营 Agent', type: '多工具编排', status: '运行中',
+    id: 'MA-05', name: '综合运营 Agent', type: '多工具编排', status: '就绪',
     desc: '汇总有效轨迹、复核申请与结算待确认项，协同编排多个工具；异常与待复核判定以后端为准，不估算。',
-    tools: ['T06', 'T07', 'T08'], model: 'GLM-4.5', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 8,
+    tools: ['T06', 'T07', 'T08'], model: 'deepseek-chat', scope: '全公司（按用户角色收敛）', temperature: 0.2, maxTurns: 8,
     prompt: '你是综合运营 Agent，负责编排多个业务工具汇总待办。所有结论以业务库为准，写操作与结算确认必须由人工完成，不伪造异常或待复核判定。'
   }
 ]

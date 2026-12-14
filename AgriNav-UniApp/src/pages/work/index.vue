@@ -9,13 +9,16 @@ import type { Plot, WorkOrder } from '@/types'
 import type { TrackPoint } from '@/mock/trajectory'
 import { pointsBefore } from '@/mock/trajectory'
 import { fetchPlotById, fetchPlots } from '@/api/user'
+import { fetchTaskList } from '@/api/task'
 import { useAppStore } from '@/stores/app'
+import { getLiveSource } from '@/config'
 import { useWorkStore } from '@/stores/work'
 import { WORK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDuration, formatMoney, formatTime } from '@/utils/format'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import SfDialog from '@/components/SfDialog.vue'
 import { go, goAgent, goBack } from '@/utils/nav'
+import { liveReporter, startLiveReporting, stopLiveReporting } from '@/utils/liveTracker'
 
 const app = useAppStore()
 const store = useWorkStore()
@@ -50,10 +53,48 @@ const liveArea = computed<number | null>(() => {
   return area && area > 0 ? area : null
 })
 const receptionStatus = computed(() => {
+  // 真实模式：手机端自己就是定位源，状态看上报结果而不是「等终端」
+  if (!app.mockEnabled) {
+    if (liveReporter.lastError) return liveReporter.lastError
+    if (liveReporter.running && !liveReporter.acceptedPoints) return '定位上报中'
+    if (liveReporter.acceptedPoints || pointCount.value) {
+      const pushed = Math.max(liveReporter.acceptedPoints, pointCount.value)
+      return liveReporter.pendingPoints
+        ? `已推 ${pushed} 点 · ${liveReporter.pendingPoints} 点待传`
+        : `已推 ${pushed} 点`
+    }
+  }
   if (liveError.value) return '轨迹刷新失败'
   if (liveTrack.value?.truncated) return '显示最近 500 点'
   return pointCount.value ? '已收到轨迹' : '等待终端上报'
 })
+
+// 定位状态：只写来源口径，不再混上报点数
+function gpsStatusText(): string {
+  if (getLiveSource() === 'route') return '按地块作业路径'
+  return app.gpsLabel
+}
+
+/** 作业单接口不带单价，价格来自派单：开工结果里带过来，刷新后按地块回填，取不到就显示 — */
+const taskPrice = ref(0)
+const priceText = computed(() => {
+  const p = order.value?.unitPrice || taskPrice.value || 0
+  return p > 0 ? p.toFixed(2) : '—'
+})
+
+async function fillTaskPrice() {
+  if (!order.value || (order.value.unitPrice && order.value.unitPrice > 0)) return
+  try {
+    const tasks = await fetchTaskList()
+    const plotId = order.value.plotId
+    const hit =
+      tasks.find((t) => t.plot?.plotId === plotId && t.workTypeName === order.value!.workTypeName) ||
+      tasks.find((t) => t.plot?.plotId === plotId)
+    taskPrice.value = hit?.unitPrice || 0
+  } catch {
+    // 价格只是展示，取不到保持 —
+  }
+}
 
 const currentPlot = computed<Plot | null>(() => {
   if (!order.value) return null
@@ -86,15 +127,36 @@ onHide(() => {
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  stopLiveReporting()
 })
 
-watch(liveOrderId, (id, _, onCleanup) => {
+watch(liveOrderId, async (id, _, onCleanup) => {
   liveTrack.value = null
   liveError.value = ''
-  if (!id) return
+  if (!id) {
+    stopLiveReporting()
+    return
+  }
+  // 无终端模式下需要地块边界生成作业路径，先确保地块已加载（列表首页可能没有这一条）
+  if (!currentPlot.value && order.value) {
+    if (!plots.value.length) plots.value = await fetchPlots().catch(() => [])
+    if (!plots.value.some((p) => p.plotId === order.value!.plotId)) {
+      const hit = await fetchPlotById(order.value.plotId).catch(() => null)
+      if (hit) plots.value.push(hit)
+    }
+  }
+  // 作业中：手机端开始按 5 秒间隔推定位点，平台监控页据此显示在线状态
+  // 带上地块边界与幅宽，供"路线"来源生成贴地作业路径（设备定位来源忽略这两个参数）
+  startLiveReporting(id, {
+    boundary: currentPlot.value?.boundary,
+    widthMetres: order.value?.width
+  })
   void refreshLiveTrack(id)
   const interval = setInterval(() => void refreshLiveTrack(id), 3000)
-  onCleanup(() => clearInterval(interval))
+  onCleanup(() => {
+    clearInterval(interval)
+    stopLiveReporting()
+  })
 })
 
 async function refreshLiveTrack(id: string) {
@@ -128,6 +190,7 @@ async function load() {
       if (hit) plots.value.push(hit)
     }
     startTick()
+    void fillTaskPrice()
   } catch (e) {
     toast(errorMessage(e, '作业数据加载失败'))
   } finally {
@@ -323,7 +386,7 @@ function openResultDetail() {
       </view>
 
       <view style="padding: 28rpx 32rpx 0">
-        <view class="map-box" style="height: 572rpx">
+        <view class="map-box">
           <PlotMap
             :plot="currentPlot"
             :trajectory="showTrack ? visibleTrack : []"
@@ -358,21 +421,23 @@ function openResultDetail() {
         <view class="card" style="padding: 8rpx 30rpx">
           <view class="info-row">
             <text>定位状态</text>
-            <text>{{ app.gpsLabel }}</text>
+            <text>{{ app.mockEnabled ? app.gpsLabel : gpsStatusText() }}</text>
           </view>
           <view class="info-row">
             <text>轨迹采集</text>
-            <text>{{ paused ? '待核算' : '作业中' }} · {{ pointCount }} 点</text>
+            <text>{{ app.mockEnabled ? `演示数据 · ${pointCount} 点` : `平台已存 · ${pointCount} 点` }}</text>
           </view>
           <view class="info-row">
             <text>{{ app.mockEnabled ? '数据上传' : '轨迹接收' }}</text>
-            <text :style="{ color: order.pendingPoints ? '#b8730a' : '#16794a' }">
-              {{ app.mockEnabled ? (order.pendingPoints ? `${order.pendingPoints} 条待上传` : '已同步') : receptionStatus }}
+            <text :style="{ color: liveReporter.pendingPoints || order.pendingPoints ? '#b8730a' : '#16794a' }">
+              {{
+                app.mockEnabled
+                  ? order.pendingPoints
+                    ? `${order.pendingPoints} 条待上传`
+                    : '已同步'
+                  : `本机已推 ${Math.max(liveReporter.acceptedPoints, pointCount)} 点 · ${liveReporter.pendingPoints} 点待传`
+              }}
             </text>
-          </view>
-          <view class="info-row">
-            <text>数据来源</text>
-            <text>{{ app.mockEnabled ? '演示轨迹' : '车载 GPS 定位' }}</text>
           </view>
           <view class="info-row">
             <text>作业数据归属</text>
@@ -398,7 +463,7 @@ function openResultDetail() {
           </view>
           <view class="info-row">
             <text>作业单价</text>
-            <text>{{ (order.unitPrice || 0).toFixed(2) }} 元/亩</text>
+            <text>{{ priceText }} 元/亩</text>
           </view>
           <view class="info-row">
             <text>开始时间</text>

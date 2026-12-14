@@ -219,7 +219,7 @@
               <template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.plotId || '-' }}</span></template>
             </el-table-column>
             <el-table-column label="作业类型" width="94">
-              <template #default="{ row }">{{ row.workType || '—' }}</template>
+              <template #default="{ row }">{{ row.workTypeName || row.workType || '未登记' }}</template>
             </el-table-column>
             <el-table-column label="机手" width="118">
               <template #default="{ row }">{{ row.assigneeNick || row.assigneeName || row.assigneeId || '-' }}</template>
@@ -231,10 +231,10 @@
               <template #default="{ row }"><span class="tag" :class="dispatchTone(row.status)">{{ row.statusLabel || row.status || '-' }}</span></template>
             </el-table-column>
             <el-table-column label="农机" min-width="130" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.machineName || '—' }}</template>
+              <template #default="{ row }">{{ row.machineName || '未指定' }}</template>
             </el-table-column>
             <el-table-column label="单价(元/亩)" width="104" align="right">
-              <template #default="{ row }"><span class="mono">{{ row.unitPrice ?? '—' }}</span></template>
+              <template #default="{ row }"><span class="mono">{{ row.unitPrice == null ? '按规则价' : row.unitPrice }}</span></template>
             </el-table-column>
             <el-table-column label="派单时间" width="126">
               <template #default="{ row }"><span class="mono" style="font-size: 11px">{{ fmtTime(row.dispatchTime) }}</span></template>
@@ -468,7 +468,9 @@
           </div>
           <div class="detail-grid">
             <div class="detail-field"><div class="detail-label">机手</div><div class="detail-value">{{ dispatchDetail.assigneeNick || dispatchDetail.assigneeName || dispatchDetail.assigneeId || '-' }}</div></div>
-            <div class="detail-field"><div class="detail-label">作业类型</div><div class="detail-value">{{ dispatchDetail.workType || '—' }}</div></div>
+            <div class="detail-field"><div class="detail-label">作业类型</div><div class="detail-value">{{ dispatchDetail.workTypeName || dispatchDetail.workType || '未登记' }}</div></div>
+            <div class="detail-field"><div class="detail-label">农机</div><div class="detail-value">{{ dispatchDetail.machineName || '未指定' }}</div></div>
+            <div class="detail-field"><div class="detail-label">派单单价</div><div class="detail-value mono">{{ dispatchDetail.unitPrice == null ? '按规则价' : dispatchDetail.unitPrice + ' 元/亩' }}</div></div>
             <div class="detail-field"><div class="detail-label">截止时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.deadline) }}</div></div>
             <div class="detail-field"><div class="detail-label">派单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.dispatchTime) }}</div></div>
             <div class="detail-field"><div class="detail-label">接单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.acceptTime) }}</div></div>

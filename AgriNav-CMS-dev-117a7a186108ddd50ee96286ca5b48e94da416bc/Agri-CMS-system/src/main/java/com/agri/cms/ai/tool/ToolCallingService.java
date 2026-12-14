@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 
 /**
@@ -93,27 +94,40 @@ public class ToolCallingService {
                                    String extraContext) {
         long startNanos = System.nanoTime();
         List<ChatMessage> messages = new ArrayList<>();
-        // 未显式提供系统提示词时，加载默认工具调度提示词，让纯自然语言也能准确选工具
-        String effectivePrompt = (systemPrompt != null && !systemPrompt.isBlank())
-                ? systemPrompt
-                : promptTemplateManager.renderTemplate(DEFAULT_TOOL_PROMPT_PATH, Map.of());
-        if (effectivePrompt != null && !effectivePrompt.isBlank()) {
-            messages.add(ChatMessage.system(effectivePrompt));
+        // 工具调度规则（选工具、写参数、不得臆造工具名）必须始终存在；
+        // 智能体的角色提示词属于"附加人格"，不能整体替换掉它，
+        // 否则模型会丢掉函数调用规范（实测 MA-04 会把未解析的调用标记直接吐进回答）。
+        String toolRulePrompt = promptTemplateManager.renderTemplate(DEFAULT_TOOL_PROMPT_PATH, Map.of());
+        String agentPrompt = (systemPrompt != null && !systemPrompt.isBlank()) ? systemPrompt : null;
+        StringBuilder systemText = new StringBuilder();
+        if (toolRulePrompt != null && !toolRulePrompt.isBlank()) {
+            systemText.append(toolRulePrompt);
+        }
+        if (agentPrompt != null) {
+            systemText.append("\n\n【当前智能体角色】\n").append(agentPrompt);
+        }
+        if (systemText.length() > 0) {
+            messages.add(ChatMessage.system(systemText.toString()));
         }
         // 明确告知当前端：提示词里同时写了 App 与管理端两套规则，模型需要知道该套用哪一条，
         // 否则管理端问「某机手的任务」时会被误判成 App 端而拒绝（实测踩过）。
         String currentSide = AiSideContext.get();
         if (AiSideContext.APP.equals(currentSide)) {
             messages.add(ChatMessage.system(
-                    "当前会话所属端：App 机手端（ag）。只能查询当前登录用户本人的数据；"
-                            + "用户问到其他机手的任务、作业单、结算或轨迹时，回答"
+                    "当前会话所属端：App 机手端（ag）。\n"
+                            + "视角与措辞：第一人称、口语化、面向操作。只讲「你的」任务/作业单/结算/轨迹，"
+                            + "给出可直接执行的步骤（在哪点、填什么、注意什么）。\n"
+                            + "权限：只能查询当前登录用户本人的数据；问到其他机手的数据时，回答"
                             + "「我只能查询你本人的数据，其他人的数据请登录管理端查看」，不要调用查询工具。"));
         } else {
             messages.add(ChatMessage.system(
-                    "当前会话所属端：管理端 Web（ma）。可以在权限范围内查询**其他机手**的数据："
-                            + "用户问「某机手/编号/手机号后四位 的任务」时，必须调用 query_operator_tasks，"
-                            + "operator_name 传用户给出的姓名或编号（如「2387」「智航2387」「张三」），"
-                            + "工具会做模糊匹配并在查不到时明确返回未找到。"
+                    "当前会话所属端：管理端 Web（ma）。\n"
+                            + "视角与措辞：管理视角，给汇总、判断依据与下一步去处。用户是管理者不是干活的机手，"
+                            + "因此不要出现「你名下」「你可以接单」「你去接单」这类话术，"
+                            + "也不要建议管理者自己去认领或执行作业；需要动手时指向对应页面，由机手或经办人操作。\n"
+                            + "可以查询权限范围内其他机手的数据：问「某机手/编号/手机号后四位 的任务」时，"
+                            + "必须调用 query_operator_tasks，operator_name 传用户给出的姓名或编号"
+                            + "（如「2387」「智航2387」「张三」），工具会模糊匹配、查不到时明确返回未找到。\n"
                             + "禁止回答「只能查询你本人的数据」这类 App 端话术。"));
         }
         // 业务上下文（确定性数据）放在用户消息前，降低模型臆造概率
@@ -235,9 +249,13 @@ public class ToolCallingService {
         // 例：query_operator_tasks 只声明 ma，App 端（ag）提问时它不会出现在工具列表里，
         // 因此 App 端无法查询他人数据。
         String side = AiSideContext.get();
+        // 当前智能体声明的工具集合（null 表示不限制），按角色收敛能力：
+        // 例如调度建议 Agent 拿不到异常研判类工具，异常研判 Agent 也拿不到派单工具。
+        Set<String> agentTools = AiAgentContext.allowedTools();
         List<AgentTool> accessible = accessControl.accessibleTools(toolRegistry.listTools())
                 .stream()
                 .filter(tool -> tool.sides() == null || tool.sides().isEmpty() || tool.sides().contains(side))
+                .filter(tool -> agentTools == null || agentTools.contains(tool.name()))
                 .toList();
         List<ToolDefinition> tools = toolRegistry.toDefinitions(accessible);
         ChatCompletionResponse response = llmClient.exchange(messages, tools);
@@ -321,6 +339,9 @@ public class ToolCallingService {
     private void writeAudit(String userMessage, ToolConversation result, long costMs) {
         try {
             AgentAuditLog auditLog = new AgentAuditLog();
+            // 端与意图必须落库，否则运行监控页的「端 / 意图」两列为空、按它们筛选也无效
+            auditLog.setSide(AiSideContext.get());
+            auditLog.setIntent(AiIntentContext.get());
             auditLog.setMessage(userMessage);
             auditLog.setStatus(result.status());
             auditLog.setReply(result.reply());

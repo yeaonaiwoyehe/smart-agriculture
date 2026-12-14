@@ -56,11 +56,48 @@
           <div style="margin-left: auto; display: flex; align-items: center; gap: 6px">
             <span class="tag green">{{ active?.status }}</span>
             <span class="tag no-dot gray mono">{{ active?.model }}</span>
+            <el-popover placement="bottom-end" :width="330" trigger="click" @show="loadSessions(true)">
+              <template #reference>
+                <button class="icon-btn" :title="history.total ? `历史会话（${history.total}）` : '历史会话'">
+                  <el-icon><Clock /></el-icon>
+                </button>
+              </template>
+              <div class="hist-panel">
+                <div class="hist-head">历史会话</div>
+                <div v-if="history.loading" class="hint hist-empty">加载中…</div>
+                <div v-else-if="history.error" class="hint hist-empty" style="color: #a33a2c">
+                  {{ history.error }}
+                  <el-button link size="small" @click="loadSessions(true)">重试</el-button>
+                </div>
+                <div v-else-if="!history.rows.length" class="hint hist-empty">暂无历史会话</div>
+                <template v-else>
+                  <div class="hist-list">
+                    <div v-for="s in history.rows" :key="s.id" class="hist-row" @click="openSession(s)">
+                      <div class="hist-title">{{ s.title || '未命名会话' }}</div>
+                      <div class="hist-meta">
+                        {{ s.messageCount === null || s.messageCount === undefined ? '—' : s.messageCount }} 条 ·
+                        {{ (s.lastMessageTime || s.createTime || '').slice(5, 16) }}
+                      </div>
+                    </div>
+                  </div>
+                  <div v-if="history.rows.length < history.total" class="hist-more" @click="loadMore">
+                    加载更多（{{ history.rows.length }}/{{ history.total }}）
+                  </div>
+                </template>
+              </div>
+            </el-popover>
             <el-tooltip content="清空当前会话"><button class="icon-btn" @click="resetChat"><el-icon><Delete /></el-icon></button></el-tooltip>
           </div>
         </div>
         <div class="chat-card-body">
-          <AgentChat ref="chatRef" :key="activeId" :agent-id="activeId" @conversation-change="onConversationChange" />
+          <AgentChat
+            ref="chatRef"
+            :key="activeId"
+            :agent-id="activeId"
+            :capabilities="activeCaps"
+            :show-quick-asks="false"
+            @conversation-change="onConversationChange"
+          />
         </div>
       </section>
 
@@ -125,7 +162,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Plus, Refresh, Delete } from '@element-plus/icons-vue'
+import { Plus, Refresh, Delete, Clock } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useAppStore } from '@/stores/app'
 import { getAgents, getTools, listAgentConversations, getAgentConversation, classifyApiError } from '@/services/api'
@@ -155,6 +192,35 @@ const history = reactive({ rows: [], total: 0, loading: false, error: '', pageNu
 const activeSessionId = ref(null)
 const sessionLoadingId = ref('')
 
+// 每个 Agent 在欢迎态展示的「我能做什么」，替掉大段自我限制的说明
+const AGENT_CAPS = {
+  'MA-01': [
+    { title: '列可接单需求', desc: '按片区、机型、时限筛出可派任务' },
+    { title: '给派单依据', desc: '说明推荐哪个地块、为什么，派单仍需人工确认' },
+    { title: '查作业单状态', desc: '已派 / 已认领 / 进行中 / 已完成逐单可查' }
+  ],
+  'MA-02': [
+    { title: '异常定位', desc: '按作业单回放轨迹，指出越界、停滞、面积争议' },
+    { title: '成因分析', desc: '区分数据事实与可能原因，标注推测' },
+    { title: '核查线索', desc: '给出点位、时间、时长等可追溯证据' }
+  ],
+  'MA-03': [
+    { title: '制度问答', desc: '按知识库条款作答，标注资料日期' },
+    { title: '口径解释', desc: '说明面积、结算、补贴的算法与适用范围' },
+    { title: '时效提醒', desc: '政策类回答提示以当地最新文件为准' }
+  ],
+  'MA-04': [
+    { title: '作业指标', desc: '完成率、有效轨迹、超期作业等汇总' },
+    { title: '面积核算', desc: '按 ST_Area 口径统计亩数并说明来源' },
+    { title: '口径可复核', desc: '每个数字标明取自哪个接口与筛选条件' }
+  ],
+  'MA-05': [
+    { title: '运营总览', desc: '待作业地块、进行中作业、异常待处理' },
+    { title: '结算待办', desc: '待确认结算与复核申请汇总' },
+    { title: '处置建议', desc: '按紧急程度给出优先级，写操作人工确认' }
+  ]
+}
+const activeCaps = computed(() => AGENT_CAPS[activeId.value] || [])
 const active = computed(() => agents.value.find((a) => a.id === activeId.value))
 const activeTools = computed(() => tools.value.filter((t) => active.value?.tools.includes(t.id)))
 

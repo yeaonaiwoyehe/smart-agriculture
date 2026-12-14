@@ -244,7 +244,13 @@ public class Constants {
 
     public static final int FARM_WORK_DELETE_STATUS_STATEMENT = 2;
 
-    public static final String AGRICULTURAL_MACHINERY_FINISHED_STATUS = "1";
+    /**
+     * 农活单「已完成」状态值。
+     *
+     * 状态口径：0 可接单、1 已下架/到期结束、2 逻辑删除、3 已完成（机手 App 收工时写入）。
+     * 该常量早期误写为 "1"，导致大屏完成率把"已下架"当"已完成"统计（8/10 被算成 2/10）。
+     */
+    public static final String AGRICULTURAL_MACHINERY_FINISHED_STATUS = "3";
     public static final String AGRICULTURAL_MACHINERY_UNFINISHED_STATUS = "0";
 
     public static final String AGRICULTURAL_MACHINERY_FINISHED_STATEMENT = "已完成";

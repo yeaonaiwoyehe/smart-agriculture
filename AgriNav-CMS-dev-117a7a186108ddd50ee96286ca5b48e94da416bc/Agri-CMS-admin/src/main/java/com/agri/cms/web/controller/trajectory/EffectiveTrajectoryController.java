@@ -156,12 +156,15 @@ public class EffectiveTrajectoryController extends BaseController {
     }
 
     /**
-     * 补录上报面积：机手开工时未填写上报面积时，由本人或管理员/队长在平台补录，
-     * 作为差异率核算依据（差异率 =（上报面积 - GPS 实际面积）/ 上报面积 × 100%）。
+     * 上报面积申报：差异率 =（上报面积 - GPS 实际面积）/ 上报面积，分子必须来自作业方自报，
+     * 否则平台自己填一个数去和自己的核算结果比对，等于自证，校验失去意义。
+     *
+     * 因此本接口只允许作业单归属机手本人调用（App 侧开工时也走 reportedAreaMu 直接上报）；
+     * 管理员/队长只能查看，不再具备代填能力。
      */
     @PostMapping("/reportArea")
-    @Operation(summary = "补录上报面积")
-    @PreAuthorize("@ss.hasPermi('trajectory:effective:generate')")
+    @Operation(summary = "机手申报上报面积（仅本人）")
+    @PreAuthorize("isAuthenticated()")
     public AjaxResult recordReportedArea(@RequestParam String trajectoryId,
                                         @RequestParam BigDecimal reportedArea) {
         if (StringUtils.isEmpty(trajectoryId) || reportedArea == null
@@ -176,9 +179,8 @@ public class EffectiveTrajectoryController extends BaseController {
         LoginUser loginUser = getLoginUser();
         boolean owner = String.valueOf(loginUser.getUserId()).equals(order.getCreatedBy())
                 || loginUser.getUsername().equals(order.getPhoneNumber());
-        if (!owner && !SecurityUtils.isAdmin(getUserId()) && !SecurityUtils.hasRole("admin")
-                && !SecurityUtils.hasRole("team_leader")) {
-            return AjaxResult.error(403, "无权修改该作业单");
+        if (!owner) {
+            return AjaxResult.error(403, "上报面积只能由该作业单的作业机手本人申报，平台侧不可代填");
         }
         TrajectoryInfo update = new TrajectoryInfo();
         update.setTrajectoryInfoId(trajectoryId);

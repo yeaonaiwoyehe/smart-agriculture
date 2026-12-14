@@ -190,8 +190,11 @@ public class LlmTestController extends BaseController {
     @GetMapping("/route")
     public AjaxResult route(@RequestParam String message,
                             @RequestParam(required = false) String side,
-                            @RequestParam(required = false) Long conversationId) {
-        RoutedAnswer answer = questionRoutingService.route(message, side, conversationId);
+                            @RequestParam(required = false) Long conversationId,
+                            @RequestParam(required = false) String agent) {
+        // agent 指定本次由哪个智能体处理（MA-01 调度建议 / MA-02 异常研判 …），
+        // 为空时走通用引擎；指定后按该智能体加载提示词并收敛可用工具。
+        RoutedAnswer answer = questionRoutingService.route(message, side, conversationId, agent);
         return AjaxResult.success("操作成功", answer);
     }
 

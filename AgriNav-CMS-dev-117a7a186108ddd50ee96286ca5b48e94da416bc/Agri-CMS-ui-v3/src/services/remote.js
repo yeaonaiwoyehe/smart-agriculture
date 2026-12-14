@@ -122,6 +122,15 @@ export const remoteAccountingArchived = (trajectoryId) => get('/trajectory/accou
 export const remoteArchiveWorkorder = (trajectoryId) => post('/trajectory/accounting/archive', undefined, { trajectoryId })
 export const remoteTrajectoryPlayback = (params) => get('/trajectory/playback', params)
 export const remoteTrajectoryAnomalies = (params) => get('/trajectory/playback/anomalies', params)
+/* 实时监控（2026-12-10 新增后端接口）：在作业单最新定位 + 在线状态
+ * Controller: TrajectoryLiveController
+ *   GET  /trajectory/live/monitor  → { rows[], summary{working,online,offline,withPoint,onlineWindowSeconds,now} }
+ *   POST /trajectory/live/report   （App 手机端推点，CMS 不调用）
+ * 在线判定：距最近一次上报 ≤ onlineWindowSeconds（当前 20 秒）。
+ */
+export const remoteTrajectoryLiveMonitor = (params) => get('/trajectory/live/monitor', params)
+/* 作业中暂存点轨迹（GET /trajectory/accounting/live?trajectoryId=），管理员/队长可查他人 */
+export const remoteTrajectoryLiveTrack = (params) => get('/trajectory/accounting/live', params)
 /* S14.27E：轨迹人工修正只读查询（B-12，仅 GET） */
 export const remoteTrajectoryCorrections = (params) => get('/trajectory/playback/corrections', params)
 export const remoteTrajectoryCorrectionHistory = (params) => get('/trajectory/playback/corrections/history', params)

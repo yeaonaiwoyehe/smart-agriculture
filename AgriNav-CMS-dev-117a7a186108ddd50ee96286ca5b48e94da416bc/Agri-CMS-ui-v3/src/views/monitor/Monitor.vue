@@ -1,22 +1,21 @@
 <template>
   <div class="page">
     <PageHeader
-      title="作业轨迹监控"
-      desc="基于后端已归档作业轨迹的回放与异常复核"
+      title="实时作业监控"
+      desc="作业中机手的实时位置与在线状态，下方为已归档轨迹回放与异常复核"
     >
       <template #actions>
-        <!-- S14.61B：后端没有实时定位接口，刷新状态只描述「归档数据重新拉取」，不再使用在线脉冲样式 -->
         <span v-if="!blocked" class="sync-badge">
           <span class="sync-dot" />
-          归档轨迹 · {{ pollIntervalSec }} 秒刷新 · <span class="next-count" :title="nextRefreshTooltip">{{ nextRefreshText }}</span>
+          实时 {{ livePollSec }} 秒 · 归档 {{ pollIntervalSec }} 秒 · <span class="next-count" :title="nextRefreshTooltip">{{ nextRefreshText }}</span>
         </span>
         <el-button v-if="!blocked" :icon="Refresh" @click="refresh">刷新</el-button>
       </template>
     </PageHeader>
 
     <el-alert v-if="!blocked" type="info" :closable="false" show-icon class="mt-3"
-      title="数据口径：本页展示的是后端已归档的作业轨迹点序列，不是农机实时 GPS 位置"
-      description="后端当前未提供实时定位、在线状态与遥测接口；地图轨迹来自 GET /trajectory/playback 的归档分段，播放头只表示回放进度，不代表农机当前位置。" />
+      title="数据口径：上方「实时作业机手」来自 App 作业中上报的定位点（暂存，未归档）；下方地图是已归档轨迹回放"
+      :description="`在线判定：距最近一次定位上报 ≤ ${liveSummary.windowSeconds} 秒算在线。归档案轨迹播放头只表示回放进度，不代表当前位置。`" />
 
     <el-alert v-if="truncatedNote" type="warning" :closable="false" show-icon class="mt-3" :title="truncatedNote" />
 
@@ -39,11 +38,67 @@
         ? '监控数据接口（农机档案、有效轨迹）后端未提供片区数据范围，无法确认记录归属，不加载全量数据。'
         : '本页属生产业务数据，不属于财务职责范围，当前角色不加载、不展示监控数据。'" />
 
+    <!-- 实时作业机手：作业中上报的定位点（非归档），5 秒刷新 -->
+    <PanelCard v-if="!blocked" class="mt-3" title="实时作业机手"
+      :sub="liveSummary.working ? `作业中 ${liveSummary.working} 单 · 在线 ${liveSummary.online} 人 · ${livePollSec} 秒刷新` : `当前没有作业中的作业单 · ${livePollSec} 秒刷新`">
+      <template #extra>
+        <span class="tag" :class="liveSummary.online ? 'green' : 'gray'">
+          <span class="live-dot" :class="liveSummary.online ? 'on' : 'off'" />
+          在线 {{ liveSummary.online }} / 离线 {{ liveSummary.offline }}
+        </span>
+        <el-button size="small" text :icon="Refresh" :loading="liveLoading" @click="loadLive(true)">刷新</el-button>
+      </template>
+      <el-alert v-if="liveError" type="error" :closable="false" show-icon class="mb-2"
+        :title="`实时监控接口失败：${liveError}`"
+        description="上一次成功的数据仍在下方显示，失败不会被当成「无人作业」" />
+      <div class="live-body">
+        <div class="live-map">
+          <el-alert v-if="liveMapError" type="warning" :closable="false" show-icon class="mb-2"
+            :title="`真实地图加载失败：${liveMapError}`" />
+          <AmapMap
+            v-if="liveMarkers.length && !liveMapError"
+            :lands="liveLands"
+            :machines="liveMarkers"
+            :active-track="liveTrackPoints"
+            :fit-track="Boolean(liveSelected)"
+            :height="340"
+            :show-legend="false"
+            @select-machine="(m) => selectLiveRow(liveRows.find((r) => r.trajectoryId === m.id))"
+            @error="(e) => (liveMapError = String(e?.message || e || '高德地图初始化失败'))"
+          />
+          <div v-else class="live-empty">
+            <template v-if="!liveRows.length">当前没有作业中的作业单，App 里开工并开始上报定位后，这里会出现机手位置。</template>
+            <template v-else>作业中的作业单还没有定位点：App 需要保持「作业中」并允许定位权限。</template>
+          </div>
+        </div>
+        <ul class="live-list">
+          <li v-for="row in liveRows" :key="row.trajectoryId"
+            :class="['live-row', { active: row.trajectoryId === liveSelectedId }]"
+            @click="selectLiveRow(row)">
+            <span class="live-dot" :class="row.online ? 'on' : 'off'" />
+            <div class="live-main">
+              <div class="live-name">
+                {{ row.operatorName || row.phoneNumber || '未知机手' }}
+                <span class="live-work">{{ workTypeName(row.workType) }}</span>
+              </div>
+              <div class="live-meta">
+                {{ row.plotName || '未绑定地块' }} · {{ row.pointCount }} 点 · {{ liveIdleText(row) }}
+              </div>
+            </div>
+            <span v-if="row.trajectoryId === liveSelectedId && liveEstimateText" class="live-est">
+              预估 {{ liveEstimateText }} 亩
+            </span>
+          </li>
+          <li v-if="!liveRows.length" class="live-row muted">暂无作业中的机手</li>
+        </ul>
+      </div>
+    </PanelCard>
+
     <div v-if="!blocked" class="grid cols-4 compact-stats" v-loading="loading">
-      <StatCard label="已关联农机" :value="stats.matched" unit="台" icon="Van" :foot="`农机档案共 ${stats.total} 台 · 未关联 ${stats.unmatched} 台`" />
-      <StatCard label="有效轨迹记录" :value="stats.records" unit="条" icon="VideoPlay" foot="按有效轨迹记录统计" />
-      <StatCard label="有效作业面积" :value="stats.effectiveArea" unit="亩" icon="DataLine" foot="按有效轨迹面积汇总" />
-      <StatCard label="当前作业单异常" :value="anomalyStat.text" :unit="anomalyStat.unit" icon="Warning" tone="red" foot="仅当前选中作业单 · 后端规则推断" />
+      <StatCard label="作业单总数" :value="stats.total" unit="单" icon="Van" :foot="`后端有效轨迹 ${stats.records} 条`" />
+      <StatCard label="已核算" :value="stats.archived" unit="单" icon="DataLine" foot="已归档面积的有效轨迹" />
+      <StatCard label="待核算" :value="stats.pending" unit="单" icon="VideoPlay" foot="尚无有效面积的作业单" />
+      <StatCard label="有效作业面积" :value="stats.effectiveArea" unit="亩" icon="Warning" foot="按有效轨迹面积汇总" />
     </div>
 
     <div v-if="!blocked" class="monitor-grid mt-3">
@@ -68,11 +123,12 @@
           <FarmMap
             v-if="visibleMapLands.length || activeTrack.length"
             :lands="visibleMapLands"
-            :machines="activeWorkorder ? [] : monitoredMachines"
+            :machines="[]"
             :active-track="activeTrack"
             :break-before="breakBefore"
             :selected-land="currentPlot?.id || ''"
             :fit-track="Boolean(activeWorkorder)"
+            :finished="Boolean(activeWorkorder && activeWorkorder.endAt)"
             :play-index="playIndex"
             :anomalies="mapAnomalies"
             :height="560"
@@ -85,41 +141,36 @@
       </PanelCard>
 
       <div class="side-stack" v-loading="loading">
-        <PanelCard title="农机与轨迹账号" :sub="`点击切换监控对象 · 已关联 ${stats.matched} 台 / 共 ${stats.total} 台`" tight>
+        <PanelCard title="作业单轨迹" :sub="`点击切换监控对象 · 共 ${orderRows.length} 单`" tight>
           <div class="m-list">
-            <div v-if="!monitoredMachines.length" class="hint" style="padding: 8px">暂无农机档案数据</div>
+            <div v-if="!orderRows.length" class="hint" style="padding: 8px">暂无作业单轨迹数据</div>
             <div
-              v-for="m in monitoredMachines"
-              :key="m.id"
+              v-for="w in orderRows"
+              :key="w.id"
               class="m-row"
-              :class="{ active: m.id === selectedId }"
-              @click="selectMachine(m)"
+              :class="{ active: w.id === selectedOrderId }"
+              @click="selectOrder(w)"
             >
-              <span class="m-dot" :class="m.orderCount ? 'blue' : 'gray'" />
+              <span class="m-dot" :class="w.effectiveArea !== null ? 'blue' : 'gray'" />
               <div style="min-width: 0">
-                <div class="strong" style="font-size: 12px">
-                  {{ m.name || m.id }}
+                <div class="strong mono" style="font-size: 11.5px">{{ w.id }}</div>
+                <div class="hint" style="font-size: 10.5px">{{ w.location || '作业地点未填写' }} · {{ w.type || '类型未填' }}</div>
+                <div class="hint" style="font-size: 10px">
+                  {{ shortTime(w.startAt) }} · {{ w.pointCount }} 点<template v-if="w.effectiveArea !== null"> · {{ w.effectiveArea }} 亩</template>
                 </div>
-                <div class="hint" style="font-size: 10.5px">
-                  <template v-if="m.account">{{ m.account }} · {{ m.orderCount }} 条归档轨迹</template>
-                  <template v-else>档案无创建账号，无法关联轨迹账号</template>
-                </div>
-                <div v-if="m.orderCount" class="hint" style="font-size: 10px">最近归档 {{ displayTime(m.lastActive) }}</div>
               </div>
-              <span v-if="!m.orderCount" class="tag no-dot gray" style="margin-left: auto">未关联</span>
+              <span v-if="w.effectiveArea === null" class="tag no-dot gray" style="margin-left: auto">待核算</span>
             </div>
           </div>
         </PanelCard>
 
-        <PanelCard title="作业详情" :sub="activeWorkorder ? `作业单 ${activeWorkorder.id}` : '当前农机暂无归档作业单'" tight>
+        <PanelCard title="作业详情" :sub="activeWorkorder ? `作业单 ${activeWorkorder.id}` : '未选择作业单'" tight>
           <div v-if="!activeWorkorder" class="hint" style="padding: 4px 2px; font-size: 11px">
-            <template v-if="!selected">请选择左侧农机</template>
-            <template v-else-if="!selected.account">该农机档案没有创建账号（createBy），无法按 createBy → 轨迹账号关联作业单；不推测关联关系。</template>
-            <template v-else>账号 {{ selected.account }} 暂无归档作业轨迹</template>
+            左侧选一条作业单即可查看轨迹回放、面积与异常
           </div>
           <template v-else>
             <div class="sel-head">
-              <span class="strong" style="font-size: 12.5px">{{ selected?.name || selected?.id || '—' }}</span>
+              <span class="strong mono" style="font-size: 12px">{{ activeWorkorder.phoneNumber || '账号未填' }}</span>
               <span class="hint" style="font-size: 11px">{{ currentLand }}</span>
               <span class="tag no-dot gray" style="margin-left: auto">{{ trackModeLabel }}</span>
             </div>
@@ -241,8 +292,11 @@ import {
   listLandsForMap,
   getLand,
   listWorkorders,
+  listWorkTypes,
   getTrajectoryPlayback,
-  getTrajectoryAnomalies
+  getTrajectoryAnomalies,
+  getLiveMonitor,
+  getLiveTrack
 } from '@/services/api'
 // S14.53C-6D：三角色数据范围收敛（本轮保留原门禁，不放宽）
 import { isAdminUser, isTeamLeader } from '@/stores/permission'
@@ -250,6 +304,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import FarmMap from '@/components/FarmMap.vue'
+import AmapMap from '@/components/AmapMap.vue'
 
 const router = useRouter()
 
@@ -345,6 +400,7 @@ function onVisibilityChange() {
 function clearRealtime() {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null }
   if (countTickTimer) { clearInterval(countTickTimer); countTickTimer = null }
+  stopLivePolling()
   nextRefreshTarget = 0
 }
 function startCountdown() {
@@ -386,6 +442,127 @@ function fmtDuration(seconds) {
   const m = Math.floor(s / 60)
   const rest = Math.round(s - m * 60)
   return rest ? `${m} 分 ${rest} 秒` : `${m} 分`
+}
+
+/* ---------- 实时作业机手（GET /trajectory/live/monitor，5 秒轮询）----------
+ * 数据源：作业中（status=0 且未归档）作业单在 effective_point_buffer 的暂存点，
+ *   由 App 手机端在作业中每 5 秒上报（POST /trajectory/live/report）；
+ * online = 距最近一次上报 ≤ onlineWindowSeconds（后端下发，当前 20 秒）。
+ * 与下方归档回放完全独立：归档 30 秒刷新，这里 5 秒刷新，任一失败不互相影响；
+ * 请求失败时保留上一次成功的数据并单独提示，绝不把失败渲染成「无人作业」。
+ */
+const LIVE_POLL_MS = 5000
+const livePollSec = LIVE_POLL_MS / 1000
+const liveRows = ref([])
+const liveSummary = ref({ working: 0, online: 0, offline: 0, withPoint: 0, windowSeconds: 20, now: '' })
+const liveLoading = ref(false)
+const liveError = ref('')
+const liveMapError = ref('')
+const liveSelectedId = ref('')
+const liveTrackPoints = ref([])
+const liveTrackInfo = ref(null)
+const workTypeNames = ref(new Map())
+let liveTimer = null
+let liveRequest = 0
+let liveTrackRequest = 0
+
+const liveSelected = computed(() => liveRows.value.find((r) => r.trajectoryId === liveSelectedId.value) || null)
+const liveMarkers = computed(() => liveRows.value
+  .filter((r) => Array.isArray(r.lnglat))
+  .map((r) => ({
+    id: r.trajectoryId,
+    name: r.operatorName || r.phoneNumber || r.trajectoryId,
+    lnglat: r.lnglat,
+    hasOnlineStatus: true,
+    online: r.online,
+    workStatus: r.online ? '作业中' : '已离线'
+  })))
+const liveLands = computed(() => {
+  const ids = new Set(liveRows.value.map((r) => String(r.plotId)))
+  return mapLands.value.filter((l) => ids.has(String(l.id)))
+})
+const liveEstimateText = computed(() => {
+  // 没有点时不给「预估 0.00 亩」，避免把「还没上报」误读成「核算为 0」
+  const info = liveTrackInfo.value
+  if (!info || !info.pointCount) return ''
+  const v = info.estimateAreaMu
+  return Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v).toFixed(2) : ''
+})
+function liveIdleText(row) {
+  // 空闲秒数以后端 idleSeconds 为准（与 online 判定同一口径），不在前端二次推算时钟
+  if (row.idleSeconds === null || row.idleSeconds === undefined) return '尚未上报定位'
+  const sec = Math.max(0, Math.round(Number(row.idleSeconds)))
+  return sec < 60 ? `约 ${sec} 秒前上报` : `约 ${Math.round(sec / 60)} 分钟前上报`
+}
+function workTypeName(code) {
+  if (!code) return '作业类型未填'
+  return workTypeNames.value.get(String(code)) || `作业类型 ${code}`
+}
+async function loadWorkTypeNames() {
+  if (workTypeNames.value.size) return
+  try {
+    const list = await listWorkTypes()
+    workTypeNames.value = new Map((list || []).map((w) => [String(w.id), w.name]))
+  } catch (e) {
+    // 字典失败只影响文案，保留原始编码兜底，不影响实时数据
+  }
+}
+async function loadLive(showTip = false) {
+  if (blocked.value) return
+  const token = ++liveRequest
+  liveLoading.value = true
+  liveError.value = ''
+  try {
+    const data = await getLiveMonitor()
+    if (token !== liveRequest) return
+    liveRows.value = data.rows
+    liveSummary.value = data.summary
+    if (!data.rows.some((r) => r.trajectoryId === liveSelectedId.value)) {
+      const first = data.rows.find((r) => r.online && Array.isArray(r.lnglat)) || data.rows[0]
+      liveSelectedId.value = first?.trajectoryId || ''
+    }
+    if (liveSelectedId.value) loadLiveTrack(liveSelectedId.value)
+    else {
+      liveTrackPoints.value = []
+      liveTrackInfo.value = null
+    }
+    if (showTip) ElMessage.success('实时状态已刷新')
+  } catch (e) {
+    if (token !== liveRequest) return
+    liveError.value = reqErrorText(e)
+    if (showTip) ElMessage.error('实时监控刷新失败：' + reqErrorText(e))
+  } finally {
+    if (token === liveRequest) liveLoading.value = false
+  }
+}
+async function loadLiveTrack(id) {
+  const token = ++liveTrackRequest
+  try {
+    const data = await getLiveTrack(id)
+    if (token !== liveTrackRequest || liveSelectedId.value !== id) return
+    liveTrackPoints.value = data.points
+    liveTrackInfo.value = data
+  } catch (e) {
+    if (token !== liveTrackRequest) return
+    liveTrackPoints.value = []
+    liveTrackInfo.value = null
+  }
+}
+function selectLiveRow(row) {
+  if (!row?.trajectoryId) return
+  liveSelectedId.value = row.trajectoryId
+  loadLiveTrack(row.trajectoryId)
+}
+function startLivePolling() {
+  if (blocked.value) return
+  if (liveTimer) return
+  liveTimer = setInterval(() => {
+    if (document.visibilityState !== 'visible') return
+    loadLive()
+  }, LIVE_POLL_MS)
+}
+function stopLivePolling() {
+  if (liveTimer) { clearInterval(liveTimer); liveTimer = null }
 }
 
 /* ---------- 农机 ↔ 轨迹账号关联（S14.44C / S14.61B） ----------
@@ -434,13 +611,18 @@ const monitoredMachines = computed(() => {
   return rows.sort((a, b) => (b.orderCount - a.orderCount) || (timeValue(b.lastActive) - timeValue(a.lastActive)))
 })
 const selected = computed(() => monitoredMachines.value.find((m) => m.id === selectedId.value) || null)
+// 监控对象以「作业单」为准：农机档案与机手账号在当前数据里没有可靠关联键（createBy 全为空），
+// 用农机当入口会导致「已关联 0 台、什么也点不了」，所以右侧列表直接列作业单。
+const orderRows = computed(() => [...workorders.value].sort((a, b) => timeValue(b.startAt) - timeValue(a.startAt)))
 const activeWorkorder = computed(() => {
-  if (selectedOrderId.value) {
-    const picked = workorders.value.find((w) => w.id === selectedOrderId.value)
-    if (picked) return picked
-  }
-  return selected.value?.latestOrder || null
+  if (!selectedOrderId.value) return null
+  return workorders.value.find((w) => w.id === selectedOrderId.value) || null
 })
+function selectOrder(w) {
+  if (!w?.id) return
+  stopPlay()
+  selectedOrderId.value = w.id
+}
 const currentPlot = computed(() => {
   const id = String(activeWorkorder.value?.landId || '')
   return selectedPlot.value?.id === id ? selectedPlot.value : landIndexById.value.get(id)
@@ -511,14 +693,14 @@ const orderRange = computed(() => {
 const pointTime = computed(() => displayTime(activeTrackTimes.value[playIndex.value]))
 
 const stats = computed(() => {
-  const list = monitoredMachines.value
-  const matched = list.filter((m) => m.orderCount > 0).length
+  const list = workorders.value
+  const archived = list.filter((w) => w.effectiveArea !== null && w.effectiveArea !== undefined).length
   return {
-    total: machines.value.length,
-    matched,
-    unmatched: Math.max(0, machines.value.length - matched),
-    records: workorders.value.length,
-    effectiveArea: +workorders.value.reduce((s, w) => s + (Number(w.effectiveArea) || 0), 0).toFixed(1)
+    total: list.length,
+    archived,
+    pending: Math.max(0, list.length - archived),
+    records: list.length,
+    effectiveArea: +list.reduce((s, w) => s + (Number(w.effectiveArea) || 0), 0).toFixed(1)
   }
 })
 // 异常统计口径：只统计当前选中作业单的一次识别结果，三态区分加载中 / 失败 / 已返回
@@ -775,10 +957,9 @@ async function load(showTip = false, silent = false) {
       if (ws.__truncated) parts.push(`轨迹 ${ws.length}/${ws.__total}`)
       truncatedNote.value = parts.length ? `数据未完整加载，当前仅展示部分：${parts.join('、')}` : ''
       if (selectedOrderId.value && !rows.some((w) => w.id === selectedOrderId.value)) selectedOrderId.value = ''
-      if (!monitoredMachines.value.some((m) => m.id === selectedId.value)) {
-        // 默认落在第一台「已关联归档轨迹」的农机上，避免首屏空态
-        selectedId.value = (monitoredMachines.value.find((m) => m.orderCount > 0) || monitoredMachines.value[0] || {}).id || ''
-        selectedOrderId.value = ''
+      if (!selectedOrderId.value) {
+        // 默认落在最近开工的一单，避免首屏空态
+        selectedOrderId.value = (orderRows.value[0] || {}).id || ''
       }
     }
     nowText.value = errors.length ? (ms || ws ? '部分刷新失败' : '刷新失败') : `${fmtTime(new Date())} 更新`
@@ -802,7 +983,7 @@ async function refresh() {
   playbackCache.clear()
   anomalyCache.clear()
   await load(true)
-  await Promise.allSettled([loadPlayback(true), loadAnomalies(true)])
+  await Promise.allSettled([loadLive(), loadPlayback(true), loadAnomalies(true)])
   // 静态低频数据仅在失败/未加载时随手动刷新重试，成功则不重复请求
   if (mapError.value) loadMapLands()
   if (landIndexError.value || !landIndexLoaded) loadLandIndex()
@@ -814,10 +995,9 @@ function setTrackMode(mode) {
 }
 
 function selectMachine(m) {
+  // 地图上的农机标记：农机档案与作业单没有可靠关联键，这里只做提示，不切换数据源
   if (!m) return
-  stopPlay()
-  selectedId.value = m.id
-  selectedOrderId.value = ''
+  ElMessage.info('农机档案暂未与机手账号关联，请在左侧「作业单轨迹」里选作业单')
 }
 
 function stopPlay() {
@@ -912,6 +1092,8 @@ function startRealtime() {
     load(false, true)
     nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
   }, POLL_INTERVAL_MS)
+  // 实时机手列表随同一生命周期起停（页面隐藏/失活时自动停止）
+  startLivePolling()
 }
 
 onMounted(() => {
@@ -921,6 +1103,9 @@ onMounted(() => {
   load()
   loadMapLands()
   loadLandIndex()
+  // 实时监控（作业中机手位置）：首屏立刻拉一次，之后 5 秒轮询
+  loadLive()
+  loadWorkTypeNames()
   startRealtime()
   mountedLoaded = true
 })
@@ -938,6 +1123,7 @@ onActivated(() => {
   if (blocked.value) return // S14.53C-6D：非管理员零请求
   if (document.visibilityState === 'visible') {
     load(false, true)
+    loadLive()
     startRealtime()
   }
 })
@@ -948,11 +1134,92 @@ onUnmounted(() => {
   mapRequest++
   playbackRequest++
   anomalyRequest++
+  liveRequest++
+  liveTrackRequest++
   mountedLoaded = false
 })
 </script>
 
 <style scoped>
+/* 实时作业机手：左地图 + 右列表 */
+.live-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+}
+@media (max-width: 1180px) {
+  .live-body { grid-template-columns: 1fr; }
+}
+.live-map {
+  min-height: 340px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.live-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 340px;
+  padding: 0 24px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.live-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 340px;
+  overflow: auto;
+}
+.live-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.live-row:hover { border-color: var(--primary); }
+.live-row.active { border-color: var(--primary); background: var(--surface-2); }
+.live-row.muted { color: var(--text-2); font-size: 12px; cursor: default; }
+.live-main { flex: 1; min-width: 0; }
+.live-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.live-work { font-size: 11px; font-weight: 400; color: var(--text-2); }
+.live-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-est { font-size: 12px; color: var(--primary); white-space: nowrap; }
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #9aa4a0;
+}
+.live-dot.on { background: #17a673; box-shadow: 0 0 0 3px rgba(23, 166, 115, .18); }
+.live-dot.off { background: #b3bcb8; }
+
 .map-address {
   display: flex;
   align-items: center;
@@ -996,6 +1263,16 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr) 360px;
   gap: 14px;
   align-items: start;
+}
+/* 窄屏（侧栏 240px + 右侧面板 360px 之后地图列会被压到 250px）改为上下堆叠，避免标题竖排、地图过窄 */
+@media (max-width: 1360px) {
+  .monitor-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side-stack {
+    max-height: none;
+    order: -1;
+  }
 }
 .side-stack {
   display: flex;

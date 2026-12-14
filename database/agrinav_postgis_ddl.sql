@@ -188,6 +188,7 @@ CREATE TABLE public.agricultural_machinery (
     end_time             timestamp,
     name                 varchar(100),
     address_prefix       varchar(255),
+    work_type_ids        varchar(64),
     CONSTRAINT pk_agricultural_machinery PRIMARY KEY (id)
 );
 COMMENT ON TABLE public.agricultural_machinery IS '农机（找活）表';

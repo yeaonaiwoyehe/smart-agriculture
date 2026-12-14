@@ -88,7 +88,6 @@
               <div class="sub-cell">{{ row.district }}</div>
             </template>
           </el-table-column>
-          <el-table-column prop="crop" label="作物" width="62" />
           <el-table-column label="面积（亩）" width="77" align="right">
             <template #default="{ row }"><span class="num ledger-number">{{ row.area === null ? '—' : row.area.toFixed(3) }}</span></template>
           </el-table-column>
@@ -96,18 +95,6 @@
             <template #default="{ row }">
               <div class="sub-cell">行政村：{{ villageGroupLabel(row) }}</div>
               <div class="sub-cell">片区：{{ regionGroupLabel(row) }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="等级" width="48">
-            <template #default="{ row }"><span :class="row.grade ? '' : 'hint'">{{ row.grade || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="单价（元/亩）" width="91" align="right">
-            <template #default="{ row }"><span class="num ledger-number">{{ row.price === null ? '—' : row.price.toFixed(2) }}</span></template>
-          </el-table-column>
-          <el-table-column label="状态" width="74">
-            <template #default="{ row }">
-              <StatusTag v-if="row.status" :status="row.status" />
-              <span v-else class="hint">—</span>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="150">
@@ -180,8 +167,6 @@
           <div v-if="detail.quality" class="detail-field"><div class="detail-label">质量要求</div><div class="detail-value">{{ detail.quality }}</div></div>
           <div v-if="detail.updatedAt" class="detail-field"><div class="detail-label">更新时间</div><div class="detail-value">{{ detail.updatedAt }}</div></div>
           <div class="detail-field"><div class="detail-label">核算面积</div><div class="detail-value">{{ detail.area === null ? '—' : detail.area.toFixed(3) + ' 亩' }}</div></div>
-          <div class="detail-field"><div class="detail-label">作业单价</div><div class="detail-value">{{ detail.price === null ? '—' : detail.price.toFixed(2) + ' 元/亩' }}</div></div>
-          <div class="detail-field"><div class="detail-label">作物</div><div class="detail-value">{{ detail.crop }}</div></div>
           <div class="detail-field"><div class="detail-label">分组归属</div><div class="detail-value">{{ detailGroupText }}</div></div>
         </div>
 
@@ -219,7 +204,6 @@
             <div class="grid cols-2">
               <div class="mini-metric"><div class="v num">{{ detail.workCount === null ? '—' : detail.workCount }}</div><div class="l">累计作业次数</div></div>
               <div class="mini-metric"><div class="v num">{{ detail.lastWork || '—' }}</div><div class="l">最近作业日期</div></div>
-              <div class="mini-metric"><div class="v num">{{ detail.grade || '—' }}</div><div class="l">地力等级</div></div>
               <div class="mini-metric"><div class="v num">{{ detail.version || '—' }}</div><div class="l">当前版本</div></div>
             </div>
           </el-tab-pane>
@@ -340,7 +324,15 @@
           <el-input-number v-model="landForm.landArea" :min="0.01" :precision="2" :step="0.5" style="width: 160px" />
           <span class="hint" style="margin-left: 8px">亩，必须大于 0</span>
         </el-form-item>
-        <el-form-item label="边界 WKT" required><el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" /></el-form-item>
+        <el-form-item label="边界 WKT" required>
+          <div style="width: 100%">
+            <el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" />
+            <div class="hint" style="margin-top: 4px; line-height: 1.6">
+              边界只圈耕种地块本身：沿田埂或路肩内侧走线，机耕道、生产路、沟渠、树带以及相邻地块都不要圈进来；
+              地块有缺角、被道路切开的，就按实际形状多点描边，不要为了好画直接框成矩形。
+            </div>
+          </div>
+        </el-form-item>
         <el-form-item label="中心点 WKT" required><el-input v-model="landForm.centerPoint" placeholder="POINT(lng lat)" /></el-form-item>
         <el-form-item label="测量方法" required><el-input v-model="landForm.measurementMethod" placeholder="如：无人机测绘 / RTK 打点" /></el-form-item>
         <el-form-item label="所属者" required><el-input v-model="landForm.ownerName" placeholder="权属人姓名" /></el-form-item>
@@ -369,6 +361,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, InfoFilled, MagicStick, Picture, Plus, Upload } from '@element-plus/icons-vue'
 import AddressCascade from '@/components/AddressCascade.vue'
@@ -798,9 +791,27 @@ function loadLands() {
   return Promise.all([loadLandPage(), loadLandSummary()])
 }
 
-onMounted(() => {
+const route = useRoute()
+
+onMounted(async () => {
   if (blocked.value) return // S14.53C-6D：finance/未识别角色不发起任何地块请求
-  loadLands()
+  await loadLands()
+  // 从地图点进来时带 ?focus=<地块id>：自动打开该地块详情
+  const focusId = route.query.focus
+  if (focusId) {
+    const row = lands.value.find((l) => String(l.id) === String(focusId))
+    if (row) {
+      openDetail(row)
+    } else {
+      // 列表未命中（可能不在当前分页），按 id 再拉一次
+      try {
+        const detailRow = await getLand(String(focusId))
+        if (detailRow) openDetail(detailRow)
+      } catch (e) {
+        ElMessage.warning('未找到该地块，可能已删除或不在当前权限范围')
+      }
+    }
+  }
 })
 
 watch([keyword, district], () => {

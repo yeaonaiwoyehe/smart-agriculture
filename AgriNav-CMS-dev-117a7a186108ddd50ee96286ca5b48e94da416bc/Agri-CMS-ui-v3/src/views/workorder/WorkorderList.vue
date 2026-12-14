@@ -72,7 +72,13 @@
         <el-table-column label="上报面积" width="80" align="right"><template #default="{ row }"><span class="num">{{ row.reportedArea == null ? '未上报' : fmtArea(row.reportedArea) }}</span></template></el-table-column>
         <el-table-column label="有效面积" width="82" align="right"><template #default="{ row }"><span class="num strong">{{ fmtArea(row.effectiveArea) }}</span></template></el-table-column>
         <el-table-column label="差异率" width="78" align="right"><template #default="{ row }"><span class="num strong">{{ fmtDiffRate(row.diffRate) }}</span></template></el-table-column>
-        <el-table-column label="异常" width="60" align="center"><template #default="{ row }"><span v-if="(row.anomalies || []).length" class="abn-chip"><el-icon :size="11"><Warning /></el-icon>{{ row.anomalies.length }}</span><span v-else class="hint">—</span></template></el-table-column>
+        <el-table-column label="异常" width="60" align="center">
+          <template #default="{ row }">
+            <span v-if="row.anomalyCount > 0" class="abn-chip"><el-icon :size="11"><Warning /></el-icon>{{ row.anomalyCount }}</span>
+            <span v-else-if="row.anomalyCount === 0" class="abn-ok" title="已识别，未发现异常"><el-icon :size="12"><CircleCheckFilled /></el-icon></span>
+            <span v-else class="hint" title="打开详情后自动识别">未识别</span>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="76"><template #default="{ row }"><StatusTag :status="webStatus(row)" /></template></el-table-column>
         <el-table-column label="操作" width="104" align="right">
           <template #default="{ row }">
@@ -101,7 +107,8 @@
           <div class="mini-metric">
             <div class="v num">{{ detail.reportedArea == null ? '未上报' : fmtMu(detail.reportedArea) }}</div>
             <div class="l">上报面积</div>
-            <el-button v-if="detail.reportedArea == null" link type="primary" size="small" style="padding:0" @click="openReportArea">补录</el-button>
+            <!-- 上报面积是机手自报值，平台侧不代填：差异率的分子必须来自作业方，否则校验失去意义 -->
+            <div v-if="detail.reportedArea == null" class="hint" style="font-size:10px">机手未在 App 申报，不计差异率</div>
           </div>
           <div class="mini-metric">
             <div class="v num">{{ fmtMu(detail.effectiveArea) }}</div>
@@ -114,7 +121,24 @@
 
         <div class="wo-body">
           <div v-if="displayTrack.length" class="wo-left">
-            <FarmMap :lands="landShape" :active-track="displayTrack" :break-before="displayBreakBefore" :bounds="mapBounds" :play-index="playIndex" :anomalies="displayAnomalies" :selected-land="detail.landId" :height="352" :show-legend="false" live="轨迹回放" />
+            <div class="map-shell">
+              <AmapMap
+                v-if="showRealMap"
+                :lands="landShape"
+                :active-track="displayTrack"
+                :break-before="displayBreakBefore"
+                :play-index="playIndex"
+                :anomalies="mapAnomalies"
+                :selected-land="String(detail.landId || '')"
+                :height="352"
+                :show-legend="false"
+                fit-track
+                live="轨迹回放"
+                @error="onMapError"
+              />
+              <FarmMap v-else :lands="landShape" :active-track="displayTrack" :break-before="displayBreakBefore" :bounds="mapBounds" :play-index="playIndex" :anomalies="mapAnomalies" :selected-land="detail.landId" :height="352" :show-legend="false" live="轨迹回放" />
+              <button class="map-mode" type="button" @click="toggleMapMode">{{ showRealMap ? '示意图' : '真实地图' }}</button>
+            </div>
             <div class="play-bar">
               <el-button :icon="playing ? VideoPause : VideoPlay" type="primary" circle size="small" @click="togglePlay" />
               <div class="seg">
@@ -139,7 +163,7 @@
                 <div class="formula">
                   <div class="formula-title">面积关系说明</div>
                   <div class="mono">上报面积 {{ detail.reportedArea == null ? '未上报' : fmtMu(detail.reportedArea) }} · 地块面积 {{ fmtMu(detail.landArea) }} · GPS 实际面积 {{ fmtMu(detail.effectiveArea) }}</div>
-                  <div v-if="detail.reportedArea == null" class="hint">本次作业未填写上报面积，差异率暂无法计算，可点上方「补录」补录上报面积。</div>
+                  <div v-if="detail.reportedArea == null" class="hint">本次作业机手未在 App 申报上报面积，差异率不计算；平台侧不代填，避免自证。</div>
                   <div v-else-if="detail.effectiveArea == null" class="hint">上报面积已登记，归档核算出 GPS 实际面积后自动计算差异率。</div>
                   <div v-else class="hint">差异率按上报面积与 GPS 实际面积计算。</div>
                   <div v-if="detail.estimateArea != null && detail.effectiveArea == null" class="hint">当前为未归档暂存预估 {{ fmtMu(detail.estimateArea) }} 亩，归档后以正式核算面积为准。</div>
@@ -171,15 +195,26 @@
                 </div>
               </el-tab-pane>
 
-              <el-tab-pane :label="`异常点位(${(detail.anomalies || []).length})`" name="anomaly">
+              <el-tab-pane name="anomaly">
+                <template #label>
+                  <span>异常点位<template v-if="anomalyVerdict === 'bad'">({{ anomalyCount }})</template><template v-else-if="anomalyVerdict === 'clean'"> · 无异常</template><template v-else-if="anomalyVerdict === 'empty'"> · 待轨迹</template></span>
+                </template>
                 <div class="acct-actions" style="margin-bottom: 8px">
-                  <el-button size="small" :loading="anomalyLoading" @click="loadAnomalies">后端异常识别</el-button>
-                  <span class="hint">基于有效轨迹（EFFECTIVE），只读，不产生任何记录</span>
+                  <el-button size="small" :loading="anomalyLoading" @click="loadAnomalies">{{ anomalyData ? '重新识别' : '开始识别' }}</el-button>
+                  <span class="hint">基于有效轨迹（EFFECTIVE）逐点校验，只读，不产生任何记录</span>
                 </div>
                 <el-alert v-if="anomalyError" type="error" :closable="false" show-icon :title="anomalyError" style="margin-bottom: 8px" />
-                <div v-if="anomalyData" style="margin-bottom: 10px">
-                  <div class="hint" style="margin-bottom: 6px">
-                    后端识别 {{ anomalyData.events.length }} 项 · 轨迹点 {{ anomalyData.pointCount }} · 转场检测{{ anomalyData.transferChecked ? '已开启' : '未开启' }}
+                <div v-if="anomalyLoading && !anomalyData" class="empty">正在按后端规则校验轨迹点…</div>
+                <div v-else-if="anomalyBlocked" class="empty">当前角色没有有效轨迹查看权限，无法执行异常识别</div>
+                <template v-else-if="anomalyData">
+                  <div class="anom-state" :class="anomalyVerdict">
+                    <el-icon :size="18"><WarningFilled v-if="anomalyVerdict === 'bad'" /><CircleCheckFilled v-else-if="anomalyVerdict === 'clean'" /><InfoFilled v-else /></el-icon>
+                    <div>
+                      <div class="anom-state-title">{{ anomalyVerdict === 'bad' ? `识别到 ${anomalyData.events.length} 项异常` : anomalyVerdict === 'clean' ? '未发现异常' : '暂无有效轨迹，无法判定' }}</div>
+                      <div class="anom-state-desc">
+                        有效轨迹点 {{ anomalyData.pointCount }} 个 · 转场检测{{ anomalyData.transferChecked ? '已开启' : '未开启（地块边界不可用或未关联地块）' }}<template v-if="anomalyData.pointCount"> · 覆盖 {{ anomalyData.startTime || '—' }} ~ {{ anomalyData.endTime || '—' }}</template>
+                      </div>
+                    </div>
                   </div>
                   <el-table v-if="anomalyData.events.length" :data="anomalyData.events" size="small" style="width: 100%">
                     <el-table-column label="类型" width="92"><template #default="{ row }"><span class="tag red no-dot">{{ row.label }}</span></template></el-table-column>
@@ -188,17 +223,26 @@
                     <el-table-column label="时长" width="70" align="right"><template #default="{ row }"><span class="num">{{ row.durationSeconds == null ? '—' : `${Math.round(row.durationSeconds)}s` }}</span></template></el-table-column>
                     <el-table-column label="位移" width="76" align="right"><template #default="{ row }"><span class="num">{{ row.displacementMetres == null ? '—' : `${Math.round(row.displacementMetres)}m` }}</span></template></el-table-column>
                     <el-table-column label="推断速度" width="86" align="right"><template #default="{ row }"><span class="num">{{ row.inferredSpeedKmh == null ? '—' : `${row.inferredSpeedKmh} km/h` }}</span></template></el-table-column>
+                    <el-table-column label="操作" width="62" align="right"><template #default="{ row }"><el-button link type="primary" size="small" :disabled="anomalyIndex(row) < 0" @click="locateAnomaly(row)">定位</el-button></template></el-table-column>
                   </el-table>
-                  <div v-else class="empty">后端未识别到满足规则的异常点（不代表无异常，规则阈值由后端定义）</div>
+                  <div v-else-if="anomalyVerdict === 'clean'" class="anomaly-ok">
+                    <b>本单未发现异常</b>
+                    <div class="hint">已对 {{ anomalyData.pointCount }} 个有效轨迹点逐点比对下方全部规则，五类异常（漏采／停留／超速／跳点／转场）命中数均为 0，因此不在地图上打点。</div>
+                  </div>
+                  <div v-else class="anomaly-empty">
+                    <b>没有可判定的轨迹</b>
+                    <div class="hint">本单尚无已保存的有效轨迹点（0 个），异常规则无从比对，因此这里不给“无异常”结论。先让机手开工上报并归档，再点「重新识别」。</div>
+                  </div>
+                  <div class="rule-block">
+                    <div class="rule-title">本次校验所用判定规则（阈值由后端下发）</div>
+                    <div class="rule-chips">
+                      <span v-for="r in anomalyRuleList" :key="r.k" class="rule-chip">{{ r.label }} <b>{{ r.value }}</b></span>
+                      <span v-if="!anomalyRuleList.length" class="hint">后端未下发规则阈值</span>
+                    </div>
+                  </div>
                   <div v-for="(w, i) in anomalyData.warnings" :key="i" class="hint">· {{ w }}</div>
-                </div>
-                <div class="formula-title" style="margin-top: 10px">前端断点推断（非后端异常识别结果）</div>
-                <div v-if="!(detail.anomalies || []).length" class="empty">后端当前未返回异常判定结果，无法认定无异常</div>
-                <div v-for="(a, i) in detail.anomalies" :key="i" class="abn-item">
-                  <div class="abn-top"><span class="tag red no-dot">{{ a.type }}</span><span class="hint mono">轨迹点 #{{ a.point }}</span><el-button link type="primary" size="small" style="margin-left: auto" @click="locate(a)">定位</el-button></div>
-                  <div class="abn-meta">{{ a.at }}<template v-if="a.area != null || a.minutes != null"> · 影响：{{ a.area != null ? `${a.area} 亩` : `${a.minutes} 分钟` }}</template></div>
-                  <div class="abn-desc">{{ a.desc }}</div>
-                </div>
+                </template>
+                <div v-else class="empty">尚未识别，点击「开始识别」按后端规则校验本单有效轨迹</div>
               </el-tab-pane>
 
               <el-tab-pane label="轨迹修正" name="correction">
@@ -425,20 +469,45 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Download, MagicStick, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { CircleCheckFilled, Download, InfoFilled, MagicStick, VideoPause, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
 import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
 import { isAdminRole, isAdminUser, isSuperAdmin, isTeamLeader } from '@/stores/permission'
 import { useUserStore } from '@/stores/user'
 import { optionalNum } from '@/utils/adapter'
+import { getAnomalyCount, setAnomalyCount } from '@/utils/anomalyCache'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
+import AmapMap from '@/components/AmapMap.vue'
 import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const loading = ref(false)
+// 异常识别结果缓存（跨路由切换保留；刷新浏览器后重新识别，不伪造历史结论）
+function hydrateAnomalyCount(rows) {
+  (rows || []).forEach((r) => { r.anomalyCount = getAnomalyCount(r.id) })
+}
 const loadError = ref(null) // { kind, message } | null —— 区分 403 / 网络异常 / 业务错误
+// 详情地图：优先真实高德底图（卫星影像），Key 缺失 / 域名白名单未配 / 网络失败时自动回退内置 SVG 示意图，
+// 用户也可手动在两种模式间切换，避免"看着示意图以为没真实地图"。
+const AMAP_ENABLED = import.meta.env.VITE_APP_USE_AMAP !== 'false'
+const mapMode = ref(AMAP_ENABLED ? 'amap' : 'svg')
+const mapBroken = ref(false)
+const showRealMap = computed(() => mapMode.value === 'amap' && !mapBroken.value)
+function onMapError(e) {
+  mapBroken.value = true
+  mapMode.value = 'svg'
+  ElMessage.warning(`高德底图加载失败，已切回示意图${e?.message ? '：' + e.message : ''}`)
+}
+function toggleMapMode() {
+  if (mapMode.value === 'amap') {
+    mapMode.value = 'svg'
+    return
+  }
+  mapBroken.value = false
+  mapMode.value = 'amap'
+}
 const allRows = ref([])
 const reviewRequests = ref([])
 const reviewError = ref(null)
@@ -486,6 +555,7 @@ async function load() {
         .catch((e) => ({ list: [], error: classifyApiError(e) }))
     ])
     allRows.value = Array.isArray(ws) ? ws : []
+    hydrateAnomalyCount(allRows.value)
     trajectoryTotal.value = ws.__total ?? allRows.value.length
     trajectoryTruncated.value = !!ws.__truncated
     reviewRequests.value = reviewRes.list
@@ -739,9 +809,78 @@ const displayTrackTimes = computed(() => {
   const times = detail.value?.trackTimes || []
   return filterOn.value ? times.filter((_, i) => i % 2 === 0) : times
 })
-const displayAnomalies = computed(() => {
-  const list = detail.value?.anomalies || []
-  return filterOn.value ? list.map((a) => ({ ...a, point: Math.floor(a.point / 2) })) : list
+/* ---------- 异常识别（后端 /trajectory/playback/anomalies，只读） ----------
+ * 图上的异常标记优先用事件自带坐标落点；只有缺坐标时才用分段下标换算，
+ * 换算基准取「当前展示的轨迹」（含滤波），否则下标会对不上。
+ */
+const ANOMALY_SHORT = {
+  GAP: '漏采',
+  ARCHIVE_GAP: '归档断点',
+  STOP: '停留',
+  OVERSPEED: '超速',
+  GPS_SPIKE: '跳点',
+  TRANSFER_CANDIDATE: '转场'
+}
+const anomalyCount = computed(() => (
+  anomalyData.value ? anomalyData.value.events.length : (detail.value?.anomalyCount ?? null)
+))
+// 三态：有异常 / 已逐点校验且无异常 / 没有可用轨迹（不能下“无异常”结论）
+const anomalyVerdict = computed(() => {
+  const d = anomalyData.value
+  if (d) {
+    if (d.events.length) return 'bad'
+    return d.pointCount > 0 ? 'clean' : 'empty'
+  }
+  return typeof detail.value?.anomalyCount === 'number' ? 'clean' : 'unknown'
+})
+const anomalyBlocked = computed(() => roleBlocked.value)
+// 分段起点：breakBefore[i] 表示第 i 个点开始新分段
+const trackSegmentOffsets = computed(() => {
+  const n = displayTrack.value.length
+  const breaks = [...new Set(displayBreakBefore.value)].filter((i) => i > 0 && i < n).sort((a, b) => a - b)
+  return [0, ...breaks]
+})
+function anomalyIndex(e) {
+  const useSpike = Number.isInteger(e.spikePointIndex)
+  const seg = useSpike ? e.spikeSegmentIndex : e.startSegmentIndex
+  const idx = useSpike ? e.spikePointIndex : e.startPointIndex
+  if (!Number.isInteger(seg) || !Number.isInteger(idx)) return -1
+  const base = trackSegmentOffsets.value[seg]
+  if (!Number.isFinite(base)) return -1
+  const flat = base + idx
+  return flat >= 0 && flat < displayTrack.value.length ? flat : -1
+}
+const mapAnomalies = computed(() => {
+  const data = anomalyData.value
+  if (!data) return []
+  const seen = new Set()
+  const out = []
+  for (const e of data.events) {
+    const index = anomalyIndex(e)
+    const lng = Number(e.spikeLongitude ?? e.startLongitude)
+    const lat = Number(e.spikeLatitude ?? e.startLatitude)
+    const hasCoord = Number.isFinite(lng) && Number.isFinite(lat) && !(lng === 0 && lat === 0)
+    if (!hasCoord && index < 0) continue
+    const key = index >= 0 ? `#${index}` : `${lng},${lat}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ point: index, type: ANOMALY_SHORT[e.kind] || e.label || '异常', lng: hasCoord ? lng : null, lat: hasCoord ? lat : null })
+  }
+  return out
+})
+// 规则阈值一律用后端下发值，前端不写死
+const anomalyRuleList = computed(() => {
+  const r = anomalyData.value?.rules
+  if (!r) return []
+  const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null)
+  const rows = [
+    { k: 'gap', label: '时间断点', value: n(r.gapSeconds) === null ? null : `> ${n(r.gapSeconds)}s` },
+    { k: 'stop', label: '异常停留', value: n(r.stopSeconds) === null ? null : `≥ ${n(r.stopSeconds)}s 且半径 ≤ ${n(r.stopRadiusMetres) ?? '—'}m` },
+    { k: 'over', label: '推断超速', value: n(r.overspeedKmh) === null ? null : `> ${n(r.overspeedKmh)} km/h` },
+    { k: 'spike', label: '定位跳点', value: n(r.spikeLegMinMetres) === null ? null : `腿长 ≥ ${n(r.spikeLegMinMetres)}m 且折返 ≤ ${n(r.spikeReturnRadiusMetres) ?? '—'}m` },
+    { k: 'transfer', label: '疑似转场', value: n(r.transferMetres) === null ? null : `出界 ≥ ${n(r.transferMetres)}m` }
+  ]
+  return rows.filter((x) => x.value)
 })
 const maxIndex = computed(() => Math.max(displayTrack.value.length - 1, 0))
 const reviewLocked = computed(() => {
@@ -1400,7 +1539,7 @@ async function runArchive() {
     const result = await archiveWorkorder(d.id)
     ElMessage.success(result.alreadyArchived ? '该作业单已归档' : `归档成功，有效面积 ${fmtArea(result.areaMu)} 亩`)
     const updated = await listWorkorders().catch(() => null)
-    if (updated) allRows.value = updated
+    if (updated) { allRows.value = updated; hydrateAnomalyCount(allRows.value) }
     const refreshed = updated?.find((row) => row.id === d.id)
     if (detail.value === d && detailVisible.value) {
       if (refreshed) {
@@ -1425,7 +1564,17 @@ async function loadAnomalies() {
   anomalyLoading.value = true
   anomalyError.value = ''
   try {
-    anomalyData.value = await getTrajectoryAnomalies({ trajectoryId: d.id, type: 'EFFECTIVE' })
+    const result = await getTrajectoryAnomalies({ trajectoryId: d.id, type: 'EFFECTIVE' })
+    if (detail.value !== d) return // 期间切了单，丢弃过期结果
+    anomalyData.value = result
+    // 只有真正逐点校验过（有轨迹点）的结果才回写列表，0 点不给“无异常”结论
+    if (result.pointCount > 0) {
+      const count = result.events.length
+      d.anomalyCount = count
+      setAnomalyCount(d.id, count)
+      const row = allRows.value.find((r) => r.id === d.id)
+      if (row) row.anomalyCount = count
+    }
   } catch (e) {
     anomalyData.value = null
     anomalyError.value = e?.message || '异常识别失败'
@@ -1601,6 +1750,7 @@ async function loadDetailLand(d) {
 }
 function showDetail(data, defaultTab) {
   detail.value = data
+  data.anomalyCount = getAnomalyCount(data.id)
   tab.value = defaultTab
   filterOn.value = false
   playIndex.value = 0
@@ -1628,6 +1778,13 @@ function showDetail(data, defaultTab) {
   detailVisible.value = true
 }
 watch(detailVisible, (v) => { if (!v) stopPlay() })
+// 打开详情/切到「异常点位」页签就自动识别一次：面板不再默认空白，
+// 有异常直接列条目+地图打点，没异常给出明确的「未发现异常」结论。
+watch([detailVisible, tab], ([visible, current]) => {
+  if (!visible || current !== 'anomaly') return
+  if (anomalyData.value || anomalyLoading.value || roleBlocked.value) return
+  void loadAnomalies()
+})
 
 function togglePlay() {
   if (playing.value) return stopPlay()
@@ -1645,9 +1802,10 @@ function stopPlay() {
 }
 watch(speed, () => { if (playing.value) { stopPlay(); togglePlay() } })
 function onFilterChange() { stopPlay(); playIndex.value = 0 }
-function locate(a) {
+function locateAnomaly(row) {
+  const idx = anomalyIndex(row)
+  if (idx < 0) return
   stopPlay()
-  const idx = filterOn.value ? Math.floor(a.point / 2) : a.point
   playIndex.value = Math.min(idx, maxIndex.value)
 }
 async function openAiReview() {
@@ -1782,6 +1940,13 @@ async function doFinalReview(action) {
 .mini-metric .v small { font-size: 10.5px; font-weight: 500; color: var(--text-3); }
 .wo-body { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .wo-left, .wo-right { min-width: 0; }
+.map-shell { position: relative; }
+.map-mode {
+  position: absolute; right: 12px; bottom: 12px; z-index: 4;
+  height: 26px; padding: 0 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border); background: rgba(255, 255, 255, .94);
+  color: var(--text-2); font-size: 11.5px; line-height: 1;
+}
 .trajectory-empty { min-height: 352px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .play-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; padding: 9px 11px; margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); }
 .play-bar .grow { flex: 1; min-width: 120px; margin: 0 4px; }
@@ -1826,4 +1991,62 @@ async function doFinalReview(action) {
   background: rgba(37, 99, 235, 0.12);
   color: #1d4ed8;
 }
+/* 异常识别结论条（三态：有异常 / 未发现异常 / 未识别） */
+.anom-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+}
+.anom-state.ok {
+  background: rgba(47, 168, 103, 0.08);
+  border-color: rgba(47, 168, 103, 0.35);
+  color: #1a7a4a;
+}
+.anom-state.bad {
+  background: rgba(224, 75, 75, 0.07);
+  border-color: rgba(224, 75, 75, 0.3);
+  color: #b93a3a;
+}
+.anom-state.empty {
+  background: rgba(214, 138, 16, 0.08);
+  border-color: rgba(214, 138, 16, 0.32);
+  color: #a86800;
+}
+.anomaly-empty {
+  border: 1px dashed rgba(214, 138, 16, 0.45);
+  background: rgba(214, 138, 16, 0.05);
+  border-radius: 9px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.anomaly-empty b { font-size: 12.5px; color: #a86800; }
+.anomaly-empty .hint { margin-top: 5px; line-height: 1.65; }
+.anom-state-title { font-size: 13px; font-weight: 600; }
+.anom-state-desc { font-size: 11px; color: var(--text-3); margin-top: 4px; line-height: 1.6; }
+.anomaly-ok {
+  border: 1px dashed rgba(47, 168, 103, 0.45);
+  background: rgba(47, 168, 103, 0.05);
+  border-radius: 9px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.anomaly-ok b { font-size: 12.5px; color: #1a7a4a; }
+.anomaly-ok .hint { margin-top: 5px; line-height: 1.65; }
+.rule-block { margin: 4px 0 8px; }
+.rule-title { font-size: 11px; color: var(--text-3); margin-bottom: 6px; }
+.rule-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rule-chip {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface-2, #f4f7f5);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+.rule-chip b { color: var(--text-1); font-weight: 600; }
+.abn-ok { color: #2fa867; display: inline-flex; align-items: center; }
 </style>

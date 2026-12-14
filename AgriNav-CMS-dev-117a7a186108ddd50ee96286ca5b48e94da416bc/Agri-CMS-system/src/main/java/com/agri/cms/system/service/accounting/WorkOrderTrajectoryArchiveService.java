@@ -11,6 +11,7 @@ import com.agri.cms.system.service.TrajectoryPointsService;
 import com.agri.cms.system.service.boundary.BoundaryCoordinates;
 import com.agri.cms.system.service.boundary.BoundaryQueryService.Actor;
 import com.baomidou.dynamic.datasource.annotation.DSTransactional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -25,7 +26,12 @@ import java.util.List;
 public class WorkOrderTrajectoryArchiveService {
     public record Result(String trajectoryId, BigDecimal areaMu, boolean alreadyArchived) { }
     public record LivePoint(double longitude, double latitude, long timestamp) { }
-    public record LiveTrack(List<LivePoint> points, boolean truncated, BigDecimal areaMu) { }
+    /**
+     * 实时作业轨迹：points 为按时间正序的暂存点；areaMu 为按幅宽试算的实时核算面积（亩，
+     * 与归档核算同口径，随轨迹增长变化，可为 null）；pointCount 为本次返回点数，便于 App 直接显示。
+     */
+    public record LiveTrack(List<LivePoint> points, boolean truncated, BigDecimal areaMu,
+                            int pointCount) { }
 
     private static final int LIVE_POINT_LIMIT = 500;
     private static final ZoneOffset WORK_OFFSET = ZoneOffset.ofHours(8);
@@ -34,6 +40,13 @@ public class WorkOrderTrajectoryArchiveService {
     private final EffectivePointBufferMapper buffer;
     private final TrajectoryPointsService points;
     private final TrajectoryAccountingService accounting;
+
+    /**
+     * 农活实际面积回写用的 Mapper。用字段注入，避免破坏既有单测的构造签名；
+     * 缺失时归档照常成功，仅不回写农活实际面积。
+     */
+    @Autowired(required = false)
+    private com.agri.cms.system.mapper.FarmWorkInfoMapper farmWorks;
 
     public WorkOrderTrajectoryArchiveService(TrajectoryInfoMapper orders, EffectivePointBufferMapper buffer,
                                              TrajectoryPointsService points, TrajectoryAccountingService accounting) {
@@ -46,14 +59,16 @@ public class WorkOrderTrajectoryArchiveService {
     public LiveTrack liveTrack(String trajectoryId, Actor actor) {
         validateRequest(trajectoryId, actor);
         var order = orders.selectById(trajectoryId);
-        if (order == null || !String.valueOf(actor.userId()).equals(order.getCreatedBy())
+        // 本人可看自己的实时轨迹；管理员/队长可看任一在作业单（监控页需要切换查看），其余一律 403
+        boolean owner = String.valueOf(actor.userId()).equals(order == null ? null : order.getCreatedBy());
+        if (order == null || (!owner && !actor.admin())
                 || Short.valueOf((short) 2).equals(order.getStatus())) {
             throw new ServiceException("作业单不存在或无权访问", 403);
         }
         var start = order.getStartTime();
         var end = order.getEndTime() == null ? LocalDateTime.now(WORK_OFFSET) : order.getEndTime();
         if (order.getArea() != null || start == null || !start.isBefore(end)) {
-            return new LiveTrack(List.of(), false, order.getArea());
+            return new LiveTrack(List.of(), false, order.getArea(), 0);
         }
         int workType = workTypeForBuffer(order);
         var rows = buffer.recentWorkOrderPoints(order.getPhoneNumber(), order.getPlotId(), workType,
@@ -65,7 +80,7 @@ public class WorkOrderTrajectoryArchiveService {
                 .map(point -> new LivePoint(point.getLongitude(), point.getLatitude(),
                         point.getTime().toInstant(WORK_OFFSET).toEpochMilli()))
                 .toList();
-        // 作业中实时核算面积：用当前已上报的轨迹按幅宽试算，随轨迹增长而变化
+        // 作业中实时核算面积：用当前已上报的轨迹按幅宽试算（与归档核算同口径），随轨迹增长而变化
         BigDecimal areaMu = order.getArea();
         if (areaMu == null && track.size() >= 2) {
             try {
@@ -81,7 +96,7 @@ public class WorkOrderTrajectoryArchiveService {
                 // 试算失败不影响轨迹回显，等待下次轮询
             }
         }
-        return new LiveTrack(track, truncated, areaMu);
+        return new LiveTrack(track, truncated, areaMu, track.size());
     }
 
     @DSTransactional(rollbackFor = Exception.class)
@@ -101,6 +116,7 @@ public class WorkOrderTrajectoryArchiveService {
             if (saved == null || saved.getPoints() == null || order.getArea() == null) {
                 throw new ServiceException("作业单已有不完整的归档或面积，请先复核");
             }
+            rollupFarmWorkActualArea(order);
             return new Result(trajectoryId, order.getArea(), true);
         }
 
@@ -129,7 +145,20 @@ public class WorkOrderTrajectoryArchiveService {
         if (buffer.deleteBatchIds(consumed) != consumed.size()) {
             throw new ServiceException("有效暂存点清理失败");
         }
+        rollupFarmWorkActualArea(order);
         return new Result(trajectoryId, areaMu, false);
+    }
+
+    /**
+     * 归档后把该作业单所属农活的实际完成面积重算一遍：取该农活下所有已归档作业单的
+     * GPS 核算面积合计，写入 farm_work.actual_area。计划面积 area 保持不变。
+     * 一个农活可能被多个作业单（多次派单/多个机手）完成，所以是合计而不是覆盖单次结果。
+     */
+    private void rollupFarmWorkActualArea(TrajectoryInfo order) {
+        if (farmWorks == null || order.getFarmWorkId() == null || order.getFarmWorkId().isBlank()) {
+            return;
+        }
+        farmWorks.rollupActualArea(order.getFarmWorkId());
     }
 
     private void validateRequest(String trajectoryId, Actor actor) {
