@@ -279,11 +279,12 @@
 
             <div class="panel-title" style="font-size: 13px; margin-top: 14px"><span class="dot" />候选人员（{{ operatorCandidates.length }}）</div>
             <el-alert type="warning" :closable="false" show-icon style="margin: 6px 0">
-              <template #title>候选人员可能包含非机手账号，请核实身份后再派单。</template>
+              <template #title>候选人已按「机手」角色过滤；「空闲」仅表示当前没有在途派单，不代表在线或农机可用。</template>
             </el-alert>
             <el-table :data="operatorCandidates" size="small" style="width: 100%">
               <el-table-column label="姓名" min-width="120"><template #default="{ row }">{{ row.nickName || row.userName || row.userId }}</template></el-table-column>
-              <el-table-column label="空闲" width="72"><template #default="{ row }">{{ row.idle ? '是' : '否' }}</template></el-table-column>
+              <el-table-column label="状态" width="72"><template #default="{ row }">{{ row.idle ? '空闲' : '忙碌' }}</template></el-table-column>
+            <el-table-column label="在途" width="60" align="right"><template #default="{ row }">{{ row.inFlight ?? 0 }}</template></el-table-column>
               <el-table-column label="完成率" width="88" align="right"><template #default="{ row }">{{ row.completionRate ?? '—' }}%</template></el-table-column>
               <el-table-column label="接单/完成/超时" width="150" align="center"><template #default="{ row }">{{ row.accepted ?? 0 }} / {{ row.completed ?? 0 }} / {{ row.timeout ?? 0 }}</template></el-table-column>
               <el-table-column label="说明" min-width="140"><template #default="{ row }">{{ row.note || '—' }}</template></el-table-column>
@@ -1033,9 +1034,14 @@ function errText(error) {
 }
 function candidateLabel(o) {
   const name = o.nickName || o.userName || o.userId
-  const idle = o.idle ? '空闲' : '忙碌'
-  const rate = o.completionRate === null || o.completionRate === undefined ? '—' : o.completionRate
-  return `${name} · ${idle} · 完成率 ${rate}%`
+  const inflight = Number(o.inFlight) || 0
+  const idle = o.idle ? '空闲' : `忙碌（${inflight} 单在途）`
+  // 没有任何履约记录的人不写 0%，避免被误读成"完成率差"
+  const base = Number(o.completed) + inflight + Number(o.timeout)
+  const rateText = base === 0
+    ? '暂无履约记录'
+    : `完成率 ${o.completionRate === null || o.completionRate === undefined ? '—' : o.completionRate}%`
+  return `${name} · ${idle} · ${rateText}`
 }
 
 function handleTabChange(name) {
