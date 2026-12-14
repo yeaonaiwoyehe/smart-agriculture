@@ -596,8 +596,9 @@ function isExpiredStatus(status) {
   return Number(status) === 4
 }
 
+// 只有「可接单」(0) 可以编辑；已截止(4)/已下架(1)/已完成(3) 都是终态，不再提供编辑入口。
 function canEditTask(row) {
-  return Number(row?.status) === 0 || Number(row?.status) === 4
+  return Number(row?.status) === 0
 }
 
 /* ---------------- 列表查询 ---------------- */

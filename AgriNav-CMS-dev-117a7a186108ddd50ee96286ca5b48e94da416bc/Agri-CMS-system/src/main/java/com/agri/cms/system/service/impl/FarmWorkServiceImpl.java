@@ -159,13 +159,20 @@ public class FarmWorkServiceImpl implements FarmWorkService {
         //将FarmWorkDTO转为FarmWorkType集合
         List<FarmWorkType> farmWorkType = farmWorkDTO.toFarmWorkType();
         String id = farmWork.getId();
-        // 已截止的任务：若把截止时间改到未来，自动恢复为「可接单」；
-        // 仍留在过去则保持已截止。人工下架(1)/已完成(3) 不受影响。
+        // 终态任务不允许再编辑：已下架(1)、已完成(3)、已截止(4)。
+        // 「已截止」不是可恢复状态，需要继续作业请重新发布任务（与前端按钮显隐保持一致）。
         FarmWork existing = farmWorkInfoService.getById(id);
-        if (existing != null && existing.getStatus() != null && existing.getStatus() == Constants.EXPIRED) {
-            LocalDateTime newEnd = farmWork.getEndTime();
-            farmWork.setStatus(newEnd != null && newEnd.isAfter(LocalDateTime.now())
-                    ? Constants.AVAILABLE : Constants.EXPIRED);
+        if (existing != null && existing.getStatus() != null) {
+            int current = existing.getStatus();
+            if (current == Constants.EXPIRED) {
+                throw new ServiceException("该任务已截止，不能编辑；如需继续作业请重新发布任务");
+            }
+            if (current == Constants.COMPLETED) {
+                throw new ServiceException("该任务已完成，不能编辑");
+            }
+            if (current == Constants.NO_LONGER_AVAILABLE) {
+                throw new ServiceException("该任务已下架，不能编辑");
+            }
         }
         //更新农活信息
         farmWork.setUpdateBy(userId);
