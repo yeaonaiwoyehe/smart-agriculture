@@ -2,6 +2,7 @@
 import { onLaunch, onShow } from '@dcloudio/uni-app'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
+import { ensureLiveReporting } from '@/utils/liveSession'
 
 onLaunch(() => {
   const user = useUserStore()
@@ -13,6 +14,8 @@ onLaunch(() => {
 
 onShow(() => {
   useAppStore().refreshGpsState()
+  // 只要还有进行中的作业，就恢复轨迹上报（页面切走/重进都不丢点）
+  void ensureLiveReporting()
 })
 </script>
 

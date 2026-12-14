@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import SfIcon from '@/components/SfIcon.vue'
 import { getLiveSource, setLiveSource, setMockEnabled } from '@/config'
+import { ensureLiveReporting, stopLiveSession } from '@/utils/liveSession'
 import { getApiBaseUrl } from '@/api/request'
 import { resetDb } from '@/mock/db'
 import { useAppStore } from '@/stores/app'
@@ -43,6 +44,9 @@ async function toggleLiveSource(e: any) {
   }
   setLiveSource(next ? 'route' : 'gps')
   liveSource.value = next ? 'route' : 'gps'
+  // 来源变了：停掉当前上报器，按新来源重新规划（否则要退出作业页才生效）
+  stopLiveSession()
+  void ensureLiveReporting()
   switchingSource.value = false
   toast(next ? '已开启，作业中按地块路径上报' : '已改回设备定位')
 }

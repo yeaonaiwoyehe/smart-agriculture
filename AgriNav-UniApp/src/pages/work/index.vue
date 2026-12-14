@@ -18,7 +18,8 @@ import { formatArea, formatDuration, formatMoney, formatTime } from '@/utils/for
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import SfDialog from '@/components/SfDialog.vue'
 import { go, goAgent, goBack } from '@/utils/nav'
-import { liveReporter, startLiveReporting, stopLiveReporting } from '@/utils/liveTracker'
+import { liveReporter } from '@/utils/liveTracker'
+import { ensureLiveReporting, stopLiveSession } from '@/utils/liveSession'
 
 const app = useAppStore()
 const store = useWorkStore()
@@ -118,6 +119,7 @@ const executedPoints = computed<TrackPoint[]>(() => {
 
 onShow(() => {
   pageVisible.value = true
+  void ensureLiveReporting()
   void load()
 })
 
@@ -127,14 +129,15 @@ onHide(() => {
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
-  stopLiveReporting()
+  // 这里不再 stopLiveReporting()：上报已提升到全局（liveSession），
+  // 离开页面 / 返回首页时轨迹要接着传，只有结束作业、退出登录才停。
 })
 
 watch(liveOrderId, async (id, _, onCleanup) => {
   liveTrack.value = null
   liveError.value = ''
   if (!id) {
-    stopLiveReporting()
+    // 作业已结束或未开工：这里不负责停上报，由 liveSession 判断（页面隐藏不该停）。
     return
   }
   // 无终端模式下需要地块边界生成作业路径，先确保地块已加载（列表首页可能没有这一条）
@@ -145,17 +148,13 @@ watch(liveOrderId, async (id, _, onCleanup) => {
       if (hit) plots.value.push(hit)
     }
   }
-  // 作业中：手机端开始按 5 秒间隔推定位点，平台监控页据此显示在线状态
-  // 带上地块边界与幅宽，供"路线"来源生成贴地作业路径（设备定位来源忽略这两个参数）
-  startLiveReporting(id, {
-    boundary: currentPlot.value?.boundary,
-    widthMetres: order.value?.width
-  })
+  // 全局兜底：确保上报器在跑（幂等；地块边界由 liveSession 自己查询）
+  await ensureLiveReporting()
   void refreshLiveTrack(id)
   const interval = setInterval(() => void refreshLiveTrack(id), 3000)
   onCleanup(() => {
     clearInterval(interval)
-    stopLiveReporting()
+    // 页面销毁不停上报
   })
 })
 
@@ -263,6 +262,8 @@ async function endWork() {
   showLoading('提交中')
   try {
     const finished = await store.finish(order.value.trajectoryInfoId)
+    // 作业结束：停止全局轨迹上报（只有这里 / 退出登录才停）
+    stopLiveSession()
     if (!app.mockEnabled) {
       hideLoading()
       result.value = finished
