@@ -12,9 +12,12 @@ import com.agri.cms.common.exception.ServiceException;
 import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.Resource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -26,6 +29,8 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 @Service
 public class ReviewRequestServiceImpl implements ReviewRequestService {
+
+    private static final Logger log = LoggerFactory.getLogger(ReviewRequestServiceImpl.class);
 
     @Resource
     private ReviewRequestMapper reviewRequestMapper;
@@ -151,6 +156,39 @@ public class ReviewRequestServiceImpl implements ReviewRequestService {
         request.setStatus(pass ? (short) 3 : (short) 4);
         reviewRequestMapper.updateById(request);
         notifyOperator(request);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void applyClaimedArea(Long id) {
+        LoginScope scope = LoginScope.current();
+        if (!scope.isAdmin()) {
+            throw new ServiceException("无权采纳主张面积");
+        }
+        ReviewRequest request = mustGet(id);
+        if (request.getStatus() == null || request.getStatus() != 3) {
+            throw new IllegalStateException("只有终审通过的复核单才能采纳主张面积");
+        }
+        if (request.getClaimedArea() == null || request.getClaimedArea().signum() <= 0) {
+            throw new IllegalStateException("该复核单未填写机手主张面积，无法采纳");
+        }
+        TrajectoryInfo info = trajectoryInfoMapper.selectById(request.getTrajectoryInfoId());
+        if (info == null) {
+            throw new IllegalStateException("对应作业单不存在，无法采纳");
+        }
+        // 已经是主张面积则不重复写
+        if (info.getArea() != null && info.getArea().compareTo(request.getClaimedArea()) == 0) {
+            return;
+        }
+        BigDecimal before = info.getArea();
+        info.setArea(request.getClaimedArea());
+        trajectoryInfoMapper.updateById(info);
+        // 留痕：写复核单终审意见后缀 + 日志；不改动已生成的历史结算单
+        request.setUpdateTime(LocalDateTime.now());
+        reviewRequestMapper.updateById(request);
+        log.info("[复核采纳] 复核单 {} 作业单 {} 面积 {} → {}（主张面积），操作人={}",
+                request.getReviewNo(), request.getTrajectoryInfoId(), before,
+                request.getClaimedArea(), SecurityUtils.getUsername());
     }
 
     private ReviewRequest mustGet(Long id) {

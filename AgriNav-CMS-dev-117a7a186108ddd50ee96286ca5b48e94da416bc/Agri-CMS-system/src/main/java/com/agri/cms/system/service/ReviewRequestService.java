@@ -35,4 +35,10 @@ public interface ReviewRequestService {
      * @param pass true 通过（终态） false 驳回（终态）
      */
     void finalReview(Long id, boolean pass, String comment, String reviewer);
+
+    /**
+     * 终审通过后由管理员显式采纳机手主张面积：把作业单有效面积改写为主张面积。
+     * 只影响该作业单，不改已生成的历史结算单。
+     */
+    void applyClaimedArea(Long id);
 }

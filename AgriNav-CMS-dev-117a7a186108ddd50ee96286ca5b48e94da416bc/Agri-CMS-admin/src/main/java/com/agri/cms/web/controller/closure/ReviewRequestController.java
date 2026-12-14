@@ -60,6 +60,14 @@ public class ReviewRequestController extends BaseController {
         return success();
     }
 
+    @Operation(summary = "终审通过后采纳机手主张面积")
+    @PostMapping("/{id}/apply-area")
+    @PreAuthorize("@ss.hasRole('admin')")
+    public AjaxResult applyClaimedArea(@PathVariable Long id) {
+        reviewRequestService.applyClaimedArea(id);
+        return success();
+    }
+
     @Operation(summary = "管理员终审")
     @PutMapping("/final")
     @PreAuthorize("@ss.hasRole('admin')")
