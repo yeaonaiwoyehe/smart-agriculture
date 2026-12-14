@@ -159,6 +159,14 @@ public class FarmWorkServiceImpl implements FarmWorkService {
         //将FarmWorkDTO转为FarmWorkType集合
         List<FarmWorkType> farmWorkType = farmWorkDTO.toFarmWorkType();
         String id = farmWork.getId();
+        // 已截止的任务：若把截止时间改到未来，自动恢复为「可接单」；
+        // 仍留在过去则保持已截止。人工下架(1)/已完成(3) 不受影响。
+        FarmWork existing = farmWorkInfoService.getById(id);
+        if (existing != null && existing.getStatus() != null && existing.getStatus() == Constants.EXPIRED) {
+            LocalDateTime newEnd = farmWork.getEndTime();
+            farmWork.setStatus(newEnd != null && newEnd.isAfter(LocalDateTime.now())
+                    ? Constants.AVAILABLE : Constants.EXPIRED);
+        }
         //更新农活信息
         farmWork.setUpdateBy(userId);
         farmWork.setUpdateTime(LocalDateTime.now());
@@ -216,15 +224,21 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     }
 
     @Override
-    @Scheduled(cron = "0 59 23 * * ?")
+    // 原来只在每天 23:59 跑一次：当天 00:00 过期的任务要挂到深夜才变「已下架」，
+    // 一整天都能继续派单。改为每 5 分钟扫一次，过期即时下架。
+    @Scheduled(cron = "0 */5 * * * ?")
     public void checkEffect() {
-        //查询所有截止时间小于当前时间的农活
+        //查询所有截止时间小于当前时间的农活（只处理仍在架上的，避免反复写已下架数据）
         var queryWrapper = new LambdaQueryWrapper<FarmWork>();
-        queryWrapper.le(FarmWork::getEndTime, LocalDateTime.now());
+        queryWrapper.le(FarmWork::getEndTime, LocalDateTime.now())
+                .eq(FarmWork::getStatus, Constants.AVAILABLE);
         List<FarmWork> expiredList = farmWorkInfoService.list(queryWrapper);
-        //将这些数据状态设置为已过期
+        if (expiredList.isEmpty()) {
+            return;
+        }
+        //将这些数据状态设置为「已截止」（与人工下架的「已下架」区分开）
         expiredList.forEach(item -> {
-            item.setStatus(Constants.NO_LONGER_AVAILABLE);
+            item.setStatus(Constants.EXPIRED);
         });
         farmWorkInfoService.updateBatchById(expiredList);
     }
