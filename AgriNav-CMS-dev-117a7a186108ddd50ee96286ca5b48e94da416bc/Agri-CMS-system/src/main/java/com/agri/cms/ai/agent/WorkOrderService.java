@@ -68,6 +68,7 @@ public class WorkOrderService {
     private final AgentTaskClaimMapper claimMapper;
     /** 农活任务：完工时把对应任务置为已完成，自动释放地块 */
     private final FarmWorkInfoMapper farmWorkMapper;
+    private final com.agri.cms.system.mapper.WorkDispatchMapper dispatchMapper;
 
     public WorkOrderService(TrajectoryInfoMapper trajectoryInfoMapper,
                             WorkOrderGeoMapper geoMapper,
@@ -76,7 +77,8 @@ public class WorkOrderService {
                             FarmWorkLandPlotMapper farmWorkLandPlotMapper,
                             ReceiptGenerator receiptGenerator,
                             AgentTaskClaimMapper claimMapper,
-                            FarmWorkInfoMapper farmWorkMapper) {
+                            FarmWorkInfoMapper farmWorkMapper,
+                            com.agri.cms.system.mapper.WorkDispatchMapper dispatchMapper) {
         this.trajectoryInfoMapper = trajectoryInfoMapper;
         this.geoMapper = geoMapper;
         this.landPlotMapper = landPlotMapper;
@@ -85,6 +87,7 @@ public class WorkOrderService {
         this.receiptGenerator = receiptGenerator;
         this.claimMapper = claimMapper;
         this.farmWorkMapper = farmWorkMapper;
+        this.dispatchMapper = dispatchMapper;
     }
 
     /**
@@ -224,6 +227,8 @@ public class WorkOrderService {
         trajectoryInfoMapper.updateById(info);
         // 完工即释放地块：把绑定的农活任务置为已完成
         completeBoundFarmWork(info.getFarmWorkId());
+        // 同步关闭派单：否则 App 首页「当前作业」仍显示「已接收」、Web 派单列表停在「已接单」
+        completeBoundDispatch(info.getFarmWorkId());
 
         String receiptNo = receiptGenerator.next();
         log.info("[A-12] 用户 {} 结束作业单 {}，回执 {}，超界提醒={}",
@@ -464,6 +469,33 @@ public class WorkOrderService {
             // 绑定属于增强信息，失败不能拖累开工
             log.warn("[A-12] 作业单绑定农活任务失败，本次不绑定，plotId={}", plotId, ignored);
             return null;
+        }
+    }
+
+    /**
+     * 完工后把绑定的派单置为「已完成」。
+     *
+     * 原先 App 结束作业只改作业单与农活状态，派单一直停在 ACCEPTED，导致：
+     * App 首页「当前作业」不消失、Web 派单列表仍显示已接单、完成率把它算成在途。
+     */
+    private void completeBoundDispatch(String farmWorkId) {
+        if (farmWorkId == null || farmWorkId.isBlank()) {
+            return;
+        }
+        try {
+            int updated = dispatchMapper.update(null,
+                    new LambdaUpdateWrapper<com.agri.cms.system.domain.WorkDispatch>()
+                            .set(com.agri.cms.system.domain.WorkDispatch::getStatus,
+                                    com.agri.cms.system.domain.WorkDispatch.STATUS_COMPLETED)
+                            .set(com.agri.cms.system.domain.WorkDispatch::getCompleteTime,
+                                    java.time.LocalDateTime.now(WORK_ZONE))
+                            .eq(com.agri.cms.system.domain.WorkDispatch::getFarmWorkId, farmWorkId)
+                            .in(com.agri.cms.system.domain.WorkDispatch::getStatus, java.util.List.of(
+                                    com.agri.cms.system.domain.WorkDispatch.STATUS_ACCEPTED,
+                                    com.agri.cms.system.domain.WorkDispatch.STATUS_DISPATCHED)));
+            log.info("[A-12] 作业单完工，农活 {} 对应派单置为已完成，更新 {} 行", farmWorkId, updated);
+        } catch (RuntimeException failure) {
+            log.warn("[A-12] 农活 {} 对应派单关闭失败，需人工处理", farmWorkId, failure);
         }
     }
 
