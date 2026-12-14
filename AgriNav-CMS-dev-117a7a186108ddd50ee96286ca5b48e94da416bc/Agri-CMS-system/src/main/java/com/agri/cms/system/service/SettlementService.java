@@ -34,6 +34,13 @@ public interface SettlementService {
                         String phoneNumber, String username);
 
     /**
+     * 补差结算：按当前作业单有效面积重算金额，与已生成结算单的差额生成一张补差单。
+     * 不改动已有结算单（含已付款单据）。
+     */
+    Settlement generateSupplement(Short periodType, LocalDate periodStart, LocalDate periodEnd,
+                                  String phoneNumber, String username);
+
+    /**
      * 更新结算单状态（已确认/已付款）
      */
     void updateStatus(Long id, Short status);

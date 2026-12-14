@@ -210,6 +210,7 @@ export const remoteSettlementList = (params = {}) => api.getSettlementList(param
 export const remoteSettlementDetail = (id) => api.getSettlementById(String(id))
 export const remoteSettlementItems = (id) => api.getSettlementItemsById(String(id))
 export const remoteSettlementGenerate = (params = {}) => post('/settlement/generate', undefined, params)
+export const remoteSettlementSupplement = (params = {}) => post('/settlement/supplement', undefined, params)
 /**
  * 结算状态更新：后端 PUT /settlement/status 接收 @RequestParam Long id + Short status。
  * 雪花 Long 主键先转字符串防丢精度。

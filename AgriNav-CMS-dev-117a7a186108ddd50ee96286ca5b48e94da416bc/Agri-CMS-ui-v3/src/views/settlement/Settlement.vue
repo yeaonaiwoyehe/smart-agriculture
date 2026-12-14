@@ -42,6 +42,12 @@
         <PanelCard flush>
           <el-table :data="statements" size="small" style="width: 100%">
             <el-table-column label="结算单号" min-width="148"><template #default="{ row }"><span class="table-link mono" @click="openDetail(row)">{{ row.id }}</span></template></el-table-column>
+            <el-table-column label="类型" width="72" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.settlementType === 1" type="warning" size="small" effect="dark">补差</el-tag>
+                <el-tag v-else type="info" size="small" effect="plain">正常</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="机手手机号" min-width="110"><template #default="{ row }"><span class="cell-main">{{ row.phoneNumber || '—' }}</span></template></el-table-column>
             <el-table-column label="周期" min-width="140"><template #default="{ row }"><div>{{ row.period }}</div></template></el-table-column>
             <el-table-column label="作业面积" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.area !== null && row.area !== undefined ? row.area : '—' }} 亩</span></template></el-table-column>
@@ -52,6 +58,7 @@
                 <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
                 <el-button v-if="canWriteStatements && row.statusRaw === 0" link type="warning" size="small" @click="reviewStatement(row)">确认</el-button>
                 <el-button v-if="canWriteStatements && row.statusRaw === 1" link type="success" size="small" @click="payStatement(row)">标记已付款</el-button>
+                <el-button v-if="canWriteStatements && row.settlementType !== 1" link type="warning" size="small" @click="supplementStatement(row)">补差</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -208,7 +215,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Lock, MagicStick, Plus, Search, Warning } from '@element-plus/icons-vue'
-import { createPriceRule, confirmStatement, exportSettlementFile, generateStatements, getStatement, getStatementItems, listPriceRules, listStatements, removePriceRules, updatePriceRule } from '@/services/api'
+import { createPriceRule, confirmStatement, exportSettlementFile, generateStatements, generateSupplementStatement, getStatement, getStatementItems, listPriceRules, listStatements, removePriceRules, updatePriceRule } from '@/services/api'
 import { isAdminRole, isSuperAdmin, isFinance, isAdminUser, isTeamLeader } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -439,6 +446,26 @@ async function payStatement(row) {
   }
   await loadList()
   if (detail.value?.id === row.id) detail.value = statements.value.find((s) => s.id === row.id) || detail.value
+}
+async function supplementStatement(row) {
+  if (!canWriteStatements.value) return ElMessage.warning('当前角色无权生成补差结算单（仅管理员与财务）')
+  try {
+    await ElMessageBox.confirm(
+      `按当前有效面积重新计算手机号 ${row.phoneNumber} 在 ${row.period} 的差额，并生成一张补差结算单？\n原结算单不会改动（含已付款单据）。`,
+      '生成补差结算单', { type: 'warning', confirmButtonText: '确认生成' })
+  } catch { return }
+  try {
+    const res = await generateSupplementStatement({
+      periodType: row.periodType || 1,
+      periodStart: row.periodStart,
+      periodEnd: row.periodEnd,
+      phoneNumber: row.phoneNumber
+    })
+    ElMessage.success(res.message)
+    await loadList()
+  } catch (error) {
+    ElMessage.error('生成补差结算单失败：' + (error?.payload?.msg || error?.message || '未知错误'))
+  }
 }
 function openGenerate() {
   if (!canWriteStatements.value) {

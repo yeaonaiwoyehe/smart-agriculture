@@ -27,7 +27,9 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -213,6 +215,134 @@ public class SettlementServiceImpl implements SettlementService {
 
         if (billed == 0) {
             throw new IllegalStateException("该周期内的作业单均无有效核算面积，无法结算");
+        }
+
+        settlement.setTotalArea(totalArea);
+        settlement.setTotalAmount(totalAmount.setScale(2, RoundingMode.HALF_UP));
+        settlementMapper.updateById(settlement);
+        return settlement;
+    }
+
+    /**
+     * 补差结算：复核采纳主张面积后，作业单有效面积可能大于已结算面积。
+     * 这里按「当前有效面积 × 当前单价」重算每张作业单应得金额，与同周期所有已生成结算单
+     * （含已付款单、历史补差单）的明细逐单比对，只把差额写成一张新的补差结算单。
+     *
+     * 设计原则：
+     * - 不修改任何已生成/已付款的结算单；
+     * - 逐单比对，避免整单重算导致金额口径混乱；
+     * - 无差额时拒绝生成，重复点击不会产生多张空单；
+     * - 差额为负（面积减少）时同样生成补差单（金额为负，视为冲减）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Settlement generateSupplement(Short periodType, LocalDate periodStart, LocalDate periodEnd,
+                                         String phoneNumber, String username) {
+        assertSettlementWritable();
+        if (periodStart == null || periodEnd == null || periodEnd.isBefore(periodStart)) {
+            throw new IllegalArgumentException("结算周期不合法");
+        }
+        if (phoneNumber == null || phoneNumber.isBlank()) {
+            throw new IllegalArgumentException("机手手机号必填");
+        }
+
+        // 找该机手同周期已有的结算单（正常单 + 历史补差单）
+        LambdaQueryWrapper<Settlement> existWrapper = new LambdaQueryWrapper<>();
+        existWrapper.eq(Settlement::getPhoneNumber, phoneNumber)
+                .eq(Settlement::getPeriodStart, periodStart)
+                .eq(Settlement::getPeriodEnd, periodEnd);
+        List<Settlement> existing = settlementMapper.selectList(existWrapper);
+        if (existing == null || existing.isEmpty()) {
+            throw new IllegalStateException("该机手在该周期还没有结算单，请先正常生成，再生成补差");
+        }
+        Settlement base = existing.stream()
+                .filter(s -> s.getSettlementType() == null || s.getSettlementType() == 0)
+                .findFirst()
+                .orElse(existing.get(0));
+
+        // 汇总同周期已结算的明细金额（按作业单）
+        List<Long> settlementIds = existing.stream().map(Settlement::getId).toList();
+        LambdaQueryWrapper<SettlementItem> itemWrapper = new LambdaQueryWrapper<>();
+        itemWrapper.in(SettlementItem::getSettlementId, settlementIds);
+        List<SettlementItem> billedItems = settlementItemMapper.selectList(itemWrapper);
+        Map<String, BigDecimal[]> billed = new HashMap<>();
+        for (SettlementItem item : billedItems) {
+            BigDecimal[] acc = billed.computeIfAbsent(item.getTrajectoryInfoId(),
+                    k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            if (item.getArea() != null) {
+                acc[0] = acc[0].add(item.getArea());
+            }
+            if (item.getAmount() != null) {
+                acc[1] = acc[1].add(item.getAmount());
+            }
+        }
+
+        // 取周期内该机手已完成的作业单（与 generate 同口径）
+        LambdaQueryWrapper<TrajectoryInfo> tw = new LambdaQueryWrapper<>();
+        tw.eq(TrajectoryInfo::getPhoneNumber, phoneNumber)
+                .eq(TrajectoryInfo::getStatus, (short) 1)
+                .ge(TrajectoryInfo::getStartTime, periodStart.atStartOfDay())
+                .le(TrajectoryInfo::getStartTime, periodEnd.atTime(23, 59, 59))
+                .orderByAsc(TrajectoryInfo::getStartTime);
+        List<TrajectoryInfo> workList = trajectoryInfoMapper.selectList(tw);
+
+        Settlement settlement = new Settlement();
+        settlement.setSettlementNo(generateSettlementNo());
+        settlement.setPeriodType(periodType);
+        settlement.setPeriodStart(periodStart);
+        settlement.setPeriodEnd(periodEnd);
+        settlement.setPhoneNumber(phoneNumber);
+        settlement.setStatus((short) 0);
+        settlement.setSettlementType((short) 1);
+        settlement.setSourceSettlementId(base.getId());
+        settlement.setRemark("补差结算：按复核采纳后的有效面积与已结算差额生成");
+        settlement.setCreateBy(username);
+        settlement.setCreateTime(LocalDateTime.now());
+        settlementMapper.insert(settlement);
+
+        BigDecimal totalArea = BigDecimal.ZERO;
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        int billedCount = 0;
+        for (TrajectoryInfo info : workList) {
+            BigDecimal area = info.getArea() == null ? BigDecimal.ZERO : info.getArea();
+            if (area.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            BigDecimal unitPrice = resolveDispatchUnitPrice(info);
+            if (unitPrice == null) {
+                unitPrice = resolveUnitPrice(info.getWorkType(), area);
+            }
+            if (unitPrice == null) {
+                throw new IllegalStateException("作业类型 " + info.getWorkType() + " 未配置启用单价，无法补差");
+            }
+            BigDecimal expectedAmount = area.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal[] billedPair = billed.getOrDefault(info.getTrajectoryInfoId(),
+                    new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            BigDecimal deltaArea = area.subtract(billedPair[0]);
+            BigDecimal deltaAmount = expectedAmount.subtract(billedPair[1]);
+            if (deltaArea.compareTo(BigDecimal.ZERO) == 0 && deltaAmount.compareTo(BigDecimal.ZERO) == 0) {
+                continue;
+            }
+            SettlementItem item = new SettlementItem();
+            item.setSettlementId(settlement.getId());
+            item.setTrajectoryInfoId(info.getTrajectoryInfoId());
+            item.setPlotId(info.getPlotId());
+            item.setWorkType(info.getWorkType());
+            item.setArea(deltaArea);
+            item.setUnitPrice(unitPrice);
+            item.setAmount(deltaAmount);
+            item.setCreateTime(LocalDateTime.now());
+            settlementItemMapper.insert(item);
+
+            totalArea = totalArea.add(deltaArea);
+            totalAmount = totalAmount.add(deltaAmount);
+            billedCount++;
+        }
+
+        if (billedCount == 0) {
+            // 没有差额：把刚插入的空单删除，避免留下 0 元结算单
+            settlementMapper.deleteById(settlement.getId());
+            throw new IllegalStateException("当前有效面积与已结算金额一致，没有差价需要补差");
         }
 
         settlement.setTotalArea(totalArea);

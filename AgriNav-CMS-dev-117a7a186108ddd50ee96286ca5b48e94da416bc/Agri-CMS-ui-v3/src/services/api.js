@@ -1343,6 +1343,28 @@ export async function generateStatements({ periodType, periodStart, periodEnd, p
 }
 
 /**
+ * 补差结算：按当前有效面积与已结算金额的差额生成一张补差结算单。
+ * 只新增，不修改原有结算单（含已付款单据）。
+ */
+export async function generateSupplementStatement({ periodType, periodStart, periodEnd, phoneNumber } = {}) {
+  assertSettlementWriteAllowed('生成补差结算单')
+  if (!phoneNumber) throw new Error('机手手机号必填')
+  if (!periodStart || !periodEnd) throw new Error('结算周期起止日期必填')
+  const payload = await remote.remoteSettlementSupplement({ periodType: Number(periodType || 1), periodStart, periodEnd, phoneNumber })
+  const result = payload?.data || payload
+  const amount = result?.totalAmount ?? 0
+  const area = result?.totalArea ?? 0
+  return {
+    period: `${periodStart} ~ ${periodEnd}`,
+    phoneNumber,
+    amount,
+    area,
+    settlementNo: result?.settlementNo || '',
+    message: `已生成补差结算单：面积差 ${area} 亩，金额差 ${amount} 元`
+  }
+}
+
+/**
  * 结算状态更新：后端 PUT /settlement/status
  *   RequestParam id(结算单 Long 主键) + status(Short: 0=已生成 / 1=已确认 / 2=已付款)
  */
