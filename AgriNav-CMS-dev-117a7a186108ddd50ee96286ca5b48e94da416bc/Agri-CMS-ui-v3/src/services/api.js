@@ -1219,6 +1219,15 @@ export async function listReviewRequests(params = {}) {
  * phoneNumber / plotId / workType / systemArea；claimedArea 为机手主张的面积，
  * reason 为异议原因。返回成功后需重新拉取 /reviewRequest/list 才能看到新复核单。
  */
+/**
+ * 终审通过后采纳机手主张面积：POST /reviewRequest/{id}/apply-area（仅 admin）。
+ * 把作业单有效面积改写为主张面积；不改动已生成的历史结算单。
+ */
+export async function applyReviewClaimedArea(reviewId) {
+  if (!reviewId) throw new Error('缺少复核单号')
+  await post(`/reviewRequest/${reviewId}/apply-area`, {})
+  return { ok: true }
+}
 export async function submitReviewRequest(trajectoryInfoId, claimedArea, reason) {
   const payload = { trajectoryInfoId }
   if (claimedArea !== null && claimedArea !== undefined && claimedArea !== '') {

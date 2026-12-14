@@ -317,12 +317,13 @@
         </div>
 
         <div class="wo-actions">
-          <span class="hint" style="margin-right: auto">复核结果将写入作业单并进入结算候选，操作全程留痕。</span>
+          <span class="hint" style="margin-right: auto">复核结论记录在复核单；终审通过后可点「采纳主张面积」写入作业单面积，操作全程留痕。</span>
           <el-tag v-if="detail" type="info" effect="plain" round style="margin-right: 4px">
             当前状态：{{ webStatus(detail) }}
           </el-tag>
           <el-button v-if="canArchive" type="primary" :loading="archiveLoading" @click="runArchive">归档并核算</el-button>
           <el-tag v-else-if="hasArchivedWorkorder(detail)" type="success" effect="dark">已归档</el-tag>
+          <el-button v-if="canApplyClaimedArea" type="danger" :loading="applyingArea" @click="doApplyClaimedArea">采纳主张面积</el-button>
           <el-button v-if="canSubmitReview" type="warning" :loading="reviewSubmitting" @click="openSubmitReview">提交复核申请</el-button>
           <el-button v-if="canInitialReview" type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">初核驳回</el-button>
           <el-button v-if="canFinalReview" type="danger" :loading="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
@@ -500,7 +501,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheckFilled, Download, InfoFilled, MagicStick, VideoPause, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, submitReviewRequest, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, submitReviewRequest, applyReviewClaimedArea, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
 import { isAdminRole, isAdminUser, isSuperAdmin, isTeamLeader } from '@/stores/permission'
 import { useUserStore } from '@/stores/user'
 import { optionalNum } from '@/utils/adapter'
@@ -916,6 +917,40 @@ const anomalyRuleList = computed(() => {
   return rows.filter((x) => x.value)
 })
 const maxIndex = computed(() => Math.max(displayTrack.value.length - 1, 0))
+// 终审通过、且有主张面积、且与当前有效面积不同 → 允许管理员显式采纳
+const canApplyClaimedArea = computed(() => {
+  const d = detail.value
+  if (!d || d.id?.startsWith('WO-') !== true) return false
+  if (!(isSuperAdmin() || isAdminRole())) return false
+  const r = reviewFor(d.id)
+  if (!r || r.status !== 3) return false
+  const claimed = Number(r.claimedArea)
+  if (!Number.isFinite(claimed) || claimed <= 0) return false
+  return Math.abs(claimed - Number(d.effectiveArea || 0)) > 0.001
+})
+const applyingArea = ref(false)
+async function doApplyClaimedArea() {
+  const d = detail.value
+  const r = d ? reviewFor(d.id) : null
+  if (!d || !r) return
+  try {
+    await ElMessageBox.confirm(
+      `确认采纳机手主张的 ${r.claimedArea} 亩？\n\n当前有效面积 ${fmtArea(d.effectiveArea)} 亩，采纳后将改写为该面积；\n已生成的历史结算单不会自动重算。`,
+      '采纳主张面积', { type: 'warning', confirmButtonText: '确认采纳', cancelButtonText: '取消' })
+  } catch { return }
+  applyingArea.value = true
+  try {
+    await applyReviewClaimedArea(r.id)
+    ElMessage.success('已采纳主张面积，作业单有效面积已更新')
+    await load()
+    const target = allRows.value.find((w) => w.id === d.id)
+    if (target) detail.value = target
+  } catch (error) {
+    ElMessage.error('采纳失败：' + (error?.message || error?.payload?.msg || '未知错误'))
+  } finally {
+    applyingArea.value = false
+  }
+}
 // 还没有复核申请、且作业单已核算（或已归档）时才显示「提交复核申请」
 const canSubmitReview = computed(() => {
   const d = detail.value
