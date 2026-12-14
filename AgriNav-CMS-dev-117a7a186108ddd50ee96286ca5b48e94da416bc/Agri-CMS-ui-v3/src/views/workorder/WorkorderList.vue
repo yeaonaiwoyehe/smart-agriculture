@@ -318,14 +318,17 @@
 
         <div class="wo-actions">
           <span class="hint" style="margin-right: auto">复核结果将写入作业单并进入结算候选，操作全程留痕。</span>
+          <el-tag v-if="detail" type="info" effect="plain" round style="margin-right: 4px">
+            当前状态：{{ webStatus(detail) }}
+          </el-tag>
           <el-button v-if="canArchive" type="primary" :loading="archiveLoading" @click="runArchive">归档并核算</el-button>
-          <el-tag v-else-if="hasArchivedWorkorder(detail)" type="success">已归档</el-tag>
-      <el-button v-if="canSubmitReview" type="warning" plain :loading="reviewSubmitting" @click="openSubmitReview">提交复核申请</el-button>
-          <el-button v-if="canFinalReview" type="danger" plain :disabled="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
-          <el-button v-else-if="canInitialReview" type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">驳回</el-button>
-          <el-button :disabled="reviewLocked" @click="openCorrect">人工修正</el-button>
+          <el-tag v-else-if="hasArchivedWorkorder(detail)" type="success" effect="dark">已归档</el-tag>
+          <el-button v-if="canSubmitReview" type="warning" :loading="reviewSubmitting" @click="openSubmitReview">提交复核申请</el-button>
+          <el-button v-if="canInitialReview" type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">初核驳回</el-button>
+          <el-button v-if="canFinalReview" type="danger" :loading="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
+          <el-button type="info" plain :disabled="reviewLocked" @click="openCorrect">人工修正</el-button>
+          <el-button v-if="canInitialReview" type="success" :disabled="reviewLocked" @click="doReview('pass')">初核通过</el-button>
           <el-button v-if="canFinalReview" type="primary" :loading="finalLoading" @click="doFinalReview('pass')">终审通过</el-button>
-          <el-button v-else-if="canInitialReview" type="primary" :disabled="reviewLocked" @click="doReview('pass')">复核通过</el-button>
         </div>
       </div>
     </el-drawer>
