@@ -190,11 +190,11 @@
               @click.stop="goDispatch(row)"
             >派单</el-button>
             <el-button link type="primary" size="small" @click.stop="openDetail(row)">查看</el-button>
-            <el-button v-if="canUpdate && !isWorkEnded(row.status)" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
+            <el-button v-if="canUpdate && canEditTask(row)" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
             <!-- 后端 deleteById 是逻辑下架（status→1），不是"完工"，也不是物理删除；
                  已结束/已下架/已完成的任务不再给可点入口。 -->
             <el-button
-              v-if="canDelete && !isWorkEnded(row.status)"
+              v-if="canDelete && Number(row.status) === 0"
               link
               type="warning"
               size="small"
@@ -204,7 +204,7 @@
             >
               下架
             </el-button>
-            <span v-else-if="isWorkEnded(row.status)" class="cell-sub">{{ statusText(row.status) }}</span>
+            <span v-else-if="isWorkEnded(row.status) || isExpiredStatus(row.status)" class="cell-sub">{{ statusText(row.status) }}</span>
           </template>
         </el-table-column>
         <template #empty>
@@ -437,9 +437,10 @@ import Pagination from '@/components/Pagination/index.vue'
 const STATUS_OPTIONS = [
   { value: '0', label: '可接单' },
   { value: '1', label: '已下架' },
-  { value: '3', label: '已完成' }
+  { value: '3', label: '已完成' },
+  { value: '4', label: '已截止' }
 ]
-const STATUS_TEXT = { 0: '可接单', 1: '已下架', 3: '已完成' }
+const STATUS_TEXT = { 0: '可接单', 1: '已下架', 3: '已完成', 4: '已截止' }
 
 const loading = ref(false)
 const loadError = ref('')
@@ -573,17 +574,30 @@ function statusText(status) {
 /* 派单：管理员/队长可把未结束的任务派给机手，跳转到调度页并预选该条需求 */
 const router = useRouter()
 function canDispatchTask(row) {
-  return !isWorkEnded(row.status) && (isAdmin.value || isTeamLeader())
+  // 只有「可接单」(0) 才能派单；已截止(4)/已下架(1)/已完成(3) 都不给入口
+  return Number(row?.status) === 0 && (isAdmin.value || isTeamLeader())
 }
 function goDispatch(row) {
   router.push({ path: '/dispatch', query: { farmWorkId: String(row.id) } })
 }
 
 // 2 = DELETE 是后端软删除标记，list 查询已排除，列表不会出现；3 = 已完成，由完工自动写入。
+// 已下架(1)/软删(2)/已完成(3) 是终态；已截止(4) 不是终态——允许「编辑」延长截止时间来恢复可接单，
+// 但不允许「派单/下架」。
 function isWorkEnded(status) {
   if (status === null || status === undefined || status === '') return false
   const num = Number(status)
   return num === 1 || num === 2 || num === 3
+}
+
+// 状态为「已截止」(4)。注意与上面的 isExpired(value) 区分：那个判断的是"截止时间是否已过"，
+// 用于顶部统计卡片；这里判断的是后端状态字段。
+function isExpiredStatus(status) {
+  return Number(status) === 4
+}
+
+function canEditTask(row) {
+  return Number(row?.status) === 0 || Number(row?.status) === 4
 }
 
 /* ---------------- 列表查询 ---------------- */

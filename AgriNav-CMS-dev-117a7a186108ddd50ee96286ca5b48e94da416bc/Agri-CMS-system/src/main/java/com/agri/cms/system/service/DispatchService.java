@@ -148,7 +148,16 @@ public class DispatchService {
             throw new ServiceException("农活 " + farmWorkId + " 不存在");
         }
         if (work.getStatus() != null && work.getStatus() == 1) {
-            throw new ServiceException("农活 " + farmWorkId + " 已结束，无法派单");
+            throw new ServiceException("农活 " + farmWorkId + " 已下架，无法派单");
+        }
+        if (work.getStatus() != null && work.getStatus() == 4) {
+            throw new ServiceException("农活「" + work.getName() + "」已截止，请先延长截止时间再派单");
+        }
+        // 已过截止时间的任务不允许再派单：即使定时任务还没把它置为已下架，
+        // 也不能把过期作业派给机手（否则派出去就是注定超时）
+        if (work.getEndTime() != null && work.getEndTime().isBefore(LocalDateTime.now())) {
+            throw new ServiceException("农活「" + work.getName() + "」已过截止时间（"
+                    + work.getEndTime() + "），请先延长截止时间再派单");
         }
 
         // 防重复：同一农活已有未结束的派单
