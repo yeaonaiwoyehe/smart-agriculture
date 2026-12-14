@@ -1212,6 +1212,22 @@ export async function listReviewRequests(params = {}) {
  * 当前页面定位为"队长初核通过"与"驳回退回"两个动作，因此默认走 initial 分支。
  * 若该轨迹尚未存在复核申请，则先提交一条初核申请，再立即执行初核。
  */
+/**
+ * 提交轨迹面积复核申请（机手异议 → 队长初核 → 管理员终审 的第一步）。
+ *
+ * 后端 POST /reviewRequest：body 传 trajectoryInfoId，后端自动回填
+ * phoneNumber / plotId / workType / systemArea；claimedArea 为机手主张的面积，
+ * reason 为异议原因。返回成功后需重新拉取 /reviewRequest/list 才能看到新复核单。
+ */
+export async function submitReviewRequest(trajectoryInfoId, claimedArea, reason) {
+  const payload = { trajectoryInfoId }
+  if (claimedArea !== null && claimedArea !== undefined && claimedArea !== '') {
+    payload.claimedArea = Number(claimedArea)
+  }
+  if (reason) payload.reason = String(reason).trim()
+  await remote.remoteReviewSubmit(payload)
+  return { ok: true }
+}
 export async function reviewWorkorder(trajectoryInfoId, action, note = '') {
   const pass = action === 'pass'
   // 先查复核单是否已存在
