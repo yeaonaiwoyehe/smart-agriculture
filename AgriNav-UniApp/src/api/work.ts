@@ -330,7 +330,7 @@ function mapTrajectoryRow(
  * 后端没有「查询进行中作业」的独立 REST，这里从 POST /effectiveTrajectory 的第一页里
  * 找 status=0 / 没有结束时间的记录（trajectory_info 里进行中的单也会有记录）。
  */
-export async function fetchCurrentWork(): Promise<WorkOrder | null> {
+export async function fetchCurrentWork(strict = false): Promise<WorkOrder | null> {
   if (isMockEnabled()) return mockWork.fetchCurrentWork()
 
   try {
@@ -358,7 +358,9 @@ export async function fetchCurrentWork(): Promise<WorkOrder | null> {
       resolveWorkTypeNames()
     ])
     return mapTrajectoryRow(active, plotMap, workTypeMap)
-  } catch {
+  } catch (e) {
+    // strict 模式：网络/接口失败要抛出来，让上报兜底不要把「查询失败」当成「没有作业」而停掉上报
+    if (strict) throw e
     // 查询失败不影响页面其它数据，当作没有进行中作业
     return null
   }
