@@ -186,17 +186,24 @@ let aMarkers: any[] = []
 
 let aNameMarker: any = null
 let aCurMarker: any = null
+// 上一次绘制的路径/位置签名：内容没变就不 setPath/setPosition，避免每次轮询都重绘轨迹造成页面闪烁
+let aExecutedKey = ''
+let aTrackKey = ''
+let aCurKey = ''
 
 /** 轨迹点到达后只更新图元路径，不重建地图（重建会丢掉视野与交互状态） */
 function syncOverlays() {
   if (!aMap) return
   const toPath = (arr: any[]) => arr.map((p) => [p.longitude, p.latitude])
+  const pathKey = (path: any[]) =>
+    path.length > 1 ? `${path.length}|${path[0][0]},${path[0][1]}|${path[path.length - 1][0]},${path[path.length - 1][1]}` : ''
 
-  const exe = gcjExecuted.value
-  if (exe.length > 1) {
+  const exePath = toPath(gcjExecuted.value)
+  const exeKey = pathKey(exePath)
+  if (exeKey && exeKey !== aExecutedKey) {
     if (!aPolyExecuted) {
       aPolyExecuted = new window.AMap.Polyline({
-        path: toPath(exe),
+        path: exePath,
         strokeColor: '#FF8A00',
         strokeWeight: 6,
         isOutline: true,
@@ -207,15 +214,17 @@ function syncOverlays() {
       })
       aPolyExecuted.setMap(aMap)
     } else {
-      aPolyExecuted.setPath(toPath(exe))
+      aPolyExecuted.setPath(exePath)
     }
+    aExecutedKey = exeKey
   }
 
-  const trk = gcjTrajectory.value
-  if (trk.length > 1) {
+  const trkPath = toPath(gcjTrajectory.value)
+  const trkKey = pathKey(trkPath)
+  if (trkKey && trkKey !== aTrackKey) {
     if (!aPolyTrack) {
       aPolyTrack = new window.AMap.Polyline({
-        path: toPath(trk),
+        path: trkPath,
         strokeColor: '#FFE066',
         strokeWeight: 4,
         strokeStyle: 'dashed',
@@ -226,8 +235,9 @@ function syncOverlays() {
       })
       aPolyTrack.setMap(aMap)
     } else {
-      aPolyTrack.setPath(toPath(trk))
+      aPolyTrack.setPath(trkPath)
     }
+    aTrackKey = trkKey
   }
 
   const b = gcjBoundary.value
@@ -244,6 +254,7 @@ function syncOverlays() {
 
   const cur = gcjCurrent.value
   if (cur) {
+    const curKey = `${cur.longitude.toFixed(7)},${cur.latitude.toFixed(7)}`
     if (!aCurMarker) {
       aCurMarker = new window.AMap.Marker({
         position: [cur.longitude, cur.latitude],
@@ -253,8 +264,10 @@ function syncOverlays() {
         zIndex: 90
       })
       aCurMarker.setMap(aMap)
-    } else {
+      aCurKey = curKey
+    } else if (curKey !== aCurKey) {
       aCurMarker.setPosition([cur.longitude, cur.latitude])
+      aCurKey = curKey
     }
   }
 }
@@ -270,6 +283,9 @@ function destroyRealMap() {
   aMarkers = []
   aNameMarker = null
   aCurMarker = null
+  aExecutedKey = ''
+  aTrackKey = ''
+  aCurKey = ''
 }
 
 function initRealMap() {
@@ -373,16 +389,16 @@ const amapRenderData = computed(() => ({
 
 // ------------------- 生命周期 & watch -------------------
 // #ifdef H5
+// 只在地块本身或底图模式变化时重建地图；轨迹点变化走 syncOverlays，避免整张地图闪烁
 watch(
-  () => [props.plot, currentMode.value],
+  () => [props.plot?.plotId, props.plot?.boundary, currentMode.value],
   () => {
     if (currentMode.value === 'schematic') {
       destroyRealMap()
     } else {
       nextTick(() => setTimeout(initRealMap, 80))
     }
-  },
-  { deep: true }
+  }
 )
 
 onBeforeUnmount(() => destroyRealMap())
@@ -590,6 +606,16 @@ let aMap = null
 let aMapType = null
 let fitted = false
 let aOverlays = []
+// 复用图元：轨迹点到达时只更新路径/位置，不整层清空重建（重建会让地图明显闪烁）
+let oBoundary = null
+let oName = null
+let oExecuted = null
+let oTrack = null
+let oCurrent = null
+let kBoundary = ''
+let kExecuted = ''
+let kTrack = ''
+let kCurrent = ''
 let loading = false
 let lastTick = null
 let lastExpandTick = null
@@ -609,6 +635,15 @@ function loadScript(key, code) {
 function clearOverlays() {
   aOverlays.forEach(o => { try { o.setMap(null) } catch {} })
   aOverlays = []
+  oBoundary = null
+  oName = null
+  oExecuted = null
+  oTrack = null
+  oCurrent = null
+  kBoundary = ''
+  kExecuted = ''
+  kTrack = ''
+  kCurrent = ''
 }
 
 function render(data, retry) {
@@ -641,9 +676,10 @@ function render(data, retry) {
 
   // 底图类型变化（普通 ↔ 卫星）时重建地图
   if (aMap && aMapType !== data.mapType) {
+    clearOverlays()
     try { aMap.destroy() } catch {}
     aMap = null
-    aOverlays = []
+    fitted = false
   }
   if (!aMap) {
     const c = data.center
@@ -663,26 +699,37 @@ function render(data, retry) {
     lastTick = data.zoomTick
   }
 
-  clearOverlays()
   const AMap = window.AMap
 
-  if (data.boundary && data.boundary.length >= 3) {
-    const polygon = new AMap.Polygon({
-      path: data.boundary.map(p => [p.longitude, p.latitude]),
-      strokeColor: '#FFFFFF', strokeWeight: 2.5, strokeStyle: 'solid',
-      fillColor: '#7BF1A8', fillOpacity: data.mapType === 'satellite' ? 0.1 : 0.26, zIndex: 50
-    })
-    polygon.setMap(aMap)
-    aOverlays.push(polygon)
+  // 地块边界 + 名称：只在地块变化时创建/更新，不随轨迹点重建
+  const boundary = data.boundary || []
+  const boundaryKey = boundary.length >= 3
+    ? `${boundary.length}|${boundary[0].longitude},${boundary[0].latitude}|${boundary[boundary.length - 1].longitude},${boundary[boundary.length - 1].latitude}`
+    : ''
+  if (boundaryKey && boundaryKey !== kBoundary) {
+    const path = boundary.map((p) => [p.longitude, p.latitude])
+    const first = boundary[0]
+    if (!oBoundary) {
+      oBoundary = new AMap.Polygon({
+        path,
+        strokeColor: '#FFFFFF', strokeWeight: 2.5, strokeStyle: 'solid',
+        fillColor: '#7BF1A8', fillOpacity: data.mapType === 'satellite' ? 0.1 : 0.26, zIndex: 50
+      })
+      oBoundary.setMap(aMap)
+      aOverlays.push(oBoundary)
 
-    const first = data.boundary[0]
-    const marker = new AMap.Marker({
-      position: [first.longitude, first.latitude],
-      content: `<div style="padding:4px 10px;background:rgba(28,106,79,0.92);color:#fff;border-radius:12px;font-size:12px;white-space:nowrap;">${data.plotName}</div>`,
-      offset: new AMap.Pixel(-40, -12), anchor: 'bottom-center', zIndex: 80
-    })
-    marker.setMap(aMap)
-    aOverlays.push(marker)
+      oName = new AMap.Marker({
+        position: [first.longitude, first.latitude],
+        content: `<div style="padding:4px 10px;background:rgba(28,106,79,0.92);color:#fff;border-radius:12px;font-size:12px;white-space:nowrap;">${data.plotName}</div>`,
+        offset: new AMap.Pixel(-40, -12), anchor: 'bottom-center', zIndex: 80
+      })
+      oName.setMap(aMap)
+      aOverlays.push(oName)
+    } else {
+      oBoundary.setPath(path)
+      if (oName) oName.setPosition([first.longitude, first.latitude])
+    }
+    kBoundary = boundaryKey
 
     // 只在地图首次成型时定位一次，后续补点不再重置视野
     if (!fitted) {
@@ -715,31 +762,65 @@ function render(data, retry) {
     }
   }
 
-  if (data.executed && data.executed.length > 1) {
-    const pl = new AMap.Polyline({
-      path: data.executed.map(p => [p.longitude, p.latitude]),
-      strokeColor: '#FF8A00', strokeWeight: 6, isOutline: true, outlineColor: 'rgba(10,18,12,0.85)', borderWeight: 2, zIndex: 60
-    })
-    pl.setMap(aMap); aOverlays.push(pl)
+  // 已作业轨迹：只更新路径
+  const executed = data.executed || []
+  const executedKey = executed.length > 1
+    ? `${executed.length}|${executed[0].longitude},${executed[0].latitude}|${executed[executed.length - 1].longitude},${executed[executed.length - 1].latitude}`
+    : ''
+  if (executedKey && executedKey !== kExecuted) {
+    const path = executed.map((p) => [p.longitude, p.latitude])
+    if (!oExecuted) {
+      oExecuted = new AMap.Polyline({
+        path,
+        strokeColor: '#FF8A00', strokeWeight: 6, isOutline: true, outlineColor: 'rgba(10,18,12,0.85)', borderWeight: 2, zIndex: 60
+      })
+      oExecuted.setMap(aMap)
+      aOverlays.push(oExecuted)
+    } else {
+      oExecuted.setPath(path)
+    }
+    kExecuted = executedKey
   }
 
-  if (data.trajectory && data.trajectory.length > 1) {
-    const pl = new AMap.Polyline({
-      path: data.trajectory.map(p => [p.longitude, p.latitude]),
-      strokeColor: '#FFE066', strokeWeight: 4, strokeStyle: 'dashed', isOutline: true, outlineColor: 'rgba(10,18,12,0.7)', borderWeight: 1.5, zIndex: 55
-    })
-    pl.setMap(aMap); aOverlays.push(pl)
+  // 规划作业轨迹：只更新路径
+  const trajectory = data.trajectory || []
+  const trajectoryKey = trajectory.length > 1
+    ? `${trajectory.length}|${trajectory[0].longitude},${trajectory[0].latitude}|${trajectory[trajectory.length - 1].longitude},${trajectory[trajectory.length - 1].latitude}`
+    : ''
+  if (trajectoryKey && trajectoryKey !== kTrack) {
+    const path = trajectory.map((p) => [p.longitude, p.latitude])
+    if (!oTrack) {
+      oTrack = new AMap.Polyline({
+        path,
+        strokeColor: '#FFE066', strokeWeight: 4, strokeStyle: 'dashed', isOutline: true, outlineColor: 'rgba(10,18,12,0.7)', borderWeight: 1.5, zIndex: 55
+      })
+      oTrack.setMap(aMap)
+      aOverlays.push(oTrack)
+    } else {
+      oTrack.setPath(path)
+    }
+    kTrack = trajectoryKey
   }
 
+  // 当前农机位置：只移动标记
   if (data.current) {
-    const m = new AMap.Marker({
-      position: [data.current.longitude, data.current.latitude],
-      anchor: 'center',
-      content:
-        '<div style="width:34px;height:34px;border-radius:50%;background:#1C6A4F;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;font-size:18px;line-height:1;">🚜</div>',
-      zIndex: 90
-    })
-    m.setMap(aMap); aOverlays.push(m)
+    const curKey = `${data.current.longitude.toFixed(7)},${data.current.latitude.toFixed(7)}`
+    if (curKey !== kCurrent) {
+      if (!oCurrent) {
+        oCurrent = new AMap.Marker({
+          position: [data.current.longitude, data.current.latitude],
+          anchor: 'center',
+          content:
+            '<div style="width:34px;height:34px;border-radius:50%;background:#1C6A4F;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;font-size:18px;line-height:1;">🚜</div>',
+          zIndex: 90
+        })
+        oCurrent.setMap(aMap)
+        aOverlays.push(oCurrent)
+      } else {
+        oCurrent.setPosition([data.current.longitude, data.current.latitude])
+      }
+      kCurrent = curKey
+    }
   }
 }
 
@@ -750,10 +831,11 @@ export default {
       if (!newVal || !newVal.active) {
         // 切回示意图时销毁地图实例
         if (aMap) {
+          clearOverlays()
           try { aMap.destroy() } catch {}
           aMap = null
-          aOverlays = []
           aMapType = null
+          fitted = false
         }
         lastTick = null
         lastExpandTick = null
@@ -946,6 +1028,8 @@ export default {
   width: 100%;
   border-radius: 12rpx;
   overflow: hidden;
+  /* 卫星图重绘/瓦片加载瞬间不要露出浅色页面底色，避免整块地图白闪 */
+  background: #14251d;
 }
 
 .plot-map__legend {
