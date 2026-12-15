@@ -133,7 +133,7 @@
               <th>机手</th>
               <th>作业内容</th>
               <th>农机</th>
-              <th>接单时间</th>
+              <th>派单时间</th>
               <th>截止</th>
             </tr>
           </thead>
@@ -142,7 +142,7 @@
               <td class="wk-strong">{{ w.assigneeNick || w.assigneeName || '—' }}</td>
               <td :title="w.farmWorkName">{{ w.farmWorkName || '—' }}</td>
               <td>{{ w.machineName || '—' }}</td>
-              <td class="wk-mono">{{ (w.acceptTime || '').slice(5, 16) || '—' }}</td>
+              <td class="wk-mono">{{ (w.dispatchTime || w.acceptTime || '').slice(5, 16) || '—' }}</td>
               <td class="wk-mono">{{ (w.deadline || '').slice(5, 10) || '—' }}</td>
             </tr>
           </tbody>
@@ -384,8 +384,8 @@ async function loadOps() {
 }
 
 const opsItems = computed(() => [
-  { key: 'dispatched', label: '待接单', value: ops.value.dispatched, unit: '单', tone: 'amber', path: '/dispatch', hint: '已派发但机手还没接，需要催办' },
-  { key: 'working', label: '机手作业中', value: ops.value.working, unit: '单', tone: 'green', path: '/monitor', hint: '已认领、正在田间作业' },
+  // 取消「接收」环节：派单即生效，不再有「待接单」指标
+  { key: 'working', label: '机手作业中', value: ops.value.working, unit: '单', tone: 'green', path: '/monitor', hint: '已派单、正在田间作业' },
   { key: 'timeout', label: '超时未完成', value: ops.value.timeout, unit: '单', tone: 'red', path: '/dispatch', hint: '超过截止时间仍未完成' },
   { key: 'alertPending', label: '待处理异常', value: ops.value.alertPending, unit: '条', tone: 'red', path: '/monitor', hint: '机手上报的异常还没处置' },
   { key: 'review', label: '待复核', value: ops.value.reviewPending, unit: '单', tone: 'blue', path: '/workorders', hint: '面积/轨迹争议等复核申请' }

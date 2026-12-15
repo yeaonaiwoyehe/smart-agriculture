@@ -6,7 +6,6 @@ import PlotMap from '@/components/PlotMap.vue'
 import type { Task } from '@/types'
 import { fetchTaskDetail } from '@/api/task'
 import { fetchWorkHistory } from '@/api/work'
-import { useTaskStore } from '@/stores/task'
 import { useWorkStore } from '@/stores/work'
 import { TASK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDate, formatMoney } from '@/utils/format'
@@ -18,7 +17,6 @@ import { go, goAgent, goBack, openNavigation as openMapNavigation } from '@/util
 const task = ref<Task | null>(null)
 const loading = ref(true)
 const error = ref('')
-const taskStore = useTaskStore()
 const workStore = useWorkStore()
 
 const amount = computed(() => (task.value ? task.value.area * task.value.unitPrice : 0))
@@ -58,31 +56,6 @@ async function load(id: string) {
     task.value = null
   } finally {
     loading.value = false
-  }
-}
-
-async function handleClaim() {
-  if (!task.value) return
-  const ok = await confirmAction({
-    title: '确认接收任务',
-    content: `地块：${task.value.plot.plotName}\n作业：${task.value.workTypeName}\n面积：${formatArea(task.value.area)} 亩\n单价：${task.value.unitPrice} 元/亩\n\n接收后请按截止时间完成作业。`,
-    confirmText: '接收任务'
-  })
-  if (!ok) return
-  showLoading('提交中')
-  try {
-    const res = await taskStore.claim(task.value.id)
-    hideLoading()
-    showDialog({
-      title: '接收成功',
-      content: `回执编号：${res.receiptNo}\n接收时间：${res.claimedAt}\n\n任务已进入「待作业」。`,
-      showCancel: false,
-      confirmText: '好的'
-    })
-    await load(task.value.id)
-  } catch (e) {
-    hideLoading()
-    toast(errorMessage(e, '接收失败'))
   }
 }
 
@@ -229,11 +202,8 @@ function askAgent() {
               <SfIcon name="navigation" :size="34" color="#10231b" />
               <text>导航</text>
             </view>
-            <view v-if="task.status === 'pending'" class="btn btn--lime grow" @tap="handleClaim">
-              接收任务
-            </view>
             <view
-              v-else-if="task.status === 'claimed' || task.status === 'working'"
+              v-if="task.status === 'claimed' || task.status === 'working' || task.status === 'pending'"
               class="btn btn--primary grow"
               @tap="handleStart"
             >
@@ -294,10 +264,6 @@ function askAgent() {
           <view class="info-row">
             <text>派单时间</text>
             <text>{{ formatDate(task.publishTime) }}</text>
-          </view>
-          <view v-if="task.claimedAt" class="info-row">
-            <text>接收时间</text>
-            <text>{{ task.claimedAt }}</text>
           </view>
           <view class="info-row">
             <text>发布方</text>

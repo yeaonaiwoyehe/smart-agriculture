@@ -180,7 +180,6 @@
         <div v-if="admin && statsLoading && !statsReady" class="hint mt-3">统计加载中…</div>
         <div v-if="admin" class="grid cols-4 mt-3">
           <StatCard label="总派单数" :value="statNum('total')" :unit="statsReady ? '单' : ''" icon="Tickets" foot="" />
-          <StatCard label="待接单" :value="statNum('dispatched')" :unit="statsReady ? '单' : ''" icon="Promotion" tone="amber" foot="" />
           <StatCard label="进行中" :value="statNum('accepted')" :unit="statsReady ? '单' : ''" icon="Van" tone="blue" foot="" />
           <StatCard label="已完成" :value="statNum('completed')" :unit="statsReady ? '单' : ''" icon="CircleCheck" tone="green" foot="" />
           <StatCard label="已超时" :value="statNum('timeout')" :unit="statsReady ? '单' : ''" icon="Warning" tone="red" foot="" />
@@ -242,7 +241,6 @@
             <el-table-column label="操作" width="156" align="right">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click="openDispatchDetail(row)">详情</el-button>
-                <el-button v-if="canAccept(row)" link type="success" size="small" @click="doAccept(row)">接单</el-button>
                 <el-button v-if="canComplete(row)" link type="success" size="small" @click="doComplete(row)">完成</el-button>
                 <el-button v-if="canCancel(row)" link type="danger" size="small" @click="doCancel(row)">取消</el-button>
               </template>
@@ -286,7 +284,7 @@
               <el-table-column label="状态" width="72"><template #default="{ row }">{{ row.idle ? '空闲' : '忙碌' }}</template></el-table-column>
             <el-table-column label="在途" width="60" align="right"><template #default="{ row }">{{ row.inFlight ?? 0 }}</template></el-table-column>
               <el-table-column label="完成率" width="88" align="right"><template #default="{ row }">{{ row.completionRate ?? '—' }}%</template></el-table-column>
-              <el-table-column label="接单/完成/超时" width="150" align="center"><template #default="{ row }">{{ row.accepted ?? 0 }} / {{ row.completed ?? 0 }} / {{ row.timeout ?? 0 }}</template></el-table-column>
+              <el-table-column label="进行中/完成/超时" width="150" align="center"><template #default="{ row }">{{ row.accepted ?? 0 }} / {{ row.completed ?? 0 }} / {{ row.timeout ?? 0 }}</template></el-table-column>
               <el-table-column label="说明" min-width="140"><template #default="{ row }">{{ row.note || '—' }}</template></el-table-column>
             </el-table>
             <div v-if="!operatorCandidates.length" class="hint" style="padding: 6px 0">暂无候选人员</div>
@@ -445,7 +443,7 @@
           <el-input v-model="assignForm.remark" maxlength="120" show-word-limit placeholder="可选" />
         </el-form-item>
       </el-form>
-      <div class="hint-line"><el-icon :size="13"><InfoFilled /></el-icon><span>同一作业已有待接单或进行中派单时无法重复派单。</span></div>
+      <div class="hint-line"><el-icon :size="13"><InfoFilled /></el-icon><span>派单后立即生效（无需机手接单）；同一作业已有进行中派单时无法重复派单，管理员可随时取消派单。</span></div>
       <template #footer>
         <el-button :disabled="assignSubmitting" @click="assignVisible = false">取消</el-button>
         <el-button type="primary" :loading="assignSubmitting" @click="submitAssign">确认派单</el-button>
@@ -474,7 +472,7 @@
             <div class="detail-field"><div class="detail-label">派单单价</div><div class="detail-value mono">{{ dispatchDetail.unitPrice == null ? '按规则价' : dispatchDetail.unitPrice + ' 元/亩' }}</div></div>
             <div class="detail-field"><div class="detail-label">截止时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.deadline) }}</div></div>
             <div class="detail-field"><div class="detail-label">派单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.dispatchTime) }}</div></div>
-            <div class="detail-field"><div class="detail-label">接单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.acceptTime) }}</div></div>
+            <div class="detail-field"><div class="detail-label">生效时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.dispatchTime) }}</div></div>
             <div class="detail-field"><div class="detail-label">完成时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.completeTime) }}</div></div>
             <div class="detail-field"><div class="detail-label">作业 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.farmWorkId || '-' }}</div></div>
             <div class="detail-field"><div class="detail-label">地块 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.plotId || '-' }}</div></div>
@@ -497,7 +495,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, InfoFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import {
-  acceptDispatch, cancelDispatch, completeDispatch,
+  cancelDispatch, completeDispatch,
   createTask, dispatchBatch, dispatchOne,
   getDispatch, getDispatchStats, getDispatchSuggestions, listDispatches,
   listLands, listLandsForMap, listMachines, listTasks, listWorkTypes, refreshDispatchTimeout,
@@ -584,8 +582,8 @@ function statusText(status) {
 }
 /* 有进行中的派单时，农活 status 仍是 0，列表应显示派单/接单状态 */
 function rowStatusText(row) {
-  if (row?.dispatchStatus === 'ACCEPTED') return '进行中'
-  if (row?.dispatchStatus === 'DISPATCHED') return '待接单'
+  // 取消「接收」环节：派单即生效；历史 DISPATCHED 也按进行中展示
+  if (row?.dispatchStatus === 'ACCEPTED' || row?.dispatchStatus === 'DISPATCHED') return '进行中'
   return statusText(row?.status)
 }
 function isEnded(status) {
@@ -992,7 +990,7 @@ const suggestions = ref(null)
 const suggestionsLoading = ref(false)
 
 const DISPATCH_STATUS_OPTIONS = [
-  { value: 'DISPATCHED', label: '待接单' },
+  // 取消「接收」环节后派单即生效，不再有待接单状态
   { value: 'ACCEPTED', label: '进行中' },
   { value: 'COMPLETED', label: '已完成' },
   { value: 'TIMEOUT', label: '已超时' },
@@ -1157,10 +1155,7 @@ function handleDispatchSize(size) {
 function isMine(row) {
   return !!currentUserId.value && row.assigneeId === currentUserId.value
 }
-function canAccept(row) {
-  // S14.53C-5E：finance 显式排除，不展示也不允许触发接单
-  return !financeUser.value && !admin.value && row.status === 'DISPATCHED' && isMine(row)
-}
+                    /* 取消「接收」环节：派单即生效，不再需要机手点击接单 */
 function canComplete(row) {
   // S14.53C-5E：finance 显式排除，不展示也不允许触发完成
   return !financeUser.value && !admin.value && row.status === 'ACCEPTED' && isMine(row)
@@ -1183,17 +1178,6 @@ async function afterWrite(message) {
   if (message) ElMessage.success(message)
   await loadDispatches()
   if (admin.value) await loadStats()
-}
-async function doAccept(row) {
-  // S14.53C-8B：写操作函数级门禁（不只依赖按钮隐藏）
-  if (!canLoadTasks.value) return ElMessage.warning('当前角色没有派单操作权限')
-  if (!(await confirmAction(`确认接单「${row.dispatchNo || row.id}」？`))) return
-  try {
-    await acceptDispatch(row.id)
-    await afterWrite('已接单')
-  } catch (error) {
-    ElMessage.error('接单失败：' + errText(error))
-  }
 }
 async function doComplete(row) {
   // S14.53C-8B：写操作函数级门禁

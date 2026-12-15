@@ -215,9 +215,12 @@ public class DispatchService {
         dispatch.setAssigneeName(assignee.getUserName());
         dispatch.setAssigneeNick(assignee.getNickName());
         dispatch.setDeadline(deadline);
-        dispatch.setStatus(WorkDispatch.STATUS_DISPATCHED);
+        // 取消「接收」环节：派单即生效（管理员/队长可取消派单），直接进入 ACCEPTED，
+        // 机手端不再需要点「接收任务」；acceptTime 记为派单时间，历史统计/超时逻辑不受影响。
+        dispatch.setStatus(WorkDispatch.STATUS_ACCEPTED);
         dispatch.setDispatchBy(operatorId);
         dispatch.setDispatchTime(now);
+        dispatch.setAcceptTime(now);
         dispatch.setRemark(remark);
         dispatch.setUnitPrice(unitPrice);
         // 作业类型：从农活关联的 farm_work_type 取，落到派单上
