@@ -4,11 +4,13 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import type { Plot, WorkOrder } from '@/types'
-import { fetchWorkDetail } from '@/api/work'
+import { fetchWorkDetail, fetchWorkReview, submitWorkReview } from '@/api/work'
+import SfDialog from '@/components/SfDialog.vue'
+import { showDialog } from '@/utils/dialog'
 import { fetchPlotById, fetchPlots } from '@/api/user'
 import { WORK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDuration, formatMoney } from '@/utils/format'
-import { errorMessage, toast } from '@/utils/ui'
+import { errorMessage, showLoading, hideLoading, toast } from '@/utils/ui'
 import { go, goBack } from '@/utils/nav'
 import { useWorkStore } from '@/stores/work'
 
@@ -19,6 +21,8 @@ const loading = ref(true)
 const refreshing = ref(false)
 const error = ref('')
 const orderId = ref('')
+const review = ref<Awaited<ReturnType<typeof fetchWorkReview>>>(null)
+const reviewSubmitting = ref(false)
 
 const duration = computed(() => {
   if (!order.value) return 0
@@ -69,6 +73,7 @@ async function load() {
       hit = await fetchPlotById(detail.plotId).catch(() => null)
     }
     plot.value = hit
+    review.value = await fetchWorkReview(detail.trajectoryInfoId).catch(() => null)
   } catch (e) {
     error.value = errorMessage(e, '作业单加载失败')
     if (order.value) toast(error.value)
@@ -78,6 +83,70 @@ async function load() {
   }
 }
 
+const REVIEW_STATUS_TEXT: Record<number, string> = {
+  0: '待队长初核',
+  1: '初核通过（待管理员终审）',
+  2: '初核驳回',
+  3: '终审通过',
+  4: '终审驳回'
+}
+const reviewStatusText = computed(() => {
+  if (!review.value) return '未申请'
+  return REVIEW_STATUS_TEXT[review.value.status] || '处理中'
+})
+// 已核算 + 没有进行中的复核（未申请 / 被驳回）才允许申请
+const canReview = computed(() => {
+  const o = order.value
+  if (!o || o.area == null || o.area <= 0) return false
+  if (!review.value) return true
+  return review.value.status === 2 || review.value.status === 4
+})
+async function openReview() {
+  const o = order.value
+  if (!o || reviewSubmitting.value) return
+  const areaText = await showDialog({
+    title: '主张面积（亩）',
+    content: `当前系统核算面积 ${o.area} 亩，请填写你认为的实际有效面积，供队长与管理员复核。`,
+    editable: true,
+    inputType: 'digit',
+    defaultValue: String(o.area),
+    placeholder: '如 40',
+    confirmText: '下一步'
+  })
+  if (typeof areaText !== 'string' || !areaText) return
+  const claimed = Number(areaText)
+  if (!Number.isFinite(claimed) || claimed <= 0) {
+    toast('请输入大于 0 的面积')
+    return
+  }
+  const reasonText = await showDialog({
+    title: '申请原因',
+    content: '说明面积差异的原因，方便队长核实（至少 2 个字）。',
+    editable: true,
+    inputType: 'text',
+    placeholder: '如：GPS 轨迹漏采，实际作业约 40 亩',
+    confirmText: '提交申请'
+  })
+  if (typeof reasonText !== 'string') return
+  const reason = reasonText.trim()
+  if (reason.length < 2) {
+    toast('请填写复核原因')
+    return
+  }
+  reviewSubmitting.value = true
+  showLoading('提交复核申请')
+  try {
+    await submitWorkReview(o.trajectoryInfoId, claimed, reason)
+    hideLoading()
+    toast('复核申请已提交，等待队长初核')
+    review.value = await fetchWorkReview(o.trajectoryInfoId).catch(() => null)
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '提交复核申请失败'))
+  } finally {
+    reviewSubmitting.value = false
+  }
+}
 function openMap() {
   if (!order.value) return
   go(
@@ -203,6 +272,31 @@ async function handleSync() {
         </view>
       </view>
 
+      <view class="section" v-if="order.area != null">
+        <view class="section-head"><text class="section-title">面积复核</text></view>
+        <view class="card" style="padding: 8rpx 30rpx">
+          <view class="info-row"><text>当前状态</text><text>{{ reviewStatusText }}</text></view>
+          <view v-if="review" class="info-row"><text>复核单号</text><text>{{ review.reviewNo }}</text></view>
+          <view v-if="review && review.claimedArea != null" class="info-row">
+            <text>主张面积</text><text>{{ review.claimedArea }} 亩</text>
+          </view>
+          <view v-if="review && review.reason" class="info-row">
+            <text>申请原因</text><text style="max-width: 420rpx">{{ review.reason }}</text>
+          </view>
+          <view v-if="review && review.initialComment" class="info-row">
+            <text>初核意见</text><text style="max-width: 420rpx">{{ review.initialComment }}</text>
+          </view>
+          <view v-if="review && review.finalComment" class="info-row">
+            <text>终审意见</text><text style="max-width: 420rpx">{{ review.finalComment }}</text>
+          </view>
+        </view>
+        <view v-if="canReview" class="task-actions" style="padding: 0 32rpx; margin-top: 20rpx">
+          <view class="btn btn--soft btn--block" @tap="openReview">申请面积复核</view>
+        </view>
+        <view class="tiny muted footnote" v-if="!review">
+          对核算面积有异议可提交复核，由队长初核、管理员终审。
+        </view>
+      </view>
       <view class="task-actions" style="padding: 0 32rpx; margin-top: 32rpx">
         <view
           class="btn btn--soft grow"
@@ -227,6 +321,7 @@ async function handleSync() {
         }}
       </view>
     </template>
+    <SfDialog />
   </view>
 </template>
 
