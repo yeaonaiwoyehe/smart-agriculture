@@ -22,7 +22,7 @@ import { formatArea, formatMoney, formatDuration, formatTime } from '@/utils/for
 import SfDialog from '@/components/SfDialog.vue'
 import { confirmAction, askWorkStartOptions, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import { showDialog } from '@/utils/dialog'
-import { goAgent, go } from '@/utils/nav'
+import { goAgent, go, openNavigation as openMapNavigation } from '@/utils/nav'
 
 const app = useAppStore()
 const user = useUserStore()
@@ -316,12 +316,11 @@ function navigateToPlot() {
     toast('暂无地块位置，请稍后重试')
     return
   }
-  uni.openLocation({
+  openMapNavigation({
     latitude: plot.center.latitude,
     longitude: plot.center.longitude,
     name: plot.plotName,
-    address: plot.address,
-    fail: () => toast('当前环境不支持地图导航')
+    address: plot.address
   })
 }
 

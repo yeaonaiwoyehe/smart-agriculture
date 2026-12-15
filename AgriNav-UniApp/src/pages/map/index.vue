@@ -10,7 +10,7 @@ import { fetchPlotById, fetchPlots } from '@/api/user'
 import { trackLength } from '@/mock/trajectory'
 import { formatArea, formatMoney } from '@/utils/format'
 import { errorMessage, toast } from '@/utils/ui'
-import { go, goBack } from '@/utils/nav'
+import { go, goBack, openNavigation as openMapNavigation } from '@/utils/nav'
 
 const plots = ref<Plot[]>([])
 const plot = ref<Plot | null>(null)
@@ -98,12 +98,11 @@ function togglePlay() {
 
 function openNavigation() {
   if (!plot.value) return
-  uni.openLocation({
+  openMapNavigation({
     latitude: plot.value.center.latitude,
     longitude: plot.value.center.longitude,
     name: plot.value.plotName,
-    address: plot.value.address,
-    fail: () => toast('当前环境不支持地图导航')
+    address: plot.value.address
   })
 }
 

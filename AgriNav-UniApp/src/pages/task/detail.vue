@@ -13,7 +13,7 @@ import { formatArea, formatDate, formatMoney } from '@/utils/format'
 import { confirmAction, askWorkStartOptions, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import { showDialog } from '@/utils/dialog'
 import SfDialog from '@/components/SfDialog.vue'
-import { go, goAgent, goBack } from '@/utils/nav'
+import { go, goAgent, goBack, openNavigation as openMapNavigation } from '@/utils/nav'
 
 const task = ref<Task | null>(null)
 const loading = ref(true)
@@ -132,12 +132,11 @@ async function handleStart() {
 
 function navigateToPlot() {
   if (!task.value) return
-  uni.openLocation({
+  openMapNavigation({
     latitude: task.value.plot.center.latitude,
     longitude: task.value.plot.center.longitude,
     name: task.value.plot.plotName,
-    address: task.value.plot.address,
-    fail: () => toast('当前环境不支持地图导航，可在地块地图中查看位置')
+    address: task.value.plot.address
   })
 }
 
