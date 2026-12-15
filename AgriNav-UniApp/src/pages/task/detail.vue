@@ -145,6 +145,11 @@ function openMap() {
   go(`/pages/map/index?plotId=${task.value.plot.plotId}`)
 }
 
+/** 面积复核按「作业单」申请：任务完成后跳作业记录，进入对应作业单详情即可申请 */
+function openWorkHistory() {
+  go('/pages/work/history')
+}
+
 function callPublisher() {
   if (!task.value) return
   uni.makePhoneCall({
@@ -298,6 +303,7 @@ function askAgent() {
 
       <view class="task-actions" style="padding: 0 32rpx; margin-top: 32rpx">
         <view class="btn btn--soft grow" @tap="openMap">查看地块地图</view>
+        <view v-if="task.status === 'done'" class="btn btn--primary grow" @tap="openWorkHistory">查看作业单 / 申请复核</view>
       </view>
 
       <view class="tiny muted footnote">
