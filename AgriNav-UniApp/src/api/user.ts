@@ -156,10 +156,11 @@ export async function fetchPlots(): Promise<Plot[]> {
   return rows.map((p) => ({
     plotId: Number(p.id ?? 0),
     plotName: p.landName || '未命名地块',
-    // 后端 land_plot 无地块编号与作物字段
-    plotNo: '--',
+    // 后端 land_plot 没有独立地块编号字段，用主键 id 作为地块编号展示（不再固定 '--'）
+    plotNo: String(p.id ?? '--'),
     address: p.address || '--',
     area: Number(p.landArea ?? 0),
+    // 作物属于农活（farm_work_crop），地块接口没有作物字段；任务里会用农活作物覆盖
     cropName: '--',
     center: parsePoint(p.centerPoint),
     boundary: parsePolygon(p.boundary)
@@ -178,7 +179,7 @@ export async function fetchPlotById(id: number | string): Promise<Plot | null> {
   return {
     plotId: Number(p.id ?? 0),
     plotName: p.landName || '未命名地块',
-    plotNo: '--',
+    plotNo: String(p.id ?? '--'),
     address: p.address || '--',
     area: Number(p.landArea ?? 0),
     cropName: '--',
