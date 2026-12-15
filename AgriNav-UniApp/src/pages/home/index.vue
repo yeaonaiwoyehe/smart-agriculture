@@ -10,7 +10,7 @@ import type { Plot, Settlement, Task } from '@/types'
 import type { SettlementSummary } from '@/mock/settlement'
 import type { TaskCounts } from '@/mock/task'
 import type { WorkStats } from '@/mock/work'
-import { fetchTaskList, fetchTaskCounts, claimTask } from '@/api/task'
+import { fetchTaskList, fetchTaskCounts } from '@/api/task'
 import { fetchWorkStats } from '@/api/work'
 import { fetchSettlementList, fetchSettlementSummary } from '@/api/settlement'
 import { fetchPlotById, fetchPlots } from '@/api/user'
@@ -57,7 +57,8 @@ const currentTask = computed(() => {
 const heroStatus = computed(() => {
   if (isWorking.value) return '作业中'
   if (!currentTask.value) return '今日空闲'
-  return currentTask.value.status === 'pending' ? '待接收' : '待作业'
+  // 取消「接收」环节：派单即待作业
+  return '待作业'
 })
 const currentPlot = computed<Plot | null>(() => {
   const id = work.current?.plotId || currentTask.value?.plot.plotId
@@ -220,19 +221,7 @@ async function handleStart() {
   })
   if (!ok) return
 
-  // 待接收的派单必须先接收（待接收 → 待作业），才能开工
-  if (task.status === 'pending') {
-    showLoading('接收任务中')
-    try {
-      await claimTask(task.id)
-    } catch (e) {
-      hideLoading()
-      toast(errorMessage(e, '接收任务失败'))
-      return
-    }
-    hideLoading()
-  }
-
+  // 取消「接收」环节：派单即生效，不再自动调用接收接口
   const workOptions = await askWorkStartOptions()
   if (!workOptions) return
 
@@ -417,11 +406,11 @@ function openSync() {
             </view>
             <view class="stat-label">完成 / 总任务</view>
           </view>
-          <view class="stat stat--link" @tap="go('/pages/task/index?tab=pending')">
-            <view class="stat-num" :style="{ color: counts.pending > 0 ? '#b8730a' : '' }">
-              {{ counts.pending }}<text class="stat-num-unit">个</text>
+          <view class="stat stat--link" @tap="go('/pages/task/index?tab=todo')">
+            <view class="stat-num" :style="{ color: counts.claimed > 0 ? '#b8730a' : '' }">
+              {{ counts.claimed }}<text class="stat-num-unit">个</text>
             </view>
-            <view class="stat-label">待接收</view>
+            <view class="stat-label">待作业</view>
           </view>
         </view>
       </view>
@@ -512,8 +501,8 @@ function openSync() {
               <text>{{ currentTask.unitPrice }} 元/亩</text>
             </view>
           </view>
-          <text class="status" :class="currentTask.status === 'claimed' ? 'status--todo' : 'status--pending'">
-            {{ currentTask.status === 'claimed' ? '已接收' : '待接收' }}
+          <text class="status status--todo">
+            待作业
           </text>
         </view>
         <view class="task-hero-map">
@@ -634,8 +623,8 @@ function openSync() {
             <view class="grow">
               <view class="ts-item-top">
                 <text class="ts-item-name">{{ plotNameOf(t) }}</text>
-                <text class="ts-chip" :class="t.status === 'pending' ? 'ts-chip--wait' : 'ts-chip--ok'">
-                  {{ t.status === 'pending' ? '待接收' : '待作业' }}
+                <text class="ts-chip ts-chip--ok">
+                  待作业
                 </text>
               </view>
               <view class="ts-item-meta">

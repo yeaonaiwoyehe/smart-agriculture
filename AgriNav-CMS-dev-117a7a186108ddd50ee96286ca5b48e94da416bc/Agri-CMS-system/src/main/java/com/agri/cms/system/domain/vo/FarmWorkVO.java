@@ -43,9 +43,13 @@ public class FarmWorkVO {
      */
     private LocalDateTime createTime;
     /**
-     * 创建者
+     * 创建者（账号/手机号，兼容旧前端）
      */
     private String createBy;
+    /**
+     * 创建者昵称（发布方展示用，如「陈有福」）
+     */
+    private String createByName;
     /**
      * 状态
      */
@@ -205,6 +209,14 @@ public class FarmWorkVO {
 
     public void setCreateBy(String createBy) {
         this.createBy = createBy;
+    }
+
+    public String getCreateByName() {
+        return createByName;
+    }
+
+    public void setCreateByName(String createByName) {
+        this.createByName = createByName;
     }
 
     public Integer getStatus() {

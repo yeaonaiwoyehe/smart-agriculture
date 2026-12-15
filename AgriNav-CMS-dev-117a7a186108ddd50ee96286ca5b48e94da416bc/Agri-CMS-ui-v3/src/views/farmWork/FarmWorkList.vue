@@ -584,8 +584,8 @@ function goDispatch(row) {
 
 /* 列表状态：农活 status 在完工前一直是 0（可接单），有进行中的派单时应显示派单/接单状态 */
 function rowStatusText(row) {
-  if (row?.dispatchStatus === 'ACCEPTED') return '进行中'
-  if (row?.dispatchStatus === 'DISPATCHED') return '待接单'
+  // 取消「接收」环节：派单即生效；历史 DISPATCHED 也按进行中展示
+  if (row?.dispatchStatus === 'ACCEPTED' || row?.dispatchStatus === 'DISPATCHED') return '进行中'
   return statusText(row?.status)
 }
 

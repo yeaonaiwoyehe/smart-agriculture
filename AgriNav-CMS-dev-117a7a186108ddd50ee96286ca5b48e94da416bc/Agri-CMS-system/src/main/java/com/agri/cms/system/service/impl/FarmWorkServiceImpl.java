@@ -555,7 +555,13 @@ public class FarmWorkServiceImpl implements FarmWorkService {
             vo.setDispatchId(openDispatch.getId());
             vo.setDispatchAssigneeNick(openDispatch.getAssigneeNick());
         }
-        vo.setCreateBy(userService.selectUserById(Long.parseLong(farmWork.getCreateBy())).getUserName());
+        // 发布方：账号（手机号）兼容旧前端 + 昵称（App 展示「发布方」用，避免显示成接单人）
+        com.agri.cms.common.core.domain.entity.SysUser creator =
+                userService.selectUserById(Long.parseLong(farmWork.getCreateBy()));
+        if (creator != null) {
+            vo.setCreateBy(creator.getUserName());
+            vo.setCreateByName(creator.getNickName());
+        }
         if (ObjectUtil.isNotEmpty(farmWork.getUpdateBy())){
             String updateBy = userService.selectUserById(Long.parseLong(farmWork.getUpdateBy())).getUserName();
             vo.setUpdateBy(updateBy);

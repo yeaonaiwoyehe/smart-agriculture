@@ -28,7 +28,7 @@ const moduleKey = ref<ModuleKey>('tasks')
 
 const tabs: Array<{ scope: string; label: string; filter: TaskFilter }> = [
   { scope: 'today', label: '今日', filter: 'all' },
-  { scope: 'pending', label: '待接收', filter: 'pending' },
+  // 取消「接收」环节：派单即待作业，不再有待接收分类
   { scope: 'todo', label: '待作业', filter: 'claimed' },
   { scope: 'doing', label: '进行中', filter: 'working' },
   { scope: 'done', label: '已完成', filter: 'done' },
@@ -87,7 +87,7 @@ const emptySub = computed(() => {
   const map: Record<string, string> = {
     today: '有新的作业单会在这里出现',
     pending: '任务都接完了',
-    todo: '接收任务后会出现在这里',
+    todo: '派单后会出现在这里',
     doing: '开工后任务会出现在这里',
     done: '完成作业后会出现在这里',
     timeout: '暂无超时任务'
@@ -170,25 +170,6 @@ function navigateTo(t: Task) {
   })
 }
 
-async function claim(t: Task) {
-  const ok = await confirmAction({
-    title: '确认接收任务',
-    content: `地块：${t.plot.plotName}\n作业：${t.workTypeName}\n面积：${formatArea(t.area)} 亩\n\n接单后将生成认领回执。`,
-    confirmText: '接收任务'
-  })
-  if (!ok) return
-  showLoading('接单中')
-  try {
-    const res = await store.claim(t.id)
-    hideLoading()
-    toast(`接单成功 · 回执 ${res.receiptNo}`)
-    await loadTasks()
-    go(`/pages/task/detail?id=${t.id}`)
-  } catch (e) {
-    hideLoading()
-    toast(errorMessage(e, '接单失败'))
-  }
-}
 </script>
 
 <template>
@@ -246,7 +227,6 @@ async function claim(t: Task) {
           :task="t"
           @view="openTask"
           @navigate="navigateTo"
-          @claim="claim"
         />
 
         <view v-if="!store.loading && !tasks.length" class="card empty">

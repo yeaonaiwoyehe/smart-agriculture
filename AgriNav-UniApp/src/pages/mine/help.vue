@@ -7,8 +7,8 @@ const openIndex = ref<number | null>(0)
 
 const faqs = [
   {
-    q: '如何接收并开始一个任务？',
-    a: '进入「任务」页，在「待接收」中选择任务查看详情，确认后点击「接收任务」；返回「作业」页选择该任务并点击「开始作业」，系统开始计时并记录轨迹。'
+    q: '如何开始一个任务？',
+    a: '进入「任务」页，在「待作业」中选择任务查看详情，点击「开始作业」，系统开始计时并记录轨迹。派单后任务即为待作业状态，无需再单独接收。'
   },
   {
     q: '作业过程中断网怎么办？',
@@ -48,7 +48,7 @@ function toggle(index: number) {
         <SfIcon name="back" :size="40" color="#10231b" />
       </view>
       <text class="page-title grow">使用帮助</text>
-      <view class="icon-btn" @tap="goAgent('怎么接收任务？')">
+      <view class="icon-btn" @tap="goAgent('怎么开始作业？')">
         <SfIcon name="spark" :size="36" color="#14513d" />
       </view>
     </view>
