@@ -305,6 +305,10 @@ export function farmWorkTaskFromBackend(row = {}) {
     updateTime: row.updateTime || '',
     updateBy: row.updateBy || '',
     status: statusNum,
+    // 进行中的派单（DISPATCHED/ACCEPTED）：status 仍是 0（可接单）时用它判断真实状态、隐藏派单入口
+    dispatchStatus: row.dispatchStatus || '',
+    dispatchId: row.dispatchId != null ? toStringId(row.dispatchId) : '',
+    dispatchAssigneeNick: row.dispatchAssigneeNick || '',
     // 关联：作业需求 - 地块 是多对多，列表语义上是数组，不能塌缩成单个 landId
     landPlotId,
     landPlotName,
