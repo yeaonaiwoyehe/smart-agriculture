@@ -27,6 +27,9 @@ const modules: Array<{ key: ModuleKey; label: string }> = [
 const moduleKey = ref<ModuleKey>('tasks')
 
 const tabs: Array<{ scope: string; label: string; filter: TaskFilter }> = [
+  // 默认展示全部任务：首页「完成 / 总任务」统计的是全部任务，避免默认「今日」只看到当天任务、
+  // 和首页总任务数对不上
+  { scope: 'all', label: '全部', filter: 'all' },
   { scope: 'today', label: '今日', filter: 'all' },
   // 取消「接收」环节：派单即待作业，不再有待接收分类
   { scope: 'todo', label: '待作业', filter: 'claimed' },
@@ -34,7 +37,7 @@ const tabs: Array<{ scope: string; label: string; filter: TaskFilter }> = [
   { scope: 'done', label: '已完成', filter: 'done' },
   { scope: 'timeout', label: '已超时', filter: 'timeout' }
 ]
-const scope = ref('today')
+const scope = ref('all')
 
 // 支持从首页统计卡片直接打开指定分类，例如 /pages/task/index?tab=pending
 onLoad((options: any) => {
@@ -73,6 +76,7 @@ const visiblePlots = computed<Plot[]>(() => {
 
 const emptyTitle = computed(() => {
   const map: Record<string, string> = {
+    all: '还没有任务',
     today: '今天暂时没有任务',
     pending: '没有待接收的任务',
     todo: '没有待作业任务',
@@ -85,6 +89,7 @@ const emptyTitle = computed(() => {
 
 const emptySub = computed(() => {
   const map: Record<string, string> = {
+    all: '派单后会出现在这里',
     today: '有新的作业单会在这里出现',
     pending: '任务都接完了',
     todo: '派单后会出现在这里',
