@@ -123,6 +123,11 @@ export interface Settlement {
   itemsCount: number
   createTime: string
   items?: SettlementItem[]
+  /** 0 正常结算单 / 1 补差结算单 */
+  settlementType?: number
+  /** 补差单对应的原结算单主键 */
+  sourceSettlementId?: string
+  remark?: string
 }
 
 export interface NotificationItem {

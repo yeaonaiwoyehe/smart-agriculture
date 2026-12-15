@@ -34,7 +34,11 @@ function mapSettlement(raw: any): Settlement {
     paidAmount: Number(raw.paidAmount ?? 0),
     status: mapStatus(raw.status),
     itemsCount: Number(raw.itemsCount ?? 0),
-    createTime: raw.createTime || '--'
+    createTime: raw.createTime || '--',
+    // 补差结算单：settlementType=1，sourceSettlementId 指向原结算单
+    settlementType: Number(raw.settlementType ?? 0),
+    sourceSettlementId: String(raw.sourceSettlementId ?? ''),
+    remark: raw.remark || ''
   }
 }
 

@@ -173,6 +173,9 @@ async function checkGps() {
           </view>
           <switch :key="liveSourceLabel" :checked="liveSourceOn" :disabled="switchingSource" color="#14513d" @change="toggleLiveSource" />
         </view>
+        <text class="tiny muted" style="display: block; padding: 6rpx 30rpx 0; line-height: 1.6">
+          提示：真机后台继续上报需在系统设置中把定位权限设为「始终允许」，并允许应用后台运行；若被系统回收后台权限，请保持 App 在前台作业。
+        </text>
       </view>
     </view>
 

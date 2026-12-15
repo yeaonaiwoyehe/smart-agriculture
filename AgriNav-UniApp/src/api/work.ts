@@ -806,3 +806,66 @@ export async function fetchWorkStats(): Promise<mockWork.WorkStats> {
   // 后端暂缺"当日作业统计"接口，返回 0；概览页真实数据已由 fetchOverviewStats 从结算列表聚合。
   return { todayArea: 0, todayOrders: 0, monthArea: 0 }
 }
+
+/* =========================== 面积复核（机手异议） =========================== */
+
+export interface WorkReviewInfo {
+  reviewNo: string
+  /** 0 待初核 / 1 初核通过 / 2 初核驳回 / 3 终审通过 / 4 终审驳回 */
+  status: number
+  claimedArea: number | null
+  systemArea: number | null
+  reason: string
+  initialComment: string
+  finalComment: string
+  createTime: string
+}
+
+function emptyReview(raw: any): WorkReviewInfo {
+  return {
+    reviewNo: String(raw?.reviewNo ?? ''),
+    status: Number(raw?.status ?? 0),
+    claimedArea: raw?.claimedArea === null || raw?.claimedArea === undefined ? null : Number(raw.claimedArea),
+    systemArea: raw?.systemArea === null || raw?.systemArea === undefined ? null : Number(raw.systemArea),
+    reason: String(raw?.reason ?? ''),
+    initialComment: String(raw?.initialComment ?? ''),
+    finalComment: String(raw?.finalComment ?? ''),
+    createTime: String(raw?.createTime ?? '')
+  }
+}
+
+/** 查询某作业单的复核申请（取最新一条）；没有则返回 null */
+export async function fetchWorkReview(trajectoryInfoId: string): Promise<WorkReviewInfo | null> {
+  if (isMockEnabled() || !trajectoryInfoId) return null
+  try {
+    const res = await request<any>({
+      url: '/reviewRequest/list',
+      method: 'GET',
+      query: { pageNum: 1, pageSize: 100 },
+      timeout: 8000
+    })
+    const rows = asRows<any>(res)
+    const hit = rows.find((r: any) => String(r.trajectoryInfoId ?? '') === String(trajectoryInfoId))
+    return hit ? emptyReview(hit) : null
+  } catch {
+    return null
+  }
+}
+
+/** 提交面积复核申请：POST /reviewRequest（机手只能为本人作业单提交） */
+export async function submitWorkReview(
+  trajectoryInfoId: string,
+  claimedArea: number,
+  reason: string
+): Promise<void> {
+  if (isMockEnabled()) {
+    throw new Error('演示模式暂不支持提交面积复核，请切换真实后端')
+  }
+  await request<any>({
+    url: '/reviewRequest',
+    method: 'POST',
+    data: { trajectoryInfoId, claimedArea, reason },
+    timeout: 10000
+  })
+}
+

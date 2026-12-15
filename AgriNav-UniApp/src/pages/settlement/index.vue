@@ -135,6 +135,7 @@ function openDetail(item: Settlement) {
           <view class="grow">
             <view class="row gap-6">
               <text class="settle-no">{{ item.settlementNo }}</text>
+              <text v-if="item.settlementType === 1" class="status" style="background: #fff1e0; color: #b8730a">补差</text>
             </view>
             <text class="tiny muted" style="margin-top: 6rpx; display: block">
               {{ item.periodStart }} 至 {{ item.periodEnd }} · {{ item.itemsCount }} 单明细
