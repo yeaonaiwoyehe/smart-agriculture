@@ -84,7 +84,7 @@
         <el-table-column label="作物" min-width="86"><template #default="{ row }"><span class="cell-sub">{{ joinText(row.cropName) }}</span></template></el-table-column>
         <el-table-column label="联系方式" width="108"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.phoneNumber || '-' }}</span></template></el-table-column>
         <el-table-column label="截止时间" width="126"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ fmtTime(row.endTime) }}</span></template></el-table-column>
-        <el-table-column label="状态" width="80"><template #default="{ row }"><StatusTag :status="statusText(row.status)" /></template></el-table-column>
+        <el-table-column label="状态" width="80"><template #default="{ row }"><StatusTag :status="rowStatusText(row)" /></template></el-table-column>
         <el-table-column label="操作" width="86" align="right">
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(cmd) => onRowCommand(cmd, row)">
@@ -92,8 +92,8 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="detail">详情</el-dropdown-item>
-                  <el-dropdown-item command="edit" :disabled="isEnded(row.status)">编辑</el-dropdown-item>
-                  <el-dropdown-item command="revoke" :disabled="isEnded(row.status)">下架</el-dropdown-item>
+                  <el-dropdown-item command="edit" :disabled="isEnded(row.status) || !!row.dispatchStatus">编辑</el-dropdown-item>
+                  <el-dropdown-item command="revoke" :disabled="isEnded(row.status) || !!row.dispatchStatus">下架</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -581,6 +581,12 @@ function statusText(status) {
   if (status === null || status === undefined || status === '') return '-'
   const n = Number(status)
   return n === 0 ? '可接单' : n === 1 ? '已结束' : `未知(${status})`
+}
+/* 有进行中的派单时，农活 status 仍是 0，列表应显示派单/接单状态 */
+function rowStatusText(row) {
+  if (row?.dispatchStatus === 'ACCEPTED') return '进行中'
+  if (row?.dispatchStatus === 'DISPATCHED') return '待接单'
+  return statusText(row?.status)
 }
 function isEnded(status) {
   if (status === null || status === undefined || status === '') return false

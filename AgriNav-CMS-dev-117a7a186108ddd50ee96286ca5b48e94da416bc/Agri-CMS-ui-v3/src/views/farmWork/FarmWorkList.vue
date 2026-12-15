@@ -177,7 +177,7 @@
           </template>
         </el-table-column>
         <el-table-column label="状态" width="88">
-          <template #default="{ row }"><StatusTag :status="statusText(row.status)" /></template>
+          <template #default="{ row }"><StatusTag :status="rowStatusText(row)" /></template>
         </el-table-column>
         <el-table-column label="操作" width="208" align="right">
           <template #default="{ row }">
@@ -194,7 +194,7 @@
             <!-- 后端 deleteById 是逻辑下架（status→1），不是"完工"，也不是物理删除；
                  已结束/已下架/已完成的任务不再给可点入口。 -->
             <el-button
-              v-if="canDelete && Number(row.status) === 0"
+              v-if="canDelete && Number(row.status) === 0 && !row.dispatchStatus"
               link
               type="warning"
               size="small"
@@ -575,10 +575,18 @@ function statusText(status) {
 const router = useRouter()
 function canDispatchTask(row) {
   // 只有「可接单」(0) 才能派单；已截止(4)/已下架(1)/已完成(3) 都不给入口
-  return Number(row?.status) === 0 && (isAdmin.value || isTeamLeader())
+  // 已有进行中的派单（待接单/已接单）时，农活 status 仍是 0，但后端会拒绝重复派单，这里也不再给入口
+  return !row?.dispatchStatus && Number(row?.status) === 0 && (isAdmin.value || isTeamLeader())
 }
 function goDispatch(row) {
   router.push({ path: '/dispatch', query: { farmWorkId: String(row.id) } })
+}
+
+/* 列表状态：农活 status 在完工前一直是 0（可接单），有进行中的派单时应显示派单/接单状态 */
+function rowStatusText(row) {
+  if (row?.dispatchStatus === 'ACCEPTED') return '进行中'
+  if (row?.dispatchStatus === 'DISPATCHED') return '待接单'
+  return statusText(row?.status)
 }
 
 // 2 = DELETE 是后端软删除标记，list 查询已排除，列表不会出现；3 = 已完成，由完工自动写入。
@@ -597,8 +605,9 @@ function isExpiredStatus(status) {
 }
 
 // 只有「可接单」(0) 可以编辑；已截止(4)/已下架(1)/已完成(3) 都是终态，不再提供编辑入口。
+// 已派单/已接单的任务也不允许改（改了面积/地块会和已发出的派单对不上）。
 function canEditTask(row) {
-  return Number(row?.status) === 0
+  return !row?.dispatchStatus && Number(row?.status) === 0
 }
 
 /* ---------------- 列表查询 ---------------- */

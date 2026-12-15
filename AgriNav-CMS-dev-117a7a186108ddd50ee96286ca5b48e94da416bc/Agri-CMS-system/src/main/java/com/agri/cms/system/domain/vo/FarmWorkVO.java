@@ -51,6 +51,20 @@ public class FarmWorkVO {
      */
     private Integer status;
     /**
+     * 当前进行中的派单状态：DISPATCHED 待接单 / ACCEPTED 已接单；为空表示尚未派单。
+     * 农活自身 status 在完成后才变 3，光看 status 会把已接单的任务仍显示成可接单。
+     */
+    private String dispatchStatus;
+    /**
+     * 进行中的派单主键（长整型，序列化为字符串避免前端精度丢失）
+     */
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long dispatchId;
+    /**
+     * 进行中派单的接单机手昵称
+     */
+    private String dispatchAssigneeNick;
+    /**
      * 更新时间
      */
     private LocalDateTime updateTime;
@@ -239,5 +253,29 @@ public class FarmWorkVO {
 
     public void setLandPlotImage(List<String> landPlotImage) {
         this.landPlotImage = landPlotImage;
+    }
+
+    public String getDispatchStatus() {
+        return dispatchStatus;
+    }
+
+    public void setDispatchStatus(String dispatchStatus) {
+        this.dispatchStatus = dispatchStatus;
+    }
+
+    public Long getDispatchId() {
+        return dispatchId;
+    }
+
+    public void setDispatchId(Long dispatchId) {
+        this.dispatchId = dispatchId;
+    }
+
+    public String getDispatchAssigneeNick() {
+        return dispatchAssigneeNick;
+    }
+
+    public void setDispatchAssigneeNick(String dispatchAssigneeNick) {
+        this.dispatchAssigneeNick = dispatchAssigneeNick;
     }
 }

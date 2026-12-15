@@ -466,6 +466,17 @@ public class FarmWorkServiceImpl implements FarmWorkService {
         final Map<String, List<FarmWorkType>> workTypeMap = batchQueryWorkTypes(farmWorkIds);
         final Map<String, List<FarmWorkLandPlot>> landPlotMap = batchQueryLandPlots(farmWorkIds);
 
+        // 2.5 批量查询进行中的派单（待接单/已接单）：列表需要据此显示真实状态并隐藏派单入口。
+        // 农活 status 只在完工后变 3，已派单/已接单期间仍是 0（可接单），光看 status 会误导。
+        final Map<String, WorkDispatch> openDispatchMap = farmWorkIds.isEmpty()
+                ? Collections.emptyMap()
+                : workDispatchMapper.selectList(new LambdaQueryWrapper<WorkDispatch>()
+                                .in(WorkDispatch::getFarmWorkId, farmWorkIds)
+                                .in(WorkDispatch::getStatus, "DISPATCHED", "ACCEPTED"))
+                        .stream()
+                        .collect(Collectors.toMap(WorkDispatch::getFarmWorkId,
+                                dispatch -> dispatch, (a, b) -> a));
+
         // 3. 批量查询详情数据
         Set<Long> cropIds = cropMap.values().stream()
                 .flatMap(List::stream)
@@ -503,7 +514,7 @@ public class FarmWorkServiceImpl implements FarmWorkService {
         // 4. 构建VO对象
         return farmWorks.stream()
                 .map(farmWork -> buildFarmWorkVO(farmWork, cropMap, workTypeMap, landPlotMap,
-                        cropDetailsMap, landPlotDetailsMap))
+                        cropDetailsMap, landPlotDetailsMap, openDispatchMap))
                 .collect(Collectors.toList());
     }
 
@@ -533,9 +544,17 @@ public class FarmWorkServiceImpl implements FarmWorkService {
                                        Map<String, List<FarmWorkType>> workTypeMap,
                                        Map<String, List<FarmWorkLandPlot>> landPlotMap,
                                        Map<Long, Crop> cropDetailsMap,
-                                       Map<Long, LandPlot> landPlotDetailsMap) {
+                                       Map<Long, LandPlot> landPlotDetailsMap,
+                                       Map<String, WorkDispatch> openDispatchMap) {
         FarmWorkVO vo = new FarmWorkVO();
         BeanUtils.copyProperties(farmWork, vo);
+        // 进行中的派单：列表据此显示「待接单/进行中」并隐藏「派单」入口
+        WorkDispatch openDispatch = openDispatchMap.get(farmWork.getId());
+        if (openDispatch != null) {
+            vo.setDispatchStatus(openDispatch.getStatus());
+            vo.setDispatchId(openDispatch.getId());
+            vo.setDispatchAssigneeNick(openDispatch.getAssigneeNick());
+        }
         vo.setCreateBy(userService.selectUserById(Long.parseLong(farmWork.getCreateBy())).getUserName());
         if (ObjectUtil.isNotEmpty(farmWork.getUpdateBy())){
             String updateBy = userService.selectUserById(Long.parseLong(farmWork.getUpdateBy())).getUserName();
