@@ -216,7 +216,7 @@ async function claim(t: Task) {
     </view>
 
     <template v-if="moduleKey === 'tasks'">
-      <scroll-view class="tabs-scroll" scroll-x :show-scrollbar="false">
+      <view class="tabs-scroll">
         <view class="tabs">
           <view
             v-for="t in tabs"
@@ -229,7 +229,7 @@ async function claim(t: Task) {
           </view>
           <view class="tab" @tap="go('/pages/work/history')">作业记录</view>
         </view>
-      </scroll-view>
+      </view>
 
       <view class="task-list" style="margin-top: 16rpx">
         <template v-if="store.loading && !tasks.length">
@@ -345,11 +345,15 @@ async function claim(t: Task) {
 <style scoped>
 .tabs-scroll {
   width: 100%;
-  white-space: nowrap;
+  /* 不用横向滚动：网页端鼠标无法拖动 scroll-view，最右侧的「已完成 / 已超时 / 作业记录」会点不到。
+     改为换行展示，所有筛选与作业记录入口始终可见。 */
+  white-space: normal;
 }
 
 .tabs-scroll .tabs {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
   position: static;
   background: transparent;
   padding: 24rpx 36rpx 12rpx;
@@ -359,7 +363,7 @@ async function claim(t: Task) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-right: 12rpx;
+  margin-right: 0;
   flex: none;
 }
 
