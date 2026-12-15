@@ -183,7 +183,14 @@ async function flush() {
       liveReporter.lastSentAt = Date.now()
     }
   } catch (error: any) {
-    liveReporter.lastError = error?.message || '上报失败'
+    const message = error?.message || '上报失败'
+    liveReporter.lastError = message
+    // 作业已结束/不存在：后端明确拒绝，停止上报并丢弃无法接收的点，避免队列越积越多
+    if (/作业已结束|不能再上报实时定位|作业单不存在/.test(message)) {
+      queue = []
+      liveReporter.pendingPoints = 0
+      stopLiveReporting()
+    }
   } finally {
     flushing = false
   }

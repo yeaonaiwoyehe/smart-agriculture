@@ -151,7 +151,11 @@ watch(liveOrderId, async (id, _, onCleanup) => {
   // 全局兜底：确保上报器在跑（幂等；地块边界由 liveSession 自己查询）
   await ensureLiveReporting()
   void refreshLiveTrack(id)
-  const interval = setInterval(() => void refreshLiveTrack(id), 3000)
+  const interval = setInterval(() => {
+    // 页面在栈里持续兜底：上报器意外停止时自动拉起（健康状态下 ensure 会立即返回，不发请求）
+    void ensureLiveReporting()
+    void refreshLiveTrack(id)
+  }, 3000)
   onCleanup(() => {
     clearInterval(interval)
     // 页面销毁不停上报
