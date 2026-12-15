@@ -14,6 +14,10 @@ public class Trajectory {
      */
     private String phoneNumber;
     /**
+     * 农机手昵称（按 phoneNumber 反查系统用户，如「农机手1」）
+     */
+    private String operatorName;
+    /**
      * 作业类型
      */
     @NotNull(message = "作业类型不能为空")
@@ -244,5 +248,13 @@ public class Trajectory {
 
     public void setFarmWorkId(String farmWorkId) {
         this.farmWorkId = farmWorkId;
+    }
+
+    public String getOperatorName() {
+        return operatorName;
+    }
+
+    public void setOperatorName(String operatorName) {
+        this.operatorName = operatorName;
     }
 }

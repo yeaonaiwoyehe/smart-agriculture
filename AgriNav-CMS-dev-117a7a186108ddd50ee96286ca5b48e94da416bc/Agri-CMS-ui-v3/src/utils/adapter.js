@@ -386,8 +386,9 @@ export function workorderFromBackend(row = {}) {
     district: '',
     crop: row.crop || '',
     machineId: toStringId(row.machineId),
-    // 后端 Trajectory 没有 operatorId / operatorName，不提供机手姓名或机手 ID
+    // 后端 Trajectory 没有 operatorId；operatorName 由后端按 phoneNumber 反查系统用户昵称补齐
     phoneNumber: row.phoneNumber || '',
+    operatorName: row.operatorName || '',
     type: row.workType || row.type || '',
     width: num(row.width),
     status: row.statusText || '',
