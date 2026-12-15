@@ -13,7 +13,7 @@ import { useTaskStore } from '@/stores/task'
 import { formatArea } from '@/utils/format'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import SfDialog from '@/components/SfDialog.vue'
-import { go, goBack } from '@/utils/nav'
+import { go, goBack, openNavigation as openMapNavigation } from '@/utils/nav'
 
 const store = useTaskStore()
 const realMode = !isMockEnabled()
@@ -162,12 +162,11 @@ function openPlot(p: Plot) {
 }
 
 function navigateTo(t: Task) {
-  uni.openLocation({
+  openMapNavigation({
     latitude: t.plot.center.latitude,
     longitude: t.plot.center.longitude,
     name: t.plot.plotName,
-    address: t.plot.address,
-    fail: () => toast('当前环境不支持地图导航')
+    address: t.plot.address
   })
 }
 

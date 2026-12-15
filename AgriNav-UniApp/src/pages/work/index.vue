@@ -17,7 +17,7 @@ import { WORK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDuration, formatMoney, formatTime } from '@/utils/format'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import SfDialog from '@/components/SfDialog.vue'
-import { go, goAgent, goBack } from '@/utils/nav'
+import { go, goAgent, goBack, openNavigation as openMapNavigation } from '@/utils/nav'
 import { liveReporter } from '@/utils/liveTracker'
 import { ensureLiveReporting, stopLiveSession } from '@/utils/liveSession'
 
@@ -222,12 +222,11 @@ function openDetail() {
 function navigateToPlot() {
   const plot = currentPlot.value
   if (!plot) return
-  uni.openLocation({
+  openMapNavigation({
     latitude: plot.center.latitude,
     longitude: plot.center.longitude,
     name: plot.plotName,
-    address: plot.address,
-    fail: () => toast('当前环境不支持地图导航')
+    address: plot.address
   })
 }
 
