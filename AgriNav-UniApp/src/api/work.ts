@@ -302,7 +302,7 @@ function mapTrajectoryRow(
 
   return {
     trajectoryInfoId: String(r.trajectoryInfoId ?? ''),
-    taskId: '',
+    taskId: String(r.farmWorkId ?? ''), // 农活 ID，用于从任务详情直达作业单
     plotId: Number(r.plotId ?? 0),
     plotName: plotInfo.plotName,
     address: plotInfo.address,

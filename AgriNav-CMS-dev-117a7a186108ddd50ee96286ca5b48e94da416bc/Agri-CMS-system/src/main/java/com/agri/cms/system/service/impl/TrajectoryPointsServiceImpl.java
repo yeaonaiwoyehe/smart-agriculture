@@ -469,6 +469,9 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         if (info.getPhoneNumber() != null) {
             trajectory.setPhoneNumber(info.getPhoneNumber());
         }
+        if (info.getFarmWorkId() != null) {
+            trajectory.setFarmWorkId(info.getFarmWorkId());
+        }
         if (info.getArea() != null) {
             trajectory.setArea(info.getArea());
         }

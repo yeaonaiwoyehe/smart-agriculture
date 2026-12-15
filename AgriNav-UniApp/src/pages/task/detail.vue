@@ -5,6 +5,7 @@ import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import type { Task } from '@/types'
 import { fetchTaskDetail } from '@/api/task'
+import { fetchWorkHistory } from '@/api/work'
 import { useTaskStore } from '@/stores/task'
 import { useWorkStore } from '@/stores/work'
 import { TASK_STATUS_TEXT } from '@/utils/constants'
@@ -145,8 +146,21 @@ function openMap() {
   go(`/pages/map/index?plotId=${task.value.plot.plotId}`)
 }
 
-/** 面积复核按「作业单」申请：任务完成后跳作业记录，进入对应作业单详情即可申请 */
-function openWorkHistory() {
+/** 面积复核按「作业单」申请：任务完成后直达对应作业单详情；找不到则回作业记录列表 */
+async function openWorkHistory() {
+  const farmWorkId = task.value?.farmWorkId || ''
+  if (farmWorkId) {
+    try {
+      const list = await fetchWorkHistory()
+      const hit = list.find((w) => w.taskId === farmWorkId)
+      if (hit) {
+        go(`/pages/work/detail?id=${encodeURIComponent(hit.trajectoryInfoId)}`)
+        return
+      }
+    } catch {
+      // 查询失败不阻断，退回作业记录列表
+    }
+  }
   go('/pages/work/history')
 }
 
