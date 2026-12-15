@@ -126,7 +126,19 @@ function buildPlot(
 ): Plot {
   const key = plotId === undefined || plotId === null ? '' : String(plotId)
   const hit = key ? plotMap.get(key) : undefined
-  if (hit) return hit
+  // 任务上的作物来自农活（farm_work_crop），地块接口没有作物字段（固定为 '--'）；
+  // 命中地块时也要用任务自带的作物覆盖，否则任务详情永远显示 '--'
+  const cropName =
+    (fallback?.cropName && fallback.cropName !== '--' ? fallback.cropName : '') ||
+    (hit?.cropName && hit.cropName !== '--' ? hit.cropName : '') ||
+    '--'
+  if (hit) {
+    return {
+      ...hit,
+      plotNo: hit.plotNo && hit.plotNo !== '--' ? hit.plotNo : key || '--',
+      cropName
+    }
+  }
   // fallback 兜底：别显示"未知地块"，尽量带上 ID 让用户能识别
   const fbName = fallback?.name || (key ? `地块#${key}` : '未命名地块')
   return {
@@ -135,7 +147,7 @@ function buildPlot(
     plotNo: key || '--',
     address: fallback?.address || '',
     area: fallback?.area || 0,
-    cropName: fallback?.cropName || '',
+    cropName,
     boundary: [],
     center: { latitude: 0, longitude: 0 }
   }
