@@ -92,6 +92,9 @@ public class TrajectoryLiveService {
         if (!Short.valueOf((short) 0).equals(order.getStatus()) || order.getArea() != null) {
             throw new ServiceException("作业已结束，不能再上报实时定位");
         }
+        if (Boolean.TRUE.equals(order.getPaused())) {
+            throw new ServiceException("作业已暂停，请继续作业后再上报实时定位");
+        }
         if (order.getStartTime() == null) {
             throw new ServiceException("作业单缺少开工时间，无法校验定位");
         }

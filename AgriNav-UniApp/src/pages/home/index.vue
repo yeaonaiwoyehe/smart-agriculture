@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
-import { ensureLiveReporting } from '@/utils/liveSession'
+import { ensureLiveReporting, stopLiveSession } from '@/utils/liveSession'
 import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import AppTabBar from '@/components/AppTabBar.vue'
@@ -41,6 +41,8 @@ const selectedTaskId = ref('')
 let timer: ReturnType<typeof setInterval> | null = null
 
 const isWorking = computed(() => work.current?.status === 1)
+/** 作业中但已暂停：作业单保留，计时冻结，可继续作业 */
+const isPaused = computed(() => work.current?.status === 1 && work.current.paused === true)
 /** 首页可选任务：待接收 + 待作业（进行中的作业由 work.current 展示） */
 const selectableTasks = computed(() =>
   tasks.value.filter((t) => t.status === 'pending' || t.status === 'claimed')
@@ -55,6 +57,7 @@ const currentTask = computed(() => {
   )
 })
 const heroStatus = computed(() => {
+  if (isPaused.value) return '已暂停'
   if (isWorking.value) return '作业中'
   if (!currentTask.value) return '今日空闲'
   // 取消「接收」环节：派单即待作业
@@ -71,7 +74,14 @@ const pendingArea = computed(
 )
 const elapsed = computed(() => {
   if (!work.current || work.current.status !== 1) return 0
-  return Math.max(0, (nowTs.value - new Date(work.current.startTime.replace(' ', 'T')).getTime()) / 1000)
+  const start = new Date(work.current.startTime.replace(' ', 'T')).getTime()
+  const pausedMs = (work.current.pausedSeconds || 0) * 1000
+  if (work.current.paused) {
+    // 暂停中：计时冻结在暂停开始时刻，暂停时长不计入
+    const pauseAt = work.current.pausedAt ? new Date(work.current.pausedAt.replace(' ', 'T')).getTime() : nowTs.value
+    return Math.max(0, (pauseAt - start - pausedMs) / 1000)
+  }
+  return Math.max(0, (nowTs.value - start - pausedMs) / 1000)
 })
 
 const todayLabel = computed(() => {
@@ -256,6 +266,22 @@ async function handleStart() {
   }
 }
 
+/** 首页直接继续暂停中的作业：恢复计时与实时上报，继续累加同一张作业单 */
+async function handleResume() {
+  if (!work.current || !isPaused.value) return
+  showLoading('继续作业中')
+  try {
+    await work.resume(work.current.trajectoryInfoId)
+    await ensureLiveReporting()
+    hideLoading()
+    toast('已继续作业')
+    void load()
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '继续作业失败'))
+  }
+}
+
 async function handleFinish() {
   if (!work.current || work.current.status !== 1) return
   const ok = await confirmAction({
@@ -268,6 +294,8 @@ async function handleFinish() {
   showLoading('提交中')
   try {
     const finished = await work.finish(work.current.trajectoryInfoId)
+    // 作业结束：停止全局实时上报
+    stopLiveSession()
     if (!app.mockEnabled) {
       hideLoading()
       showDialog({
@@ -351,7 +379,7 @@ function openSync() {
           <view class="hero-status">
             <view
               class="sync-dot"
-              :class="{ 'sync-dot--pending': !isWorking && currentTask, 'sync-dot--off': !app.online }"
+              :class="{ 'sync-dot--pending': isPaused || (!isWorking && currentTask), 'sync-dot--off': !app.online }"
             />
             <text>{{ heroStatus }}</text>
           </view>
@@ -360,7 +388,7 @@ function openSync() {
               <text>切换任务</text>
               <SfIcon name="chevron" :size="22" color="#c8f45a" />
             </view>
-            <text class="tiny muted">{{ isWorking ? 'GPS 轨迹采集中' : '今日作业' }}</text>
+            <text class="tiny muted">{{ isPaused ? '作业已暂停 · 计时冻结' : isWorking ? 'GPS 轨迹采集中' : '今日作业' }}</text>
           </view>
         </view>
 
@@ -478,9 +506,9 @@ function openSync() {
           />
         </view>
         <view class="task-actions">
-          <view class="btn btn--primary grow" @tap="go('/pages/work/index')">
-            <SfIcon name="satellite" :size="34" color="#ffffff" />
-            <text>进入控制台</text>
+          <view class="btn btn--primary grow" @tap="isPaused ? handleResume() : go('/pages/work/index')">
+            <SfIcon :name="isPaused ? 'play' : 'satellite'" :size="34" color="#ffffff" />
+            <text>{{ isPaused ? '继续作业' : '进入控制台' }}</text>
           </view>
           <view class="btn btn--ghost" @tap="navigateToPlot">
             <SfIcon name="navigation" :size="34" color="#10231b" />

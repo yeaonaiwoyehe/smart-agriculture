@@ -394,6 +394,10 @@ export function workorderFromBackend(row = {}) {
     type: row.workType || row.type || '',
     width: num(row.width),
     status: row.statusText || '',
+    // 作业中但已暂停：作业单保留、不计工时，App 可继续作业
+    paused: row.paused === true,
+    pausedAt: row.pausedAt || '',
+    pausedSeconds: optionalNum(row.pausedSeconds) ?? 0,
     startAt,
     endAt,
     duration: optionalNum(row.duration) ?? derivedDuration,
