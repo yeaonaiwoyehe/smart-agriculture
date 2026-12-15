@@ -117,7 +117,7 @@ public class SysProfileController extends BaseController {
 
     /**
      * App 资料页「所属作业队」下拉数据：
-     * 公司（田野行，deptId=200）下启用的片区/作业队列表。
+     * 公司（田野通，deptId=200）下启用的片区/作业队列表。
      * 直接走 mapper 查询、不经 @DataScope 切面，保证机手也能拉到全量队组。
      */
     @GetMapping("/teams")

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "田界智航 · 农机作业管控智能管理平台（Web 管理端）",
+  "description": "田野通 · 农机作业管控智能管理平台（Web 管理端）",
   "scripts": {
     "dev": "vite --port 5180 --strictPort",
     "build": "vite build",

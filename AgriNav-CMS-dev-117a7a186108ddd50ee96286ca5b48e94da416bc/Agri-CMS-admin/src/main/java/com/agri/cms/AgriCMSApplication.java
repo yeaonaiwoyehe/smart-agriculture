@@ -24,7 +24,7 @@ public class AgriCMSApplication {
         // System.setProperty("spring.devtools.restart.enabled", "false");
         SpringApplication.run(AgriCMSApplication.class, args);
         System.out.println("""
-                     田界智航启动成功
+                     田野通启动成功
                      ██       ████████  ███████   ██         ██████  ████     ████  ████████
                     ████     ██░░░░░░██░██░░░░██ ░██        ██░░░░██░██░██   ██░██ ██░░░░░░\s
                    ██░░██   ██      ░░ ░██   ░██ ░██       ██    ░░ ░██░░██ ██ ░██░██      \s

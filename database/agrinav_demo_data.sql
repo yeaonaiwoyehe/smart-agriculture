@@ -1,5 +1,5 @@
 -- ============================================================================
--- AgriNav（田界智航）PostgreSQL/PostGIS 演示种子数据
+-- AgriNav（田野通）PostgreSQL/PostGIS 演示种子数据
 -- 目标库：AgriNav（PostgreSQL 17 + PostGIS 3.5），默认 schema：public
 -- 场景：河北石家庄藁城/正定平原的农机找活、农活招工、地块量测与热力图
 --
