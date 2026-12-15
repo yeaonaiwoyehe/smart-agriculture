@@ -63,7 +63,11 @@ const currentPlot = computed<Plot | null>(() => {
   const id = work.current?.plotId || currentTask.value?.plot.plotId
   return plots.value.find((p) => p.plotId === id) || null
 })
-const lastPaid = computed(() => settlements.value.find((s) => s.status === 'paid') || null)
+// 待结算：只统计未付款结算单；已付款的不能再算进「待结算」
+const pendingSettlements = computed(() => settlements.value.filter((s) => s.status === 'pending'))
+const pendingArea = computed(
+  () => Math.round(pendingSettlements.value.reduce((sum, s) => sum + (s.totalArea || 0), 0) * 100) / 100
+)
 const elapsed = computed(() => {
   if (!work.current || work.current.status !== 1) return 0
   return Math.max(0, (nowTs.value - new Date(work.current.startTime.replace(' ', 'T')).getTime()) / 1000)
@@ -114,10 +118,11 @@ async function load() {
       fetchTaskCounts()
         .then((v) => (counts.value = v))
         .catch(() => (counts.value = { pending: 0, claimed: 0, working: 0, done: 0, timeout: 0 })),
-      fetchWorkStats().then((v) => (workStats.value = v)),
-      fetchSettlementSummary().then((v) => (summary.value = v)),
-      fetchSettlementList().then((v) => (settlements.value = v)),
-      fetchPlots().then((v) => (plots.value = v))
+      fetchWorkStats().then((v) => (workStats.value = v)).catch(() => {}),
+      // 下面几个都是非关键数据：单项失败不应让整页显示 request:fail、其他数据也不渲染
+      fetchSettlementSummary().then((v) => (summary.value = v)).catch(() => {}),
+      fetchSettlementList().then((v) => (settlements.value = v)).catch(() => {}),
+      fetchPlots().then((v) => (plots.value = v)).catch(() => {})
     ]
     await Promise.all(jobs)
     // 补拉：收集所有可能用到但不在列表里的地块 ID
@@ -131,7 +136,9 @@ async function load() {
         if (p) plots.value.push(p)
       })
     }
-    if (!user.profile || !user.profile.phoneNumber) await user.loadProfile()
+    if (!user.profile || !user.profile.phoneNumber) {
+      await user.loadProfile().catch(() => {})
+    }
     await app.refreshUnread()
     startTick()
   } catch (e) {
@@ -545,12 +552,12 @@ function openSync() {
             ¥{{ formatMoney(summary?.pendingAmount || 0) }}
           </view>
           <text class="settle-sub">
-            {{ formatArea(summary?.totalArea || 0) }} 亩 · {{ settlements.filter((s) => s.status === 'pending').length }} 个结算单
+            {{ formatArea(pendingArea) }} 亩 · {{ pendingSettlements.length }} 个结算单
           </text>
         </view>
         <view style="text-align: right">
-          <text class="settle-last">上月已到账</text>
-          <text class="settle-last-amount">¥{{ formatMoney(lastPaid?.totalAmount || 0) }}</text>
+          <text class="settle-last">累计已到账</text>
+          <text class="settle-last-amount">¥{{ formatMoney(summary?.paidAmount || 0) }}</text>
           <view class="settle-more">
             <text>查看明细</text>
             <SfIcon name="chevron" :size="22" color="#c8f45a" />
