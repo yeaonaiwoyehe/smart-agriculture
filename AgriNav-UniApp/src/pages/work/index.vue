@@ -60,9 +60,9 @@ const receptionStatus = computed(() => {
     if (liveReporter.running && !liveReporter.acceptedPoints) return '定位上报中'
     if (liveReporter.acceptedPoints || pointCount.value) {
       const pushed = Math.max(liveReporter.acceptedPoints, pointCount.value)
-      return liveReporter.pendingPoints
-        ? `已推 ${pushed} 点 · ${liveReporter.pendingPoints} 点待传`
-        : `已推 ${pushed} 点`
+      // 顶部指标只显示已推点数；「待传」在下方「轨迹接收」行展示，
+      // 避免待传文案变长把指标挤成两行、让页面每上报一个点就上下抖动
+      return `已推 ${pushed} 点`
     }
   }
   if (liveError.value) return '轨迹刷新失败'
@@ -639,10 +639,21 @@ function openResultDetail() {
   letter-spacing: 0;
 }
 
+.work-metric {
+  min-width: 0;
+}
+
 .work-metric text:first-child {
+  display: block;
+  max-width: 100%;
   font-size: 36rpx;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+  /* 数值/状态文案变化时保持单行，避免指标行高度变化把页面上下拉扯 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
 }
 
 .work-metric text:last-child {

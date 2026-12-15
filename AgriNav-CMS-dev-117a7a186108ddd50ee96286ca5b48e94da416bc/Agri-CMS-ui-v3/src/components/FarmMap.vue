@@ -2,6 +2,7 @@
   <AmapMap
     v-if="useAmap"
     :fit-track="fitTrack"
+    :fit-key="fitKey"
     v-bind="{ lands, machines, heat, tracks, activeTrack, breakBefore, playIndex, anomalies, selectedLand, height, showLabels, showLegend, live, finished }"
     @select-land="$emit('select-land', $event)"
     @select-machine="$emit('select-machine', $event)"
@@ -193,6 +194,8 @@ const props = defineProps({
   lands: { type: Array, default: () => [] },
   fitLands: { type: Boolean, default: false },
   fitTrack: { type: Boolean, default: false },
+  // 视野适配的稳定标识（选中的作业单/机手 id），只有它变化才允许重新 fit
+  fitKey: { type: String, default: '' },
   machines: { type: Array, default: () => [] },
   heat: { type: Array, default: () => [] },
   tracks: { type: Array, default: () => [] },

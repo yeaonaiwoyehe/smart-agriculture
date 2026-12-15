@@ -8,7 +8,7 @@
     <div class="amap-toolbar">
       <button type="button" title="放大" @click="zoom(1)">＋</button>
       <button type="button" title="缩小" @click="zoom(-1)">－</button>
-      <button type="button" title="复位" @click="fitAll">复位</button>
+      <button type="button" title="复位" @click="resetView">复位</button>
       <button type="button" :title="useSatellite ? '切换街道图' : '切换卫星图'" @click="toggleSatellite">{{ useSatellite ? '街道' : '卫星' }}</button>
       <button v-if="!fitTrack" type="button" title="路网图" @click="toggleRoadNet">路网</button>
     </div>
@@ -38,6 +38,9 @@ const props = defineProps({
   playIndex: { type: Number, default: -1 },
   anomalies: { type: Array, default: () => [] },
   selectedLand: { type: String, default: '' },
+  // 视野适配的稳定标识（如选中的实时作业单/历史作业单 id）：只有它变化才重新 fit，
+  // 轨迹增长/定时刷新不重置用户手动放大后的视野
+  fitKey: { type: String, default: '' },
   height: { type: Number, default: 420 },
   showLabels: { type: Boolean, default: true },
   showLegend: { type: Boolean, default: true },
@@ -67,6 +70,10 @@ let satelliteLayer = null
 let roadNetLayer = null
 let focusOverlays = []
 let lastView = ''
+// 当前选择（决定适配范围的稳定键） & 用户是否手动缩放/拖动过地图
+let lastSelectionKey = ''
+let userMoved = false
+const markUserMoved = () => { userMoved = true }
 
 const clearOverlays = () => {
   overlays.splice(0).forEach((o) => { try { map?.remove(o) } catch (e) {} })
@@ -96,15 +103,27 @@ function draw() {
   addHeat(allPoints)
 
   empty.value = allPoints.length === 0
+
+  // 选择变化（切换实时机手/历史作业单/地块）时重新允许自动适配
+  const selectionKey = props.fitTrack ? `${props.fitKey}|${props.selectedLand}` : 'all'
+  if (selectionKey !== lastSelectionKey) {
+    lastSelectionKey = selectionKey
+    userMoved = false
+    lastView = ''
+  }
+
   if (empty.value) {
     lastView = ''
-  } else if (!props.fitTrack) {
-    fitAll()
-  } else {
-    const bounds = focusOverlays.map(overlay => overlay.getBounds()?.toString())
-    const view = [props.selectedLand, ...bounds].join('|')
-    if (view !== lastView) {
-      lastView = view
+  } else if (!userMoved) {
+    // 用户还没手动缩放/拖动时，跟随数据变化自动适配；
+    // 一旦用户手动放大/拖动（userMoved=true），定时刷新和轨迹增长都不再重置视野，直到点「复位」或切换作业单
+    const bounds = focusOverlays.map((overlay) => overlay.getBounds()?.toString())
+    const viewKey = [
+      props.fitTrack ? `${props.fitKey}|${props.selectedLand}` : '',
+      ...bounds
+    ].join('|')
+    if (viewKey !== lastView) {
+      lastView = viewKey
       fitAll()
     }
   }
@@ -348,7 +367,14 @@ function addHeat(allPoints) {
   } catch (e) { /* 热力插件未加载时忽略 */ }
 }
 
-const zoom = (d) => { if (map) d > 0 ? map.zoomIn() : map.zoomOut() }
+const zoom = (d) => { if (!map) return; userMoved = true; d > 0 ? map.zoomIn() : map.zoomOut() }
+const resetView = () => {
+  if (!map) return
+  userMoved = false
+  lastView = ''
+  lastSelectionKey = ''
+  fitAll()
+}
 const fitAll = () => {
   if (!map) return
   if (props.fitTrack && focusOverlays.length) {
@@ -387,6 +413,9 @@ onMounted(async () => {
     if (props.fitTrack) toggleSatellite()
     map.addControl(new AMap.ToolBar({ position: 'RB' }))
     map.addControl(new AMap.Scale())
+    // 用户在地图上拖动/滚轮/点击原生缩放控件后，停止自动 fit
+    mapEl.value.addEventListener('pointerdown', markUserMoved, true)
+    mapEl.value.addEventListener('wheel', markUserMoved, { passive: true, capture: true })
     draw()
   } catch (e) {
     error.value = e.message
@@ -402,10 +431,20 @@ watch(() => props.anomalies, renderAnomalies)
 watch(() => props.fitTrack, () => {
   if (map && useSatellite.value !== props.fitTrack) toggleSatellite()
   if (!props.fitTrack && roadNetLayer) toggleRoadNet()
+  userMoved = false
+  lastSelectionKey = ''
   lastView = ''
   draw()
 })
-onBeforeUnmount(() => { clearOverlays(); try { map?.destroy() } catch (e) {} })
+onBeforeUnmount(() => {
+  const el = mapEl.value
+  if (el) {
+    el.removeEventListener('pointerdown', markUserMoved, true)
+    el.removeEventListener('wheel', markUserMoved, { capture: true })
+  }
+  clearOverlays()
+  try { map?.destroy() } catch (e) {}
+})
 </script>
 
 <style scoped>
