@@ -54,3 +54,9 @@ deploy/frontend/dist/
 /output/
 # Vite 临时配置文件（启动 dev server 时生成的时间戳文件）
 **/*.timestamp-*.mjs
+
+# ===== 本地运行产物（不入库）=====
+/logs/
+/captcha_ui.png
+/AgriNav系统架构图.html
+AgriNav-CMS-dev-*/Agri-CMS-ui/
