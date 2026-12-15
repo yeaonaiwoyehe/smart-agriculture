@@ -93,6 +93,9 @@ public class Trajectory {
     @NotNull(message = "结束时间不能为空")
     private LocalDateTime endTime;
 
+    /** 对应农活（farm_work）ID，用于 App 从任务跳作业单 */
+    private String farmWorkId;
+
     /**
      * 认证码
      */
@@ -233,5 +236,13 @@ public class Trajectory {
     }
 
     public Trajectory() {
+    }
+
+    public String getFarmWorkId() {
+        return farmWorkId;
+    }
+
+    public void setFarmWorkId(String farmWorkId) {
+        this.farmWorkId = farmWorkId;
     }
 }
