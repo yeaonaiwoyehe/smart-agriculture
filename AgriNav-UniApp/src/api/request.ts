@@ -121,7 +121,14 @@ export default function request<T = any>(opt: RequestOptions): Promise<T> {
         resolve(body as T)
       },
       fail: (err: any) => {
-        reject(new Error(err?.errMsg || '网络异常，请检查网络'))
+        const raw = String(err?.errMsg || '')
+        // uni.request 网络层失败时 errMsg 就是裸的 "request:fail"（偶发断网/超时/服务端抖动），
+        // 直接显示对用户没有意义，换成可读提示
+        if (!raw || raw.startsWith('request:fail')) {
+          reject(new Error('网络异常，请检查网络后重试'))
+          return
+        }
+        reject(new Error(raw))
       }
     })
   })
