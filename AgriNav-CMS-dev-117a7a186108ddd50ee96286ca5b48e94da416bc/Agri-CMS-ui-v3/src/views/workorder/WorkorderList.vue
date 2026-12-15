@@ -136,6 +136,7 @@
                 :height="352"
                 :show-legend="false"
                 fit-track
+                :fit-key="detail.id || ''"
                 live="轨迹回放"
                 @error="onMapError"
               />
