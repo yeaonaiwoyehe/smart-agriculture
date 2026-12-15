@@ -162,13 +162,27 @@ watch(liveOrderId, async (id, _, onCleanup) => {
   })
 })
 
+/** 实时轨迹内容没变时不要替换对象，避免每 3 秒无意义地重绘地图/页面 */
+function isSameLiveTrack(prev: LiveWorkTrack | null, next: LiveWorkTrack): boolean {
+  if (!prev) return false
+  if (prev.truncated !== next.truncated) return false
+  if ((prev.areaMu ?? 0) !== (next.areaMu ?? 0)) return false
+  const a = prev.points || []
+  const b = next.points || []
+  if (a.length !== b.length) return false
+  if (!a.length) return true
+  const al = a[a.length - 1]
+  const bl = b[b.length - 1]
+  return al.longitude === bl.longitude && al.latitude === bl.latitude && al.timestamp === bl.timestamp
+}
+
 async function refreshLiveTrack(id: string) {
   if (fetchingTrackFor || liveOrderId.value !== id) return
   fetchingTrackFor = id
   try {
     const track = await fetchLiveWorkTrack(id)
     if (liveOrderId.value !== id) return
-    liveTrack.value = track
+    if (!isSameLiveTrack(liveTrack.value, track)) liveTrack.value = track
     liveError.value = ''
   } catch (error) {
     if (liveOrderId.value === id) liveError.value = errorMessage(error, '轨迹刷新失败')
@@ -393,7 +407,7 @@ function openResultDetail() {
         <view class="map-box">
           <PlotMap
             :plot="currentPlot"
-            :trajectory="showTrack ? visibleTrack : []"
+            :trajectory="showTrack && app.mockEnabled ? visibleTrack : []"
             :executed="showTrack ? executedPoints : []"
             :current="!app.mockEnabled && showTrack ? visibleTrack[visibleTrack.length - 1] ?? null : null"
             :width-rpx="686"
