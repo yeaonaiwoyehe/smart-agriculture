@@ -1,5 +1,5 @@
 -- ============================================================================
--- AgriNav（田界智航）PostgreSQL/PostGIS 业务库 DDL
+-- AgriNav（田野通）PostgreSQL/PostGIS 业务库 DDL
 -- 目标库：AgriNav（PostgreSQL 17 + PostGIS 3.5），默认 schema：public
 -- 说明：本脚本根据 CMS 实体类（@TableName/@TableId/字段类型）与 mapper 反推重建，
 --       共 28 张业务表。主键多为应用层雪花 ID（bigint/字符串），app_permission 为数据库自增。
