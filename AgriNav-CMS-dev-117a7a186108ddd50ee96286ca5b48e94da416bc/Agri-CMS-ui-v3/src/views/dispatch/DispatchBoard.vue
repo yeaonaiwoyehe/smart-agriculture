@@ -82,7 +82,7 @@
           </template>
         </el-table-column>
         <el-table-column label="作物" min-width="86"><template #default="{ row }"><span class="cell-sub">{{ joinText(row.cropName) }}</span></template></el-table-column>
-        <el-table-column label="联系方式" width="108"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.phoneNumber || '-' }}</span></template></el-table-column>
+        <el-table-column label="现场联系人电话" width="130"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.phoneNumber || '-' }}</span></template></el-table-column>
         <el-table-column label="截止时间" width="126"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ fmtTime(row.endTime) }}</span></template></el-table-column>
         <el-table-column label="状态" width="80"><template #default="{ row }"><StatusTag :status="rowStatusText(row)" /></template></el-table-column>
         <el-table-column label="操作" width="86" align="right">
@@ -312,7 +312,7 @@
       <el-alert type="warning" :closable="false" style="margin-bottom: 12px" show-icon>
         <template #title>截止时间必须晚于当前时间。</template>
       </el-alert>
-      <el-form label-width="88px">
+      <el-form label-width="116px">
         <div class="form-grid">
           <el-form-item label="作业名称" required>
             <el-input v-model="form.name" maxlength="40" show-word-limit placeholder="如：河东村小麦收割" />
@@ -323,11 +323,11 @@
           <el-form-item label="截止时间" required>
             <el-date-picker v-model="form.endTime" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" format="YYYY-MM-DD HH:mm" placeholder="必须晚于当前时间" style="width: 100%" />
           </el-form-item>
-          <el-form-item label="联系方式" required>
-            <el-input v-model="form.phoneNumber" maxlength="20" placeholder="11 位手机号" />
+          <el-form-item label="现场联系人电话" required>
+            <el-input v-model="form.phoneNumber" maxlength="20" placeholder="现场联系人（农户等）电话，机手据此联系" />
           </el-form-item>
           <el-form-item label="地块" class="full">
-            <el-select v-model="form.landPlotId" multiple filterable collapse-tags collapse-tags-tooltip placeholder="可多选地块" style="width: 100%">
+            <el-select v-model="form.landPlotId" multiple filterable collapse-tags collapse-tags-tooltip placeholder="可多选地块" style="width: 100%" @change="onLandChange">
               <el-option v-for="l in lands" :key="l.id" :label="`${l.name} · ${l.area}亩`" :value="l.id" />
             </el-select>
           </el-form-item>
@@ -362,7 +362,7 @@
         <div class="detail-grid">
           <div class="detail-field"><div class="detail-label">亩数</div><div class="detail-value num">{{ detail.area }} 亩</div></div>
           <div class="detail-field"><div class="detail-label">截止时间</div><div class="detail-value mono">{{ fmtTime(detail.endTime) }}</div></div>
-          <div class="detail-field"><div class="detail-label">联系方式</div><div class="detail-value mono">{{ detail.phoneNumber || '-' }}</div></div>
+          <div class="detail-field"><div class="detail-label">现场联系人电话</div><div class="detail-value mono">{{ detail.phoneNumber || '-' }}</div></div>
           <div class="detail-field"><div class="detail-label">发布人</div><div class="detail-value">{{ detail.createBy || '-' }}</div></div>
           <div class="detail-field"><div class="detail-label">地块</div><div class="detail-value">{{ joinText(detail.landPlotName) }}</div></div>
           <div class="detail-field"><div class="detail-label">作业类型</div><div class="detail-value">{{ joinText(detail.workTypeName) }}</div></div>
@@ -665,6 +665,19 @@ async function loadTasks() {
   }
 }
 
+/** 选地块时：现场联系人电话为空则自动带出地块户主电话（可再手动修改） */
+function onLandChange() {
+  if (String(form.phoneNumber || '').trim()) return
+  const ids = Array.isArray(form.landPlotId) ? form.landPlotId : []
+  for (const id of ids) {
+    const hit = lands.value.find((l) => String(l.id) === String(id))
+    if (hit?.ownerPhone) {
+      form.phoneNumber = String(hit.ownerPhone)
+      break
+    }
+  }
+}
+
 async function loadLands() {
   // S14.53C-7A（FE-1）：finance/未识别角色零请求（后端地块查询 BE-13 全量分支）
   if (!canLoadTasks.value) {
@@ -846,7 +859,7 @@ async function submitForm() {
   const area = Number(form.area)
   if (!Number.isFinite(area) || area <= 0) return ElMessage.warning('亩数必须为大于 0 的有效数字')
   if (!form.endTime) return ElMessage.warning('请选择截止时间')
-  if (!form.phoneNumber.trim()) return ElMessage.warning('请填写联系方式')
+  if (!form.phoneNumber.trim()) return ElMessage.warning('请填写现场联系人电话')
   const endTs = parseTime(form.endTime)
   // 后端会校验 endTime > now，提前本地拦截，避免一次无意义的失败请求
   if (endTs !== null && endTs <= Date.now()) return ElMessage.warning('截止时间必须晚于当前时间')

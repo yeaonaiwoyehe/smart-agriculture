@@ -270,7 +270,7 @@ function askAgent() {
             <text>{{ task.publisher }}</text>
           </view>
           <view class="info-row">
-            <text>联系电话</text>
+            <text>现场联系人电话</text>
             <text style="color: var(--green-600)" @tap="callPublisher">{{ task.contactPhone }}</text>
           </view>
         </view>

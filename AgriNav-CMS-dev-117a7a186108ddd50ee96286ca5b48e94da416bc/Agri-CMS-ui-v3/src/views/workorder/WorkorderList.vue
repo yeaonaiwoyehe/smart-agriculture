@@ -97,7 +97,7 @@
             <div class="detail-title mono">{{ detail.id }}</div>
             <div class="detail-sub">{{ detail.location || '作业地点未填写' }} · {{ detail.type }} · {{ detail.startAt }}</div>
             <div class="detail-sub" style="margin-top: 4px">
-              农机手：{{ detail.operatorName || '—' }} · 联系电话：{{ detail.phoneNumber || '—' }}
+              农机手：{{ detail.operatorName || '—' }} · 机手电话：{{ detail.phoneNumber || '—' }}
             </div>
           </div>
           <div style="margin-left: auto; display: flex; gap: 6px; align-items: center">

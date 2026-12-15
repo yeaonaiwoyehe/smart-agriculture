@@ -165,7 +165,7 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="联系方式" width="116">
+        <el-table-column label="现场联系人电话" width="130">
           <template #default="{ row }"><span class="mono">{{ row.phoneNumber || '-' }}</span></template>
         </el-table-column>
         <el-table-column label="创建时间" width="150">
@@ -235,7 +235,7 @@
       destroy-on-close
       @closed="handleFormClosed"
     >
-      <el-form ref="formRef" :model="form" :rules="formRules" label-width="88px">
+      <el-form ref="formRef" :model="form" :rules="formRules" label-width="116px">
         <div class="form-grid">
           <el-form-item label="作业名称" prop="name" class="full">
             <el-input v-model="form.name" maxlength="60" show-word-limit placeholder="如：小麦收割作业" />
@@ -254,8 +254,8 @@
               style="width: 100%"
             />
           </el-form-item>
-          <el-form-item label="联系电话" prop="phoneNumber" class="full">
-            <el-input v-model="form.phoneNumber" maxlength="11" placeholder="用于农机手联系，11 位手机号" />
+          <el-form-item label="现场联系人电话" prop="phoneNumber" class="full">
+            <el-input v-model="form.phoneNumber" maxlength="11" placeholder="现场联系人电话（农户等，机手作业时联系），选地块后可自动带出户主电话" />
           </el-form-item>
           <el-form-item label="作物" class="full" prop="cropId">
             <el-select
@@ -298,6 +298,7 @@
               placeholder="请选择地块（可多选）"
               style="width: 100%"
               :loading="landPlotLoading"
+              @change="onLandPlotChange"
             >
               <el-option v-for="p in formLandPlotOptions" :key="String(p.value)" :label="p.label" :value="p.value" />
             </el-select>
@@ -346,7 +347,7 @@
             </div>
           </div>
           <div class="detail-field">
-            <div class="detail-label">联系方式</div>
+            <div class="detail-label">现场联系人电话</div>
             <div class="detail-value mono">{{ detail.phoneNumber || '-' }}</div>
           </div>
           <div class="detail-field">
@@ -1002,17 +1003,30 @@ const formRules = {
     }
   ],
   phoneNumber: [
-    { required: true, message: '请输入联系电话', trigger: 'blur' },
+    { required: true, message: '请输入现场联系人电话', trigger: 'blur' },
     {
       validator: (_rule, value, callback) => {
         const phone = String(value || '').trim()
-        if (!phone) return callback(new Error('请输入联系电话'))
+        if (!phone) return callback(new Error('请输入现场联系人电话'))
         if (!PHONE_PATTERN.test(phone)) return callback(new Error('请输入正确的 11 位手机号'))
         callback()
       },
       trigger: 'blur'
     }
   ]
+}
+
+/** 选地块时：农户电话为空则自动带出所选地块的户主电话（可再手动修改） */
+function onLandPlotChange() {
+  if (String(form.phoneNumber || '').trim()) return
+  const ids = Array.isArray(form.landPlotId) ? form.landPlotId : []
+  for (const id of ids) {
+    const hit = formLandPlotOptions.value.find((p) => String(p.value) === String(id))
+    if (hit?.ownerPhone) {
+      form.phoneNumber = String(hit.ownerPhone)
+      break
+    }
+  }
 }
 
 async function loadLandPlots() {
@@ -1032,7 +1046,8 @@ async function loadLandPlots() {
         .filter((item) => item && !isEmptyId(item.id))
         .map((item) => ({
           value: String(item.id),
-          label: `${item.landName || '未命名地块'}${item.landArea ? ` · ${item.landArea}亩` : ''}`
+          label: `${item.landName || '未命名地块'}${item.landArea ? ` · ${item.landArea}亩` : ''}`,
+          ownerPhone: String(item.ownerPhone || '')
         }))
       landPlotLoaded = true
     } catch (error) {

@@ -152,6 +152,8 @@ export function landFromBackend(row = {}, index = 0) {
     // 后端无地力等级字段：不再默认“一类”
     grade: row.grade || '',
     owner: row.ownerName || '',
+    // 户主电话：建农活时用作「现场联系人电话」的默认值
+    ownerPhone: row.ownerPhone || '',
     soil: row.soil || '',
     slope: row.slope || '',
     demo: row.demo === true,
