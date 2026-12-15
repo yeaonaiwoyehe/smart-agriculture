@@ -96,7 +96,7 @@ function openDetail(item: Settlement) {
       </view>
     </view>
 
-    <scroll-view class="tabs-scroll" scroll-x :show-scrollbar="false">
+    <view class="tabs-scroll">
       <view class="tabs">
         <view
           v-for="f in filters"
@@ -108,7 +108,7 @@ function openDetail(item: Settlement) {
           {{ f.label }}
         </view>
       </view>
-    </scroll-view>
+    </view>
 
     <view v-if="error" class="card" style="margin: 0 32rpx 20rpx; padding: 24rpx; color: var(--red); font-size: 26rpx">
       {{ error }}
@@ -191,12 +191,15 @@ function openDetail(item: Settlement) {
 <style scoped>
 .tabs-scroll {
   width: 100%;
-  white-space: nowrap;
+  /* 网页端横向 scroll-view 拖不动，改为换行，筛选项全部可见 */
+  white-space: normal;
   margin-top: 24rpx;
 }
 
 .tabs-scroll .tabs {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
   position: static;
   background: transparent;
   padding: 0 32rpx 12rpx;
@@ -206,7 +209,7 @@ function openDetail(item: Settlement) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-right: 12rpx;
+  margin-right: 0;
   flex: none;
 }
 

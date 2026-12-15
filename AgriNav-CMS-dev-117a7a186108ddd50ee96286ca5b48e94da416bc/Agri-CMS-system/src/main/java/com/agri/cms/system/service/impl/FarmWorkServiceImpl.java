@@ -285,12 +285,13 @@ public class FarmWorkServiceImpl implements FarmWorkService {
             }
             return;
         }
-        // 机手：平台发布的可认领任务（status=0）+ 自己发布的 + 已派给我的农活（含已接收/作业中）
+        // 机手：平台发布的可认领任务（status=0）+ 自己发布的 + 已派给我的农活（含已接收/作业中/已完成/已超时）
         // 若不包含已派单农活，App 端派单任务会查不到农活，导致作业类型、面积、单价全部丢失
+        // （历史只含 DISPATCHED/ACCEPTED 时，已完成的派单看不到农活，任务卡片显示「4005 / 0.00 亩」）
         List<String> dispatchedWorkIds = workDispatchMapper.selectList(
                         new LambdaQueryWrapper<WorkDispatch>()
                                 .eq(WorkDispatch::getAssigneeId, userId)
-                                .in(WorkDispatch::getStatus, "DISPATCHED", "ACCEPTED"))
+                                .in(WorkDispatch::getStatus, "DISPATCHED", "ACCEPTED", "COMPLETED", "TIMEOUT"))
                 .stream()
                 .map(WorkDispatch::getFarmWorkId)
                 .filter(Objects::nonNull)
