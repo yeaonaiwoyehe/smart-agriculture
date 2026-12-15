@@ -30,7 +30,9 @@ import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Collectors;
 
 /**
  * 结算单 Service 实现
@@ -143,14 +145,9 @@ public class SettlementServiceImpl implements SettlementService {
         if (periodStart == null || periodEnd == null || periodEnd.isBefore(periodStart)) {
             throw new IllegalArgumentException("结算周期不合法");
         }
-        // 防止同一机手、同一周期重复生成
-        LambdaQueryWrapper<Settlement> dup = new LambdaQueryWrapper<>();
-        dup.eq(Settlement::getPhoneNumber, phoneNumber)
-                .eq(Settlement::getPeriodStart, periodStart)
-                .eq(Settlement::getPeriodEnd, periodEnd);
-        if (settlementMapper.selectCount(dup) > 0) {
-            throw new IllegalStateException("该机手在该周期已存在结算单，请勿重复生成");
-        }
+        // 随时开单：不再限制同一机手同一周期只能生成一张结算单，
+        // 每次只结算尚未进入任何结算单（含补差单）的已完成作业单。
+        // 已结过但面积有变化的部分仍走「补差」流程，不在这里重复计费。
 
         // 取周期内该机手已完成的作业单（A-12 状态语义：status=1 已完成，只有完成态才能结算）
         LambdaQueryWrapper<TrajectoryInfo> tw = new LambdaQueryWrapper<>();
@@ -161,7 +158,20 @@ public class SettlementServiceImpl implements SettlementService {
                 .orderByAsc(TrajectoryInfo::getStartTime);
         List<TrajectoryInfo> workList = trajectoryInfoMapper.selectList(tw);
         if (workList.isEmpty()) {
-            throw new IllegalStateException("该周期内没有可结算的作业单");
+            throw new IllegalStateException("该机手当前没有未结清的作业，无需生成结算单（面积有变化请用「补差」）");
+        }
+        // 排除已进入任意结算单明细的作业单（不区分周期，避免跨周期重复结算）
+        List<String> workIds = workList.stream().map(TrajectoryInfo::getTrajectoryInfoId).toList();
+        Set<String> settledIds = settlementItemMapper.selectList(
+                        new LambdaQueryWrapper<SettlementItem>().in(SettlementItem::getTrajectoryInfoId, workIds))
+                .stream()
+                .map(SettlementItem::getTrajectoryInfoId)
+                .collect(Collectors.toSet());
+        workList = workList.stream()
+                .filter(info -> !settledIds.contains(info.getTrajectoryInfoId()))
+                .toList();
+        if (workList.isEmpty()) {
+            throw new IllegalStateException("该机手当前没有未结清的作业，无需生成结算单（面积有变化请用「补差」）");
         }
 
         Settlement settlement = new Settlement();
@@ -304,6 +314,11 @@ public class SettlementServiceImpl implements SettlementService {
         BigDecimal totalAmount = BigDecimal.ZERO;
         int billedCount = 0;
         for (TrajectoryInfo info : workList) {
+            // 尚未开过正常结算单的作业单不属于「补差」范围：由生成结算单负责首结，
+            // 否则会把新作业整单当成补差，混淆类型和金额
+            if (!billed.containsKey(info.getTrajectoryInfoId())) {
+                continue;
+            }
             BigDecimal area = info.getArea() == null ? BigDecimal.ZERO : info.getArea();
             if (area.compareTo(BigDecimal.ZERO) <= 0) {
                 continue;

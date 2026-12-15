@@ -132,7 +132,7 @@
         <el-form-item label="周期起始"><el-date-picker v-model="genPeriodStart" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
         <el-form-item label="周期结束"><el-date-picker v-model="genPeriodEnd" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
       </el-form>
-      <div class="hint-line"><el-icon :size="13"><Warning /></el-icon><span>后端将校验周期内该机手已核算的有效轨迹并按 workType 匹配 PricingRule 单价；同机手 + 同周期重复生成会被拒绝。</span></div>
+      <div class="hint-line"><el-icon :size="13"><Warning /></el-icon><span>可随时开单：只结算周期内尚未开过结算单的已完成作业；已结过的作业不会重复计费（面积变化走「补差」）。没有未结清作业时会提示且不生成空单。</span></div>
       <template #footer><el-button @click="genOpen = false">取消</el-button><el-button type="primary" :loading="genLoading" @click="confirmGenerate">确认生成</el-button></template>
     </el-dialog>
 
@@ -487,7 +487,7 @@ async function confirmGenerate() {
   if (!phone) return ElMessage.warning('请输入机手手机号')
   if (!genPeriodStart.value || !genPeriodEnd.value) return ElMessage.warning('请填写结算周期')
   try {
-    await ElMessageBox.confirm(`将为手机号 ${phone} 生成 ${genPeriodStart.value} ~ ${genPeriodEnd.value} 的结算单。后端会校验周期内是否存在该机手已核算的有效轨迹，且防重复生成。`, '生成结算单', { type: 'warning', confirmButtonText: '确认生成' })
+    await ElMessageBox.confirm(`将为手机号 ${phone} 生成 ${genPeriodStart.value} ~ ${genPeriodEnd.value} 的结算单。只结算尚未开过结算单的已完成作业；如果没有未结清作业，不会生成结算单。`, '生成结算单', { type: 'warning', confirmButtonText: '确认生成' })
   } catch { return }
   genLoading.value = true
   try {

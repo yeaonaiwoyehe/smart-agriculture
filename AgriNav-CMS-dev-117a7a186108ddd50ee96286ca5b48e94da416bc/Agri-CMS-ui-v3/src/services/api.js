@@ -1322,10 +1322,10 @@ export async function getStatementItems(id) {
  *     periodEnd(LocalDate)
  *     phoneNumber(机手手机号)
  * 后端会：
- *   1. 校验周期 + 手机号，防重复生成（同机手 + 同周期唯一）
- *   2. 查周期内该机手 status=0 的有效轨迹 TrajectoryInfo
+ *   1. 校验周期 + 手机号，可随时开单（不限制同周期只能一张）
+ *   2. 查周期内该机手 status=1 的已完成轨迹 TrajectoryInfo，排除已进入任意结算单的作业
  *   3. 按轨迹 workType + 启用 PricingRule 匹配单价
- *   4. 生成本次 Settlement + 多条 SettlementItem
+ *   4. 生成本次 Settlement + 多条 SettlementItem；没有未结清作业时拒绝且不落空单
  * 返回生成后的 Settlement 实体。
  */
 export async function generateStatements({ periodType, periodStart, periodEnd, phoneNumber } = {}) {
