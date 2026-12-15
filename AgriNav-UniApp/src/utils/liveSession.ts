@@ -68,6 +68,15 @@ export async function ensureLiveReporting(force = false): Promise<void> {
     const orderId = current?.status === 1 && current.trajectoryInfoId?.startsWith('WO-')
       ? current.trajectoryInfoId
       : ''
+    // 作业已暂停：不上报，停掉当前上报器；继续作业后会重新走这里拉起（按游标续跑）
+    if (current?.paused) {
+      if (boundOrderId || liveReporter.running) {
+        stopLiveReporting()
+        boundOrderId = ''
+      }
+      missCount = 0
+      return
+    }
     if (!orderId) {
       missCount += 1
       // 连续两次确认才停，避免接口抖动误停
@@ -94,6 +103,8 @@ export async function ensureLiveReporting(force = false): Promise<void> {
     } catch {
       // 边界取不到不影响上报（设备定位模式不需要边界）
     }
+    // 重新拉起前清掉上一段（如暂停期间被后端拒绝）的错误提示，再让 startLiveReporting 记录新的错误
+    liveReporter.lastError = ''
     startLiveReporting(orderId, {
       boundary,
       widthMetres: current.width

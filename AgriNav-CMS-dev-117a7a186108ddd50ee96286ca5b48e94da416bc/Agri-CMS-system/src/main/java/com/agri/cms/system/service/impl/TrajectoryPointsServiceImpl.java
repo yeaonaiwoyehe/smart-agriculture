@@ -488,6 +488,9 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         if (info.getReportedArea() != null) {
             trajectory.setReportedArea(info.getReportedArea());
         }
+        trajectory.setPaused(Boolean.TRUE.equals(info.getPaused()));
+        trajectory.setPausedAt(info.getPausedAt());
+        trajectory.setPausedSeconds(info.getPausedSeconds() == null ? 0L : info.getPausedSeconds());
         return trajectory;
     }
 

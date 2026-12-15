@@ -55,6 +55,31 @@ public class TrajectoryInfoController extends BaseController {
     }
 
     /**
+     * 暂停作业（机手本人）：作业单保持进行中，保留已上报轨迹，暂停期间不计入工时；
+     * 后续可继续作业，仍累加同一张作业单。
+     */
+    @Operation(summary = "暂停作业单（机手本人）")
+    @PostMapping("/{id}/pause")
+    @PreAuthorize("isAuthenticated()")
+    public AjaxResult pause(@PathVariable String id) {
+        LoginUser loginUser = getLoginUser();
+        WorkOrderResult result = workOrderService.pauseWork(id,
+                String.valueOf(loginUser.getUserId()), loginUser.getUsername());
+        return result.success() ? AjaxResult.success(result.message()) : AjaxResult.error(result.message());
+    }
+
+    /** 继续作业（机手本人）：累计暂停时长后恢复计时与实时轨迹上报 */
+    @Operation(summary = "继续作业单（机手本人）")
+    @PostMapping("/{id}/resume")
+    @PreAuthorize("isAuthenticated()")
+    public AjaxResult resume(@PathVariable String id) {
+        LoginUser loginUser = getLoginUser();
+        WorkOrderResult result = workOrderService.resumeWork(id,
+                String.valueOf(loginUser.getUserId()), loginUser.getUsername());
+        return result.success() ? AjaxResult.success(result.message()) : AjaxResult.error(result.message());
+    }
+
+    /**
      * 根据轨迹信息上传轨迹信息
      *
      * @param trajectoryInfo

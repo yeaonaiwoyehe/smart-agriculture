@@ -64,6 +64,18 @@ export const useWorkStore = defineStore('work', {
       this.current = order
       return order
     },
+    /** 暂停作业：作业单保留，停止计时与上报；刷新当前作业拿到 paused 状态 */
+    async pause(orderId: string) {
+      await workApi.pauseWork(orderId)
+      await this.refresh()
+      return this.current
+    },
+    /** 继续作业：恢复计时与上报，继续累加同一张作业单 */
+    async resume(orderId: string) {
+      await workApi.resumeWork(orderId)
+      await this.refresh()
+      return this.current
+    },
     async settle(orderId: string) {
       const order = await workApi.confirmSettlement(orderId)
       this.current = order

@@ -34,6 +34,12 @@ public class TrajectoryInfo {
     private BigDecimal area;
     /** 农户/终端开工时登记（或自算后上报）的作业面积（亩），用于和 GPS 实际面积算差异率 */
     private BigDecimal reportedArea;
+    /** 是否暂停中：暂停期间不上报轨迹点、不计入作业时长；作业单仍保持进行中，可继续作业 */
+    private Boolean paused;
+    /** 当前暂停开始时间（仅 paused=true 时有效） */
+    private LocalDateTime pausedAt;
+    /** 已累计的暂停秒数（不含当前暂停段），用于计算净作业时长 */
+    private Long pausedSeconds;
 
     public String getTrajectoryInfoId() {
         return trajectoryInfoId;
@@ -162,5 +168,29 @@ public class TrajectoryInfo {
 
     public void setForceEndReason(String forceEndReason) {
         this.forceEndReason = forceEndReason;
+    }
+
+    public Boolean getPaused() {
+        return paused;
+    }
+
+    public void setPaused(Boolean paused) {
+        this.paused = paused;
+    }
+
+    public LocalDateTime getPausedAt() {
+        return pausedAt;
+    }
+
+    public void setPausedAt(LocalDateTime pausedAt) {
+        this.pausedAt = pausedAt;
+    }
+
+    public Long getPausedSeconds() {
+        return pausedSeconds;
+    }
+
+    public void setPausedSeconds(Long pausedSeconds) {
+        this.pausedSeconds = pausedSeconds;
     }
 }

@@ -310,6 +310,9 @@ function mapTrajectoryRow(
     workTypeName,
     phoneNumber: r.phoneNumber || '',
     status,
+    paused: r.paused === true || r.paused === 'true' || Number(r.paused) === 1,
+    pausedAt: fmtTime(r.pausedAt),
+    pausedSeconds: Number(r.pausedSeconds ?? 0) || 0,
     startTime: fmtTime(r.startTime),
     endTime: fmtTime(r.endTime),
     area: Number(r.area ?? 0),
@@ -748,6 +751,26 @@ export async function startWork(
     trajectory: [],
     receiptNo: data.receiptNo || undefined
   }
+}
+
+/** 暂停作业：作业单保持进行中，停止上报与计时，可继续作业累加同一张单 */
+export async function pauseWork(trajectoryInfoId: string): Promise<void> {
+  if (!trajectoryInfoId) throw new Error('缺少作业单号，无法暂停')
+  if (isMockEnabled()) return
+  await request<AjaxResult>({
+    url: `/trajectoryInfo/${encodeURIComponent(trajectoryInfoId)}/pause`,
+    method: 'POST'
+  })
+}
+
+/** 继续作业：扣减暂停时长后恢复计时与实时轨迹上报 */
+export async function resumeWork(trajectoryInfoId: string): Promise<void> {
+  if (!trajectoryInfoId) throw new Error('缺少作业单号，无法继续作业')
+  if (isMockEnabled()) return
+  await request<AjaxResult>({
+    url: `/trajectoryInfo/${encodeURIComponent(trajectoryInfoId)}/resume`,
+    method: 'POST'
+  })
 }
 
 export async function finishWork(trajectoryInfoId: string): Promise<WorkOrder> {

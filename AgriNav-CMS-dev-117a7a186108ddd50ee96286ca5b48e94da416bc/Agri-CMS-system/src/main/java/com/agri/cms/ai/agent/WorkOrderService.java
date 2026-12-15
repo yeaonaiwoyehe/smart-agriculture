@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -144,12 +145,13 @@ public class WorkOrderService {
             return fail(null, "作业类型 " + workTypeId + " 不存在或已停用，请选择有效类型。");
         }
 
-        // 防止同一用户同时存在多个进行中作业单
+        // 防止同一用户同时存在多个进行中作业单（暂停中的单也保留占用，需继续或结束后再开新单）
         TrajectoryInfo active = findActiveWorkOrder(userId);
         if (active != null) {
+            String state = Boolean.TRUE.equals(active.getPaused()) ? "暂停中" : "进行中";
             return fail(active.getTrajectoryInfoId(),
-                    "您已有一个进行中的作业单（" + active.getTrajectoryInfoId()
-                            + "），请先结束当前作业再开始新的作业。");
+                    "您已有一个" + state + "的作业单（" + active.getTrajectoryInfoId()
+                            + "），请先继续或结束当前作业再开始新的作业。");
         }
 
         // 开始点超界提醒（仅提醒，不阻止开始）
@@ -221,7 +223,10 @@ public class WorkOrderService {
         // 结束点超界提醒
         String boundaryWarning = checkBoundary(info.getPlotId(), longitude, latitude);
 
-        info.setEndTime(LocalDateTime.now(WORK_ZONE));
+        LocalDateTime now = LocalDateTime.now(WORK_ZONE);
+        // 若当前处于暂停中，先把最后一段暂停时长累计进去，避免结束等待时间被算进作业时长
+        finalizePause(info, now);
+        info.setEndTime(now);
         info.setStatus(STATUS_FINISHED);
         // area 保持待核算，由后续轨迹核算流程回填，不在此估算
         trajectoryInfoMapper.updateById(info);
@@ -399,6 +404,96 @@ public class WorkOrderService {
     }
 
     /**
+     * 暂停作业：作业单保持进行中（不结束、不核算），保留已上报轨迹；
+     * 暂停期间不计入作业时长，也不再接收实时轨迹点，可随时继续作业。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WorkOrderResult pauseWork(String workOrderId, String userId, String username) {
+        if (workOrderId == null || workOrderId.isBlank()) {
+            return fail(null, "缺少作业单号，无法暂停。");
+        }
+        TrajectoryInfo info = trajectoryInfoMapper.selectById(workOrderId);
+        if (info == null) {
+            return fail(workOrderId, "未找到作业单 " + workOrderId + "，请核对单号。");
+        }
+        if (!isOwner(info, userId, username)) {
+            return fail(workOrderId, "该作业单不属于您，无法暂停。");
+        }
+        if (info.getStatus() == null || info.getStatus() != STATUS_IN_PROGRESS) {
+            return fail(workOrderId, "该作业单已结束，无法暂停。");
+        }
+        if (Boolean.TRUE.equals(info.getPaused())) {
+            return fail(workOrderId, "当前作业已暂停，无需重复暂停。");
+        }
+        info.setPaused(true);
+        info.setPausedAt(LocalDateTime.now(WORK_ZONE));
+        if (info.getPausedSeconds() == null) {
+            info.setPausedSeconds(0L);
+        }
+        trajectoryInfoMapper.updateById(info);
+        log.info("[A-12] 用户 {} 暂停作业单 {}", username, workOrderId);
+        return new WorkOrderResult(true,
+                "作业已暂停。作业单 " + workOrderId + " 保留，已上报轨迹不会丢失；暂停期间不计入作业时长，可随时继续作业。",
+                workOrderId, workOrderId, STATUS_IN_PROGRESS, "已暂停", null, null);
+    }
+
+    /**
+     * 继续作业：把当前暂停段计入累计暂停时长，之后恢复计时与实时轨迹上报；
+     * 仍然累加同一张作业单与同一批轨迹点。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WorkOrderResult resumeWork(String workOrderId, String userId, String username) {
+        if (workOrderId == null || workOrderId.isBlank()) {
+            return fail(null, "缺少作业单号，无法继续作业。");
+        }
+        TrajectoryInfo info = trajectoryInfoMapper.selectById(workOrderId);
+        if (info == null) {
+            return fail(workOrderId, "未找到作业单 " + workOrderId + "，请核对单号。");
+        }
+        if (!isOwner(info, userId, username)) {
+            return fail(workOrderId, "该作业单不属于您，无法继续。");
+        }
+        if (info.getStatus() == null || info.getStatus() != STATUS_IN_PROGRESS) {
+            return fail(workOrderId, "该作业单已结束，无法继续。");
+        }
+        if (!Boolean.TRUE.equals(info.getPaused())) {
+            return fail(workOrderId, "当前作业未暂停，无需继续。");
+        }
+        LocalDateTime now = LocalDateTime.now(WORK_ZONE);
+        long total = info.getPausedSeconds() == null ? 0L : info.getPausedSeconds();
+        if (info.getPausedAt() != null) {
+            total += Math.max(0L, Duration.between(info.getPausedAt(), now).getSeconds());
+        }
+        info.setPausedSeconds(total);
+        info.setPaused(false);
+        trajectoryInfoMapper.updateById(info);
+        log.info("[A-12] 用户 {} 继续作业单 {}，累计暂停 {} 秒", username, workOrderId, total);
+        return new WorkOrderResult(true,
+                "已继续作业。作业单 " + workOrderId + "，暂停时长已从本次作业时长中扣除。",
+                workOrderId, workOrderId, STATUS_IN_PROGRESS, "作业中", null, null);
+    }
+
+    private boolean isOwner(TrajectoryInfo info, String userId, String username) {
+        if (info.getCreatedBy() != null && info.getCreatedBy().equals(userId)) {
+            return true;
+        }
+        return username != null && username.equals(info.getPhoneNumber());
+    }
+
+    /** 结束时若仍处于暂停中，把最后一段暂停时长累计进去 */
+    private void finalizePause(TrajectoryInfo info, LocalDateTime now) {
+        if (!Boolean.TRUE.equals(info.getPaused())) {
+            return;
+        }
+        long total = info.getPausedSeconds() == null ? 0L : info.getPausedSeconds();
+        if (info.getPausedAt() != null) {
+            total += Math.max(0L, Duration.between(info.getPausedAt(), now).getSeconds());
+        }
+        info.setPausedSeconds(total);
+        info.setPaused(false);
+    }
+
+    /**
      * 管理员强制结束作业单：机手失联、设备损坏等无法自行完工时使用。
      *
      * 与机手自己完工的区别：多记录一个强制原因（force_end_reason），便于事后追溯；
@@ -416,7 +511,9 @@ public class WorkOrderService {
         if (info.getStatus() == null || info.getStatus() != STATUS_IN_PROGRESS) {
             return fail(workOrderId, "该作业单已结束，无需重复操作。");
         }
-        info.setEndTime(LocalDateTime.now(WORK_ZONE));
+        LocalDateTime now = LocalDateTime.now(WORK_ZONE);
+        finalizePause(info, now);
+        info.setEndTime(now);
         info.setStatus(STATUS_FINISHED);
         info.setForceEndReason(reason == null || reason.isBlank() ? "管理员强制结束" : reason.trim());
         trajectoryInfoMapper.updateById(info);

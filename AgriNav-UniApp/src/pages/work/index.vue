@@ -29,6 +29,7 @@ const nowTs = ref(Date.now())
 const showTrack = ref(true)
 const loading = ref(false)
 const ending = ref(false)
+const pausing = ref(false)
 const result = ref<WorkOrder | null>(null)
 const pageVisible = ref(false)
 const liveTrack = ref<LiveWorkTrack | null>(null)
@@ -38,9 +39,11 @@ let timer: ReturnType<typeof setInterval> | null = null
 
 const order = computed(() => store.current)
 const paused = computed(() => !!order.value && order.value.status === 2)
+/** 作业中但已暂停：作业单保留、计时冻结、停止上报，可继续作业 */
+const isPaused = computed(() => !!order.value && order.value.status === 1 && order.value.paused === true)
 const liveOrderId = computed(() => {
   const current = order.value
-  return pageVisible.value && !app.mockEnabled && !ending.value &&
+  return pageVisible.value && !app.mockEnabled && !ending.value && !isPaused.value &&
     current?.status === 1 && current.trajectoryInfoId.startsWith('WO-')
     ? current.trajectoryInfoId
     : null
@@ -54,6 +57,7 @@ const liveArea = computed<number | null>(() => {
   return area && area > 0 ? area : null
 })
 const receptionStatus = computed(() => {
+  if (isPaused.value) return '已暂停'
   // 真实模式：手机端自己就是定位源，状态看上报结果而不是「等终端」
   if (!app.mockEnabled) {
     if (liveReporter.lastError) return liveReporter.lastError
@@ -72,6 +76,7 @@ const receptionStatus = computed(() => {
 
 // 定位状态：只写来源口径，不再混上报点数
 function gpsStatusText(): string {
+  if (isPaused.value) return '作业已暂停'
   if (getLiveSource() === 'route') return '按地块作业路径'
   return app.gpsLabel
 }
@@ -104,10 +109,17 @@ const currentPlot = computed<Plot | null>(() => {
 
 const elapsedSeconds = computed(() => {
   if (!order.value) return 0
+  const startMs = parseTime(order.value.startTime)
+  const pausedMs = (order.value.pausedSeconds || 0) * 1000
   if (order.value.status === 1) {
-    return Math.max(0, (nowTs.value - parseTime(order.value.startTime)) / 1000)
+    // 暂停中：计时冻结在暂停开始时刻；已暂停时长不计入本次作业
+    if (order.value.paused) {
+      const pauseAt = order.value.pausedAt ? parseTime(order.value.pausedAt) : nowTs.value
+      return Math.max(0, (pauseAt - startMs - pausedMs) / 1000)
+    }
+    return Math.max(0, (nowTs.value - startMs - pausedMs) / 1000)
   }
-  return Math.max(0, (parseTime(order.value.endTime || '') - parseTime(order.value.startTime)) / 1000)
+  return Math.max(0, (parseTime(order.value.endTime || '') - startMs - pausedMs) / 1000)
 })
 
 const executedPoints = computed<TrackPoint[]>(() => {
@@ -266,6 +278,49 @@ async function syncTrajectory() {
   }
 }
 
+/** 暂停作业：作业单保留（不结束、不核算），停止计时与实时上报，之后可继续累加同一张单 */
+async function pauseWork() {
+  if (!order.value || order.value.status !== 1 || isPaused.value || pausing.value || ending.value) return
+  const ok = await confirmAction({
+    title: '确认暂停本次作业？',
+    content: `地块：${order.value.plotName}\n已作业：${formatDuration(elapsedSeconds.value)}\n已上报轨迹点：${pointCount.value} 个\n\n暂停后不再上报轨迹点，作业单保留，可随时继续作业；暂停期间不计入作业时长。`,
+    confirmText: '暂停作业'
+  })
+  if (!ok) return
+  pausing.value = true
+  showLoading('暂停中')
+  try {
+    await store.pause(order.value.trajectoryInfoId)
+    // 暂停后停止实时上报（作业单仍保留，继续作业时会从断点续跑）
+    stopLiveSession()
+    hideLoading()
+    toast('已暂停，可稍后继续作业')
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '暂停失败'))
+  } finally {
+    pausing.value = false
+  }
+}
+
+/** 继续作业：扣减暂停时长后恢复计时与实时上报，继续累加同一张作业单 */
+async function resumeWork() {
+  if (!order.value || !isPaused.value || pausing.value || ending.value) return
+  pausing.value = true
+  showLoading('继续作业中')
+  try {
+    await store.resume(order.value.trajectoryInfoId)
+    await ensureLiveReporting()
+    hideLoading()
+    toast('已继续作业')
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '继续作业失败'))
+  } finally {
+    pausing.value = false
+  }
+}
+
 async function endWork() {
   if (!order.value || order.value.status !== 1) return
   const ok = await confirmAction({
@@ -361,12 +416,12 @@ function openResultDetail() {
     <template v-else>
       <view class="work-hero" style="margin-top: 28rpx">
         <view class="row-between">
-          <view class="work-flag" :class="{ 'work-flag--warn': paused, 'work-flag--off': !app.online }">
+          <view class="work-flag" :class="{ 'work-flag--warn': paused || isPaused, 'work-flag--off': !app.online }">
             <view
               class="sync-dot"
               style="width: 12rpx; height: 12rpx; box-shadow: none; background: currentColor"
             />
-            <text>{{ paused ? '待核算' : app.online ? '作业中' : '网络离线' }}</text>
+            <text>{{ paused ? '待核算' : isPaused ? '已暂停' : app.online ? '作业中' : '网络离线' }}</text>
           </view>
           <text class="tiny" style="color: rgba(255, 255, 255, 0.55)">
             {{ order.trajectoryInfoId }}
@@ -382,7 +437,7 @@ function openResultDetail() {
 
         <view class="work-timer">
           {{ formatDuration(elapsedSeconds) }}
-          <text>本次作业</text>
+          <text>{{ isPaused ? '已暂停 · 不计时' : '本次作业' }}</text>
         </view>
 
         <view class="work-metrics">
@@ -430,7 +485,7 @@ function openResultDetail() {
           </view>
         </view>
         <view class="tiny muted" style="text-align: center; margin-top: 12rpx">
-          {{ app.mockEnabled ? '演示轨迹' : liveError || (paused ? '完工后等待平台核算面积' : '每 3 秒读取终端已上报的轨迹') }}
+          {{ app.mockEnabled ? '演示轨迹' : liveError || (paused ? '完工后等待平台核算面积' : isPaused ? '作业已暂停，继续作业后恢复轨迹上报' : '每 3 秒读取终端已上报的轨迹') }}
         </view>
       </view>
 
@@ -447,13 +502,15 @@ function openResultDetail() {
           </view>
           <view class="info-row">
             <text>{{ app.mockEnabled ? '数据上传' : '轨迹接收' }}</text>
-            <text :style="{ color: liveReporter.pendingPoints || order.pendingPoints ? '#b8730a' : '#16794a' }">
+            <text :style="{ color: isPaused || liveReporter.pendingPoints || order.pendingPoints ? '#b8730a' : '#16794a' }">
               {{
                 app.mockEnabled
                   ? order.pendingPoints
                     ? `${order.pendingPoints} 条待上传`
                     : '已同步'
-                  : `本机已推 ${Math.max(liveReporter.acceptedPoints, pointCount)} 点 · ${liveReporter.pendingPoints} 点待传`
+                  : isPaused
+                    ? `已暂停 · 已推 ${Math.max(liveReporter.acceptedPoints, pointCount)} 点`
+                    : `本机已推 ${Math.max(liveReporter.acceptedPoints, pointCount)} 点 · ${liveReporter.pendingPoints} 点待传`
               }}
             </text>
           </view>
@@ -507,6 +564,16 @@ function openResultDetail() {
           </view>
         </view>
         <view
+          v-if="order.status === 1 && !app.mockEnabled"
+          class="btn btn--block"
+          :class="{ 'btn--primary': isPaused, 'btn--ghost': !isPaused, 'dock-btn--disabled': pausing || ending }"
+          style="margin-bottom: 16rpx"
+          @tap="isPaused ? resumeWork() : pauseWork()"
+        >
+          <SfIcon :name="isPaused ? 'play' : 'pause'" :size="34" :color="isPaused ? '#ffffff' : '#0e3b2e'" />
+          <text>{{ isPaused ? '继续作业' : '暂停作业' }}</text>
+        </view>
+        <view
           class="btn btn--danger btn--block"
           :class="{ 'dock-btn--disabled': order.status !== 1 || ending }"
           @tap="endWork"
@@ -515,7 +582,7 @@ function openResultDetail() {
           <text>结束本次作业</text>
         </view>
         <view class="tiny muted" style="text-align: center; margin-top: 16rpx">
-          结束后由平台核算面积，需二次确认，也可点底部红色按钮
+          暂停不会结束本单，可跨天继续作业；结束后才由平台核算面积
         </view>
       </view>
     </template>

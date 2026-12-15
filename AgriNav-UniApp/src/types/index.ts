@@ -91,6 +91,12 @@ export interface WorkOrder {
   totalPoints: number
   pendingPoints: number
   trajectory: Array<{ latitude: number; longitude: number; timestamp: number }>
+  /** 是否暂停中：暂停期间不上报轨迹点、不计入作业时长，可继续作业累加同一张单 */
+  paused?: boolean
+  /** 当前暂停开始时间（仅 paused=true 时有效） */
+  pausedAt?: string
+  /** 已累计暂停秒数（不含当前暂停段） */
+  pausedSeconds?: number
   receiptNo?: string
   unitPrice?: number
   amount?: number

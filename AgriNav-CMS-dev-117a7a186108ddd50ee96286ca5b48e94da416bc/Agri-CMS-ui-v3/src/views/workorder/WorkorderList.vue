@@ -710,6 +710,7 @@ function webStatus(w) {
     if (r.status === 1) return '初核通过'
     if (r.status === 0) return '待初核'
   }
+  if (w.paused) return '已暂停'
   if (hasArchivedWorkorder(w)) return '已核算'
   if (w.status) return w.status
   return '待核算'
