@@ -5,6 +5,7 @@
     <template v-else>
     <PageHeader title="权限与审计" desc="用户、角色与操作审计">
       <template #actions>
+        <el-button @click="goAgentMonitor">Agent 运行监控</el-button>
         <el-button :icon="Refresh" :loading="currentLoading" @click="reloadCurrent">刷新</el-button>
       </template>
     </PageHeader>
@@ -311,11 +312,6 @@
         <DeptPanel v-if="loaded.dept" ref="deptPanelRef" />
       </el-tab-pane>
 
-      <!-- ==================== 岗位管理（只读，S14.11C） ==================== -->
-      <el-tab-pane label="岗位管理" name="post">
-        <!-- 首次进入该页签才挂载，避免在其它页签时也发起岗位请求 -->
-        <PostPanel v-if="loaded.post" ref="postPanelRef" />
-      </el-tab-pane>
 
       <!-- ==================== 个人中心（只读，S14.11E） ==================== -->
       <el-tab-pane label="个人中心" name="profile">
@@ -329,11 +325,6 @@
         <NoticePanel v-if="loaded.notice" ref="noticePanelRef" />
       </el-tab-pane>
 
-      <!-- ==================== 系统字典（/system/dict，只读，S14.11A） ==================== -->
-      <el-tab-pane label="系统字典" name="sysdict">
-        <!-- 首次进入该页签才挂载，避免在其它页签时也发起字典请求 -->
-        <SystemDictPanel v-if="loaded.sysdict" ref="sysDictPanelRef" />
-      </el-tab-pane>
 
       <!-- ==================== 业务字典（field 模块：作物 / 作业项） ==================== -->
       <el-tab-pane label="业务字典" name="dict">
@@ -341,22 +332,8 @@
         <BusinessDictPanel v-if="loaded.dict" ref="dictPanelRef" />
       </el-tab-pane>
 
-      <!-- ==================== 参数配置（S14.16A，只读） ==================== -->
-      <el-tab-pane label="参数配置" name="config">
-        <!-- 首次进入该页签才挂载，避免在其它页签时也发起参数请求 -->
-        <SystemConfigPanel v-if="loaded.config" ref="configPanelRef" />
-      </el-tab-pane>
 
-      <el-tab-pane label="在线用户" name="online">
-        <!-- S14.21B：只读面板，GET /monitor/online/list（权限 monitor:online:list），无强退写操作 -->
-        <OnlineUsersPanel v-if="loaded.online" ref="onlinePanelRef" />
-      </el-tab-pane>
 
-      <el-tab-pane label="服务器监控" name="server">
-        <!-- S14.50B：只读面板，GET /monitor/server + /monitor/cache + getNames（权限 monitor:server:list / monitor:cache:list），
-             无缓存键/值浏览、无清理写操作；仅超管可见（页签门禁 + 后端权限双重）。 -->
-        <ServerMonitorPanel v-if="loaded.server" ref="serverPanelRef" />
-      </el-tab-pane>
 
       <!-- ==================== 登录日志 ==================== -->
       <el-tab-pane label="登录日志" name="login">
@@ -563,78 +540,6 @@
         </template>
       </el-tab-pane>
 
-      <!-- ==================== Agent 调用日志 ==================== -->
-      <el-tab-pane label="Agent 调用日志" name="agent">
-        <div class="filter-bar">
-          <el-input v-model="agentFilters.userName" placeholder="用户账号" clearable style="width: 150px"
-            :prefix-icon="Search" @keyup.enter="apply('agent')" />
-          <el-input v-model="agentFilters.intent" placeholder="意图" clearable style="width: 130px"
-            @keyup.enter="apply('agent')" />
-          <el-select v-model="agentFilters.status" style="width: 140px" @change="apply('agent')">
-            <el-option label="全部状态" value="" />
-            <el-option label="已回复" value="REPLY" />
-            <el-option label="待确认" value="NEED_CONFIRM" />
-            <el-option label="待补充参数" value="NEED_PARAMS" />
-            <el-option label="失败" value="FAILED" />
-          </el-select>
-          <el-select v-model="agentFilters.side" style="width: 120px" @change="apply('agent')">
-            <el-option label="全部端" value="" />
-            <el-option label="农机端" value="ag" />
-            <el-option label="管理端" value="ma" />
-          </el-select>
-          <el-date-picker v-model="agentFilters.dateRange" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss"
-            start-placeholder="开始时间" end-placeholder="结束时间" style="width: 330px" />
-          <el-button type="primary" @click="apply('agent')">查询</el-button>
-          <el-button @click="resetAgent">重置</el-button>
-        </div>
-
-        <div v-if="state.agent.error" class="state-block">
-          <el-alert :type="alertType(state.agent.error)" :closable="false" show-icon :title="state.agent.error.message" />
-          <el-button v-if="state.agent.error.kind !== 'forbidden'" size="small" @click="loadAgent">重新加载</el-button>
-        </div>
-        <PanelCard v-else flush>
-          <div v-loading="state.agent.loading">
-            <el-table v-if="state.agent.list.length" :data="state.agent.list" size="small" style="width: 100%">
-              <el-table-column label="时间" min-width="140">
-                <template #default="{ row }"><span class="mono">{{ row.createTime || '—' }}</span></template>
-              </el-table-column>
-              <el-table-column prop="user" label="用户" min-width="100" />
-              <el-table-column label="端" width="86" align="center">
-                <template #default="{ row }">{{ sideText(row.side) }}</template>
-              </el-table-column>
-              <el-table-column prop="intent" label="意图" min-width="110">
-                <template #default="{ row }">{{ row.intent || '—' }}</template>
-              </el-table-column>
-              <el-table-column prop="question" label="用户问题" min-width="200" show-overflow-tooltip />
-              <el-table-column label="工具" min-width="120">
-                <template #default="{ row }">{{ row.toolName || '—' }}</template>
-              </el-table-column>
-              <el-table-column label="状态" width="110" align="center">
-                <template #default="{ row }"><StatusTag :status="row.statusLabel" /></template>
-              </el-table-column>
-              <el-table-column label="耗时" width="90" align="right">
-                <template #default="{ row }"><span class="mono">{{ msText(row.costMs) }}</span></template>
-              </el-table-column>
-              <el-table-column label="回执号" min-width="120">
-                <template #default="{ row }"><span class="mono">{{ row.receiptNo || '—' }}</span></template>
-              </el-table-column>
-              <el-table-column prop="reply" label="回复" min-width="200" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.reply || '—' }}</template>
-              </el-table-column>
-              <el-table-column prop="error" label="错误信息" min-width="180" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.error || '—' }}</template>
-              </el-table-column>
-            </el-table>
-            <el-empty v-else-if="!state.agent.loading" description="暂无数据" />
-          </div>
-          <div v-if="state.agent.total !== null" class="panel-pager">
-            <el-pagination v-model:current-page="state.agent.page" v-model:page-size="state.agent.size"
-              :page-sizes="[10, 20, 50]" :total="state.agent.total"
-              layout="total, sizes, prev, pager, next" size="small"
-              @current-change="loadAgent" @size-change="onSize('agent')" />
-          </div>
-        </PanelCard>
-      </el-tab-pane>
     </el-tabs>
 
     <el-drawer v-model="operDetailOpen" size="420px" title="操作日志详情">
@@ -681,9 +586,10 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { isAdminUser } from '@/stores/permission'
+import { useRouter } from 'vue-router'
 import {
   listSysUsers, listSysRoles, listLoginLogs, listOperationLogs,
-  getPermissionAuditSnapshot, listAgentAuditLogs,
+  getPermissionAuditSnapshot,
   getSysUserDetail, listSysUserDeptTree, classifyApiError,
   getSysRoleDetail, listRoleAllocatedUsers
 } from '@/services/api'
@@ -695,14 +601,9 @@ import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import BusinessDictPanel from '@/views/system/BusinessDictPanel.vue'
-import SystemDictPanel from '@/views/system/SystemDictPanel.vue'
-import SystemConfigPanel from '@/views/system/SystemConfigPanel.vue'
 import DeptPanel from '@/views/system/DeptPanel.vue'
-import PostPanel from '@/views/system/PostPanel.vue'
 import NoticePanel from '@/views/system/NoticePanel.vue'
 import ProfilePanel from '@/views/system/ProfilePanel.vue'
-import OnlineUsersPanel from '@/views/system/OnlineUsersPanel.vue'
-import ServerMonitorPanel from '@/views/system/ServerMonitorPanel.vue'
 
 const BUSINESS_TYPES = [
   { value: 0, label: '其他' },
@@ -717,6 +618,7 @@ const BUSINESS_TYPES = [
   { value: 9, label: '清空数据' }
 ]
 
+const router = useRouter()
 const tab = ref('users')
 const isAdmin = computed(() => isAdminUser())
 
@@ -726,7 +628,6 @@ const state = reactive({
   roles: listState(),
   login: listState(),
   oper: listState(),
-  agent: listState(),
   audit: { loading: false, error: null, snapshot: null }
 })
 
@@ -887,7 +788,6 @@ async function submitUserEdit() {
 const roleFilters = reactive({ roleName: '', roleKey: '', status: '' })
 const loginFilters = reactive({ userName: '', ipaddr: '', status: '', dateRange: [] })
 const operFilters = reactive({ title: '', operName: '', businessType: '', status: '', dateRange: [] })
-const agentFilters = reactive({ userName: '', intent: '', status: '', side: '', dateRange: [] })
 
 const operDetailOpen = ref(false)
 const operDetail = ref(null)
@@ -975,10 +875,6 @@ function numText(value) {
 function msText(value) {
   return value === null || value === undefined || value === '' ? '—' : `${value} ms`
 }
-function sideText(side) {
-  return { ag: '农机端', ma: '管理端' }[side] || side || '—'
-}
-
 /** 筛选条件统一转查询参：只带后端契约字段，日期区间转为 beginTime/endTime。 */
 function queryOf(filters, st) {
   const { dateRange, ...rest } = filters
@@ -1018,7 +914,6 @@ function loadUsers() { return runList('users', () => listSysUsers(queryOf(userFi
 function loadRoles() { return runList('roles', () => listSysRoles(queryOf(roleFilters, state.roles))) }
 function loadLogin() { return runList('login', () => listLoginLogs(queryOf(loginFilters, state.login))) }
 function loadOper() { return runList('oper', () => listOperationLogs(queryOf(operFilters, state.oper))) }
-function loadAgent() { return runList('agent', () => listAgentAuditLogs(queryOf(agentFilters, state.agent))) }
 
 async function loadAudit() {
   const st = state.audit
@@ -1153,36 +1048,29 @@ async function savePerm() {
   }
 }
 
+function goAgentMonitor() {
+  router.push('/agent/monitor')
+}
+
 /* ---------------- 按需加载 ---------------- */
 const dictPanelRef = ref(null)
-const sysDictPanelRef = ref(null)
-const configPanelRef = ref(null)
 const deptPanelRef = ref(null)
-const postPanelRef = ref(null)
 const noticePanelRef = ref(null)
 const profilePanelRef = ref(null)
-const onlinePanelRef = ref(null)
-const serverPanelRef = ref(null)
 const loaders = {
   users: loadUsers,
   roles: loadRoles,
   login: loadLogin,
   oper: loadOper,
   audit: loadAudit,
-  agent: loadAgent,
-  // 部门、岗位、公告、个人中心、系统字典、业务字典与参数配置由子面板自身在挂载时加载，这里保持占位，避免 ensure 调用空函数报错。
+  // 部门、公告、个人中心与业务字典由子面板自身在挂载时加载，这里保持占位，避免 ensure 调用空函数报错。
   dept: () => {},
-  post: () => {},
   notice: () => {},
   profile: () => {},
-  sysdict: () => {},
   dict: () => {},
-  config: () => {},
-  online: () => {},
-  // S14.50B：服务器监控由 ServerMonitorPanel 自身在挂载时加载，这里保持占位
   server: () => {}
 }
-const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false, dept: false, post: false, notice: false, profile: false, sysdict: false, dict: false, config: false, online: false, server: false })
+const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, dept: false, notice: false, profile: false, dict: false })
 
 function ensure(key) {
   if (!isAdminUser() || loaded[key]) return
@@ -1218,10 +1106,6 @@ function resetOper() {
   Object.assign(operFilters, { title: '', operName: '', businessType: '', status: '', dateRange: [] })
   apply('oper')
 }
-function resetAgent() {
-  Object.assign(agentFilters, { userName: '', intent: '', status: '', side: '', dateRange: [] })
-  apply('agent')
-}
 
 /* ---------------- 顶部刷新 ---------------- */
 const currentLoading = computed(() => {
@@ -1234,10 +1118,6 @@ function reloadCurrent() {
     deptPanelRef.value?.reloadAll?.()
     return
   }
-  if (tab.value === 'post') {
-    postPanelRef.value?.reloadAll?.()
-    return
-  }
   if (tab.value === 'notice') {
     noticePanelRef.value?.reloadAll?.()
     return
@@ -1246,20 +1126,8 @@ function reloadCurrent() {
     profilePanelRef.value?.reloadAll?.()
     return
   }
-  if (tab.value === 'sysdict') {
-    sysDictPanelRef.value?.reloadAll?.()
-    return
-  }
   if (tab.value === 'dict') {
     dictPanelRef.value?.reloadAll?.()
-    return
-  }
-  if (tab.value === 'config') {
-    configPanelRef.value?.reloadAll?.()
-    return
-  }
-  if (tab.value === 'server') {
-    serverPanelRef.value?.reloadAll?.()
     return
   }
   loaders[tab.value]()
