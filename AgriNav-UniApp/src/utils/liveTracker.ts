@@ -35,8 +35,8 @@ const SAMPLE_INTERVAL_MS = 5000
 const FLUSH_SIZE = 1
 /** 单次最多上报点数，与后端 MAX_REPORT_POINTS 对齐 */
 const MAX_BATCH = 100
-/** 本地队列上限 */
-const MAX_QUEUE = 300
+/** 本地队列上限（允许后台切换后一次补齐较长时间的路线点） */
+const MAX_QUEUE = 2000
 /** 路线模式的默认行进速度（米/秒）：18 km/h，仍压在 20 km/h 超速阈值下，演示时看得出机车在走 */
 const ROUTE_SPEED_MPS = 5
 
@@ -52,8 +52,9 @@ let route: LatLngPoint[] = []
 let routeCursor = 0
 /** 上一个路线采样点的时间戳，用于后台节流后补点 */
 let lastStamp = 0
-/** 单次最多补多少点（后台标签最多压到 1 分钟一次，12 点足够覆盖） */
-const MAX_CATCHUP_STEPS = 12
+/** 单次最多补多少点：浏览器后台标签会被节流（甚至暂停），切回时按实际间隔补齐，
+    2 小时以内都能补全（1440 = 2h / 5s）；超过 2 小时的部分不再补，避免一次灌入过多历史点。 */
+const MAX_CATCHUP_STEPS = 1440
 /**
  * 上一次推出去的坐标与单号。
  * H5 端页面来回切换会重建上报器，如果每次都从路径第一个点重新出发，
@@ -167,16 +168,20 @@ function sampleOnce() {
 async function flush() {
   if (flushing || !liveReporter.orderId || !queue.length) return
   flushing = true
-  const batch = queue.slice(0, MAX_BATCH)
   try {
-    const result = await reportLivePoints(liveReporter.orderId, batch)
-    // 只删除本次真正提交的那批点，期间新采的点保留
-    queue = queue.slice(batch.length)
-    liveReporter.pendingPoints = queue.length
-    liveReporter.acceptedPoints += Number(result?.accepted ?? 0)
-    liveReporter.outOfPlotPoints += Number(result?.outOfPlot ?? 0)
-    liveReporter.lastError = ''
-    liveReporter.lastSentAt = Date.now()
+    // 一次把队列发完：后台补点后可能有几百个点，单次只能发 100 个，
+    // 只发一批会让页面长时间显示「待上传」且结束作业时容易漏点。
+    while (liveReporter.orderId && queue.length) {
+      const batch = queue.slice(0, MAX_BATCH)
+      const result = await reportLivePoints(liveReporter.orderId, batch)
+      // 只删除本次真正提交的那批点，期间新采的点保留
+      queue = queue.slice(batch.length)
+      liveReporter.pendingPoints = queue.length
+      liveReporter.acceptedPoints += Number(result?.accepted ?? 0)
+      liveReporter.outOfPlotPoints += Number(result?.outOfPlot ?? 0)
+      liveReporter.lastError = ''
+      liveReporter.lastSentAt = Date.now()
+    }
   } catch (error: any) {
     liveReporter.lastError = error?.message || '上报失败'
   } finally {
