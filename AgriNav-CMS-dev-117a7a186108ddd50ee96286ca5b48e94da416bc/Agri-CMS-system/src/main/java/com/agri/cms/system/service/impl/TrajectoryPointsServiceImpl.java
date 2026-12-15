@@ -468,6 +468,15 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         }
         if (info.getPhoneNumber() != null) {
             trajectory.setPhoneNumber(info.getPhoneNumber());
+            // 作业单详情展示农机手称谓：按手机号反查系统用户昵称（查不到保持为空，页面显示 —）
+            try {
+                SysUser operator = userService.selectUserByUserName(info.getPhoneNumber());
+                if (operator != null && StringUtils.isNotBlank(operator.getNickName())) {
+                    trajectory.setOperatorName(operator.getNickName());
+                }
+            } catch (Exception ignored) {
+                // 反查失败不影响轨迹数据返回
+            }
         }
         if (info.getFarmWorkId() != null) {
             trajectory.setFarmWorkId(info.getFarmWorkId());
