@@ -238,9 +238,13 @@ public class SysRoleServiceImpl implements ISysRoleService {
     public int updateRole(SysRole role) {
         // 修改角色信息
         roleMapper.updateRole(role);
-        // 删除角色与菜单关联
-        roleMenuMapper.deleteRoleMenuByRoleId(role.getRoleId());
-        return insertRoleMenu(role);
+        // 仅当显式传入 menuIds 时才重建角色-菜单关联；
+        // 仅编辑角色基础信息（menuIds 为 null）时保留原有菜单权限，避免误清空。
+        if (role.getMenuIds() != null) {
+            roleMenuMapper.deleteRoleMenuByRoleId(role.getRoleId());
+            return insertRoleMenu(role);
+        }
+        return 1;
     }
 
     /**
@@ -278,6 +282,9 @@ public class SysRoleServiceImpl implements ISysRoleService {
      */
     public int insertRoleMenu(SysRole role) {
         int rows = 1;
+        if (role.getMenuIds() == null) {
+            return rows;
+        }
         // 新增用户与角色管理
         List<SysRoleMenu> list = new ArrayList<SysRoleMenu>();
         for (Long menuId : role.getMenuIds()) {

@@ -1179,7 +1179,6 @@ const roleForm = reactive({
   saving: false,
   error: null,
   base: null,
-  menuIds: [],
   form: { roleId: '', roleName: '', roleKey: '', roleSort: 1, dataScope: '1', status: '0', remark: '' }
 })
 const roleFormRules = {
@@ -1201,7 +1200,6 @@ function emptyRoleForm() {
 function openRoleCreate() {
   roleForm.mode = 'create'
   roleForm.base = null
-  roleForm.menuIds = []
   roleForm.error = null
   roleForm.saving = false
   roleForm.form = emptyRoleForm()
@@ -1211,12 +1209,10 @@ function openRoleCreate() {
 async function openRoleEdit(row) {
   if (!row?.id) return
   try {
-    const [roleRes, treeRes] = await Promise.all([getRole(row.id), roleMenuTreeselect(row.id)])
+    const roleRes = await getRole(row.id)
     const role = roleRes?.data || {}
     roleForm.mode = 'edit'
     roleForm.base = role
-    // 更新角色会按 menuIds 重建角色-菜单关联；这里带上原权限，避免编辑基础信息时丢权限
-    roleForm.menuIds = Array.isArray(treeRes?.checkedKeys) ? treeRes.checkedKeys.map(Number) : []
     roleForm.error = null
     roleForm.saving = false
     roleForm.form = {
@@ -1260,7 +1256,8 @@ async function submitRoleForm() {
         ...(roleForm.base || {}),
         ...payload,
         roleId: roleForm.form.roleId,
-        menuIds: roleForm.menuIds
+        // menuIds 传 null：仅更新基础信息，后端保留原有菜单权限
+        menuIds: null
       })
       ElMessage.success('角色已保存')
     }
