@@ -613,6 +613,8 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
      * 没有机手手机号或没有作业单时保持 null，页面显示「暂无数据」，不编造。
      */
     private void fillWorkStats(AgriculturalMachineryVO vo, String phoneNumber) {
+        // 作业状态只有两种：有进行中作业单=作业中，其余一律=闲置（无联系电话/无作业单也归为闲置）
+        vo.setWorkStatus("闲置");
         if (phoneNumber == null || phoneNumber.isBlank()) {
             return;
         }

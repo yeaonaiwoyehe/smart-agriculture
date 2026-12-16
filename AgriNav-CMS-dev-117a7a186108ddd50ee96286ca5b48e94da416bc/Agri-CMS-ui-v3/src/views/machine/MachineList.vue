@@ -126,13 +126,12 @@
             </el-table-column>
             <el-table-column label="作业状态" width="92">
               <template #header>
-                <el-tooltip content="按农机联系电话关联作业单：有进行中作业单=作业中；仅有已结束作业单=闲置；无作业单=暂无数据" placement="top">
+                <el-tooltip content="按农机联系电话关联作业单：有进行中作业单=作业中；其余一律=闲置" placement="top">
                   <span>作业状态</span>
                 </el-tooltip>
               </template>
               <template #default="{ row }">
-                <StatusTag v-if="row.workStatus" :status="row.workStatus" />
-                <span v-else class="tag violet">暂无数据</span>
+                <StatusTag :status="row.workStatus || '闲置'" />
               </template>
             </el-table-column>
             <el-table-column label="操作" width="232" fixed="right">
@@ -230,8 +229,7 @@
             <div class="detail-sub">{{ detail.address || '地址未填写' }}</div>
           </div>
           <StatusTag :status="detail.available ? '已上架' : '已下架'" />
-          <StatusTag v-if="detail.workStatus" :status="detail.workStatus" />
-          <span v-else class="tag violet">暂无数据</span>
+          <StatusTag :status="detail.workStatus || '闲置'" />
         </div>
 
         <div class="detail-grid">
