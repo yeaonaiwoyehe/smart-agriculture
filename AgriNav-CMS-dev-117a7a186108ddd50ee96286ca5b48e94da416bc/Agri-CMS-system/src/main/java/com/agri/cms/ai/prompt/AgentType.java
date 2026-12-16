@@ -28,14 +28,14 @@ public enum AgentType {
     AG_05("AG-05", "常见问题", "ag", "prompts/ag/ag-05-faq.txt",
             "query_faq,get_current_time"),
 
-    MA_01("MA-01", "调度建议", "ma", "prompts/ma/ma-01-dispatch.txt",
-            "query_today_tasks,query_operator_tasks,get_dispatch_suggestion,query_my_work_orders,get_current_time"),
+      MA_01("MA-01", "调度建议", "ma", "prompts/ma/ma-01-dispatch.txt",
+              "query_today_tasks,query_operator_tasks,get_dispatch_suggestion,query_my_work_orders,query_unfinished_works,get_current_time"),
     MA_02("MA-02", "异常研判", "ma", "prompts/ma/ma-02-insight.txt",
             "analyze_anomaly,check_out_of_bound,query_my_alerts,query_alert_detail,query_operator_tasks,get_current_time"),
     MA_03("MA-03", "制度口径问答", "ma", "prompts/ma/ma-03-policy.txt",
             "query_faq,get_current_time"),
-    MA_04("MA-04", "数据分析", "ma", "prompts/ma/ma-04-analysis.txt",
-            "query_settlement,query_work_order_billing,query_pricing_rule,query_today_tasks,query_operator_tasks,get_current_time"),
+      MA_04("MA-04", "数据分析", "ma", "prompts/ma/ma-04-analysis.txt",
+              "query_settlement,query_work_order_billing,query_pricing_rule,query_today_tasks,query_operator_tasks,query_unfinished_works,get_current_time"),
     /** 综合运营：不限制工具集合（留空表示全部可用，仍受角色权限与端约束） */
     MA_05("MA-05", "综合运营", "ma", "prompts/ma/ma-05-operation.txt", "");
 

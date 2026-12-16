@@ -3,6 +3,7 @@ package com.agri.cms.ai.routing;
 import com.agri.cms.ai.agent.TaskCard;
 import com.agri.cms.ai.agent.TaskQueryResult;
 import com.agri.cms.ai.agent.TaskQueryService;
+import com.agri.cms.ai.agent.UnfinishedWorksService;
 import com.agri.cms.ai.agent.WorkOrderService;
 import com.agri.cms.ai.client.LlmClient;
 import com.agri.cms.ai.conversation.AgentConversation;
@@ -58,6 +59,7 @@ public class QuestionRoutingService {
     private final ConversationService conversationService;
     private final TaskQueryService taskQueryService;
     private final WorkOrderService workOrderService;
+    private final UnfinishedWorksService unfinishedWorksService;
     private final AiScopeGuard scopeGuard;
     private final ScopeClassifier scopeClassifier;
     private final PromptTemplateManager promptTemplateManager;
@@ -69,6 +71,7 @@ public class QuestionRoutingService {
                                   ConversationService conversationService,
                                   TaskQueryService taskQueryService,
                                   WorkOrderService workOrderService,
+                                  UnfinishedWorksService unfinishedWorksService,
                                   AiScopeGuard scopeGuard,
                                   ScopeClassifier scopeClassifier,
                                   PromptTemplateManager promptTemplateManager) {
@@ -79,6 +82,7 @@ public class QuestionRoutingService {
         this.conversationService = conversationService;
         this.taskQueryService = taskQueryService;
         this.workOrderService = workOrderService;
+        this.unfinishedWorksService = unfinishedWorksService;
         this.scopeGuard = scopeGuard;
         this.scopeClassifier = scopeClassifier;
         this.promptTemplateManager = promptTemplateManager;
@@ -260,6 +264,11 @@ public class QuestionRoutingService {
     private static final Pattern WIDTH_M = Pattern.compile("(\\d(?:\\.\\d)?)\\s*(?:米|m)(?![m])");
     private static final Pattern WIDTH_KEYWORD = Pattern.compile("幅宽\\s*(?:调到|设为|改成|为|是)?\\s*(\\d{2,3})");
 
+    /** 管理端全局待办类问题（不是「我的作业单」）。 */
+    private static final Pattern UNFINISHED_WORKS_QUESTION = Pattern.compile(
+            "(未干完|没干完|未完成|没完成|没做完|未结束|进行中|待作业|待处理|还没干|还没做).{0,12}(作业|任务|活)"
+                    + "|(作业|任务|活).{0,10}(未干完|没干完|未完成|没完成|没做完|进行中|还没干|还没做)");
+
     /**
      * 业务数据问答：对「开始作业」做确定性处理，其余交给大模型工具调用。
      *
@@ -271,6 +280,17 @@ public class QuestionRoutingService {
     private RoutedAnswer handleBusinessData(IntentResult intent, String message,
                                             List<AgentConversationMessage> history,
                                             String agentPrompt) {
+        // 管理端「未干完的作业」必须查管理范围，不能落到只查本人的 query_my_work_orders。
+        // 命中时直接走确定性汇总，既保证超级管理员能看到全平台待办，也避免模型误选个人工具。
+        if (isUnfinishedWorksQuestion(message)) {
+            try {
+                String text = unfinishedWorksService.summarize();
+                return RoutedAnswer.fromTool(
+                        ToolConversation.reply(text).withTool("query_unfinished_works", "{}"));
+            } catch (Exception e) {
+                log.warn("管理端未完成作业汇总失败，回退模型工具调用：{}", e.getMessage());
+            }
+        }
         // 问单价时必须查真实单价规则，不能拿制度口径话术顶替具体数字
         if (intent.intent() == IntentType.QUERY_PRICING) {
             String hint = "用户询问作业单价：请调用 query_pricing_rule 工具查询当前有效单价，"
@@ -342,6 +362,31 @@ public class QuestionRoutingService {
         Matcher reported = REPORTED_AREA.matcher(message);
         BigDecimal area = reported.find() ? new BigDecimal(reported.group(1)) : null;
         return proposeWorkStart(card, workType, resolveWidthFromMessage(message), area);
+    }
+
+    /**
+     * 判断是否为管理端全局未完成作业查询：
+     * - 管理端 Web（非 App 端）；
+     * - 当前账号具备管理角色（admin/company_admin/team_leader/finance）；
+     * - 问题询问未干完/未完成/进行中的作业或任务，而不是「我的作业单」。
+     */
+    private boolean isUnfinishedWorksQuestion(String message) {
+        if (message == null || message.isBlank()) return false;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return false;
+        if (message.contains("我的") || message.contains("我名下") || message.contains("本人") || message.contains("自己")) {
+            return false;
+        }
+        if (!UNFINISHED_WORKS_QUESTION.matcher(message).find()) return false;
+        try {
+            Long uid = SecurityUtils.getUserId();
+            return SecurityUtils.isAdmin(uid)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader")
+                    || SecurityUtils.hasRole("finance");
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public RoutedAnswer prepareWorkStart(String farmWorkId, int widthCm, BigDecimal reportedArea) {

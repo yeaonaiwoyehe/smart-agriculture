@@ -1,6 +1,7 @@
 package com.agri.cms.ai.agent;
 
 import com.agri.cms.ai.tool.AgentTool;
+import com.agri.cms.ai.tool.AiSideContext;
 import com.agri.cms.ai.tool.ToolResult;
 import com.agri.cms.common.utils.SecurityUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -35,9 +36,11 @@ public class QueryMyWorkOrdersTool implements AgentTool {
         return "query_my_work_orders";
     }
 
-    @Override
-    public String description() {
-        return "查询我的作业单列表，包含单号、状态、地块、作业类型、起止时间和面积。当用户问我的作业、我有哪些作业单、作业记录时调用。";
+      @Override
+      public String description() {
+          return "查询当前登录用户本人名下的全部作业单，包含单号、状态、地块、作业类型、起止时间和面积。"
+                  + "仅用于用户问「我的作业单」「我做过哪些作业」等本人记录；"
+                  + "管理端全局待办（有哪些未干完的作业/进行中的作业）请调用 query_unfinished_works，不要用本工具。";
     }
 
     @Override
@@ -59,12 +62,15 @@ public class QueryMyWorkOrdersTool implements AgentTool {
     }
 
     @Override
-    public ToolResult execute(Map<String, Object> arguments) {
-        String userId = String.valueOf(SecurityUtils.getUserId());
-        List<WorkOrderCard> cards = workOrderService.listMyWorkOrders(userId);
-        if (cards.isEmpty()) {
-            return ToolResult.ok("您目前还没有作业单。可以对我说“开始作业”来创建一条作业单。");
-        }
+      public ToolResult execute(Map<String, Object> arguments) {
+          String userId = String.valueOf(SecurityUtils.getUserId());
+          List<WorkOrderCard> cards = workOrderService.listMyWorkOrders(userId);
+          if (cards.isEmpty()) {
+              if (isManagerView()) {
+                  return ToolResult.ok("您本人名下目前没有作业单。若您要查看全平台/本片区未干完的作业，请直接问「现在有哪些未干完的作业」。");
+              }
+              return ToolResult.ok("您目前还没有作业单。可以对我说“开始作业”来创建一条作业单。");
+          }
 
         StringBuilder sb = new StringBuilder();
         sb.append("您共有 ").append(cards.size()).append(" 条作业单：");
@@ -90,6 +96,22 @@ public class QueryMyWorkOrdersTool implements AgentTool {
                 sb.append("，面积：").append(c.area()).append(" 亩");
             }
         }
-        return ToolResult.ok(sb.toString());
-    }
-}
+          return ToolResult.ok(sb.toString());
+      }
+
+      /** 管理端 Web 的管理者视角：不把管理员当成需要自己开工的机手。 */
+      private boolean isManagerView() {
+          if (AiSideContext.APP.equals(AiSideContext.get())) {
+              return false;
+          }
+          try {
+              Long uid = SecurityUtils.getUserId();
+              return SecurityUtils.isAdmin(uid)
+                      || SecurityUtils.hasRole("admin")
+                      || SecurityUtils.hasRole("company_admin")
+                      || SecurityUtils.hasRole("team_leader");
+          } catch (Exception e) {
+              return false;
+          }
+      }
+  }
