@@ -76,4 +76,26 @@ public class TrajectoryLiveController extends BaseController {
                 || SecurityUtils.hasRole("team_leader");
         return success(liveService.monitor(loginUser.getUsername(), privileged));
     }
+
+    /**
+     * 手机实测（自由行走）开始：创建无边界演示地块 + 进行中作业单，手机浏览器即可上报真实 GPS。
+     * 仅管理端演示使用，不参与正式核算；结束后由 /walk/stop 清理。
+     */
+    @PostMapping("/walk/start")
+    @Operation(summary = "开始手机实测（自由行走演示）")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
+    public AjaxResult walkStart() {
+        LoginUser loginUser = getLoginUser();
+        Long deptId = loginUser.getUser() == null ? null : loginUser.getUser().getDeptId();
+        String nickName = loginUser.getUser() == null ? null : loginUser.getUser().getNickName();
+        return success(liveService.startPhoneWalk(loginUser.getUsername(), getUserId(), deptId, nickName));
+    }
+
+    /** 结束手机实测并清理演示地块、演示作业单与暂存定位点。 */
+    @PostMapping("/walk/stop")
+    @Operation(summary = "结束手机实测并清理演示数据")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
+    public AjaxResult walkStop() {
+        return success(liveService.stopPhoneWalk(getLoginUser().getUsername()));
+    }
 }

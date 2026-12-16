@@ -2125,6 +2125,57 @@ export async function getLiveTrack(trajectoryId) {
   }
 }
 
+/**
+ * 手机实测（自由行走）开始：POST /trajectory/live/walk/start
+ * 后端创建无边界演示地块 + 进行中作业单，用于手机浏览器真实 GPS 上报；仅管理端演示使用。
+ */
+export async function startPhoneWalk() {
+  const data = unwrapData(await remote.remoteTrajectoryWalkStart()) || {}
+  const trajectoryId = toStringId(data.trajectoryId)
+  if (!trajectoryId) throw new Error('开始实测失败：后端未返回实测作业单号')
+  return {
+    trajectoryId,
+    plotId: toStringId(data.plotId),
+    plotName: data.plotName || '【手机实测】自由行走',
+    width: num(data.width) || 200,
+    workType: String(data.workType || '4001'),
+    startedAt: data.startedAt || ''
+  }
+}
+
+/** 结束手机实测并清理演示数据：POST /trajectory/live/walk/stop */
+export async function stopPhoneWalk() {
+  const data = unwrapData(await remote.remoteTrajectoryWalkStop()) || {}
+  return {
+    orders: num(data.orders) || 0,
+    points: num(data.points) || 0,
+    plots: num(data.plots) || 0
+  }
+}
+
+/** 手机实测定位点上报：POST /trajectory/live/report（真实 GPS，WGS84） */
+export async function reportPhoneWalkPoints(trajectoryId, points = []) {
+  const id = toStringId(trajectoryId)
+  if (!id) throw new Error('上报失败：缺少实测作业单号')
+  const body = {
+    trajectoryId: id,
+    points: (Array.isArray(points) ? points : []).map((p) => ({
+      longitude: Number(p.longitude),
+      latitude: Number(p.latitude),
+      time: Number(p.time)
+    }))
+  }
+  const data = unwrapData(await remote.remoteTrajectoryLiveReport(body)) || {}
+  return {
+    received: num(data.received) || 0,
+    accepted: num(data.accepted) || 0,
+    rejected: num(data.rejected) || 0,
+    outOfPlot: num(data.outOfPlot) || 0,
+    boundaryVerified: data.boundaryVerified === true,
+    lastAcceptedTime: data.lastAcceptedTime || ''
+  }
+}
+
 const ANOMALY_LABELS = {
   GAP: '疑似漏采',
   ARCHIVE_GAP: '归档断点',
