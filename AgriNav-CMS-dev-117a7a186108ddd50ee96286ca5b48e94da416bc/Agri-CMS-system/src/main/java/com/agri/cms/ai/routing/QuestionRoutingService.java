@@ -426,10 +426,6 @@ public class QuestionRoutingService {
         if (message == null || message.isBlank()) return null;
         if (AiSideContext.APP.equals(AiSideContext.get())) return null;
         if (!CREATE_FARM_WORK_REQUEST.matcher(message).find()) return null;
-        // 询问“怎么创建/需要什么/流程步骤”时不做创建，交回正常问答
-        if (message.matches(".*(怎么|如何|流程|步骤|教程|需要什么|需要哪些|有哪些|什么条件|教我).*")) {
-            return null;
-        }
         boolean manager;
         try {
             Long uid = SecurityUtils.getUserId();
@@ -441,6 +437,15 @@ public class QuestionRoutingService {
             manager = false;
         }
         if (!manager) return null;
+        // 询问“怎么创建/需要什么/流程步骤”时不做创建，直接给可操作说明（避免被判越界/无法识别）
+        if (message.matches(".*(怎么|如何|流程|步骤|教程|需要什么|需要哪些|有哪些|什么条件|教我).*")) {
+            String help = "创建农活有两种方式：\n"
+                    + "1. 直接对我说，例如「帮我创建一个农活，叫玉米播种，200亩，12月30日截止，旋耕」；"
+                    + "不写参数时我按默认创建（地块优先河北师范大学、100 亩、收割、7 天后 18:00 截止）。\n"
+                    + "2. 到「农田作业管理」→ 新增，手工选择地块、作业类型、面积与截止时间。\n"
+                    + "注意：同一地块同一时间只能有一个未结束农活。";
+            return RoutedAnswer.fromTool(ToolConversation.reply(help).withTool("create_farm_work", "{}"));
+        }
         try {
             String text = aiFarmWorkCreateService.create(message, SecurityUtils.getUsername(), SecurityUtils.getUserId());
             return RoutedAnswer.fromTool(
