@@ -12,6 +12,7 @@ import com.agri.cms.system.domain.*;
 import com.agri.cms.system.domain.dto.AgriculturalMachineryDTO;
 import com.agri.cms.system.domain.vo.AgriculturalMachineryVO;
 import com.agri.cms.system.mapper.AgriculturalMachineryInfoMapper;
+import com.agri.cms.system.mapper.WorkDispatchMapper;
 import com.agri.cms.system.service.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +49,8 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     private AgriculturalMachineryInfoService agriculturalMachineryInfoService;
     @Autowired
     private AgriculturalMachineryInfoMapper agriculturalMachineryInfoMapper;
+    @Autowired
+    private WorkDispatchMapper workDispatchMapper;
     @Autowired
     private AgriculturalMachineryLocationService agriculturalMachineryLocationService;
     @Autowired
@@ -613,8 +616,16 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
      * 没有机手手机号或没有作业单时保持 null，页面显示「暂无数据」，不编造。
      */
     private void fillWorkStats(AgriculturalMachineryVO vo, String phoneNumber) {
-        // 作业状态只有两种：有进行中作业单=作业中，其余一律=闲置（无联系电话/无作业单也归为闲置）
+        // 作业状态只有两种：有进行中派单/进行中作业单=作业中，其余一律=闲置
         vo.setWorkStatus("闲置");
+        if (vo.getId() != null) {
+            Long openDispatches = workDispatchMapper.selectCount(new LambdaQueryWrapper<WorkDispatch>()
+                    .eq(WorkDispatch::getMachineId, vo.getId())
+                    .in(WorkDispatch::getStatus, List.of(WorkDispatch.STATUS_ACCEPTED, WorkDispatch.STATUS_DISPATCHED)));
+            if (openDispatches != null && openDispatches > 0) {
+                vo.setWorkStatus("作业中");
+            }
+        }
         if (phoneNumber == null || phoneNumber.isBlank()) {
             return;
         }
@@ -626,7 +637,9 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
                 return;
             }
             boolean working = orders.stream().anyMatch(o -> o.getStatus() != null && o.getStatus() == 0);
-            vo.setWorkStatus(working ? "作业中" : "闲置");
+            if (working) {
+                vo.setWorkStatus("作业中");
+            }
             java.math.BigDecimal total = java.math.BigDecimal.ZERO;
             java.math.BigDecimal today = java.math.BigDecimal.ZERO;
             double todayHours = 0;
