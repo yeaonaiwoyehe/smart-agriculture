@@ -183,11 +183,16 @@ public class QuestionRoutingService {
                 case BUSINESS_DATA -> handleBusinessData(intent, message, history, agentPrompt);
                 case KNOWLEDGE ->
                         RoutedAnswer.knowledge(knowledgeQaService.answer(message));
-                case CHITCHAT ->
-                        RoutedAnswer.chitchat(llmClient.chat(
-                                agentPrompt != null ? agentPrompt : CHITCHAT_SYSTEM_PROMPT, message, 0.3));
-                case UNKNOWN ->
-                        RoutedAnswer.unknown("抱歉，我暂时无法理解这个问题，你可以换个说法，或联系人工客服。");
+                case CHITCHAT -> {
+                    RoutedAnswer followUp = answerContextualFollowUp(message, history, agentPrompt);
+                    yield followUp != null ? followUp : RoutedAnswer.chitchat(llmClient.chat(
+                            agentPrompt != null ? agentPrompt : CHITCHAT_SYSTEM_PROMPT, message, 0.3));
+                }
+                case UNKNOWN -> {
+                    RoutedAnswer followUp = answerContextualFollowUp(message, history, agentPrompt);
+                    yield followUp != null ? followUp
+                            : RoutedAnswer.unknown("抱歉，我暂时无法理解这个问题，你可以换个说法，或联系人工客服。");
+                }
             };
         } finally {
             AiSideContext.clear();
@@ -268,6 +273,11 @@ public class QuestionRoutingService {
     private static final Pattern UNFINISHED_WORKS_QUESTION = Pattern.compile(
             "(未干完|没干完|未完成|没完成|没做完|未结束|进行中|待作业|待处理|还没干|还没做).{0,12}(作业|任务|活)"
                     + "|(作业|任务|活).{0,10}(未干完|没干完|未完成|没完成|没做完|进行中|还没干|还没做)");
+
+    /** 指代上一轮回答内容的追问，如“告诉我这两个单的机手是谁”。 */
+    private static final Pattern FOLLOW_UP_CONTEXT = Pattern.compile(
+            "(这|那|上述|上面|前面|刚才|它们|他们|她们|这些|那些|该|此).{0,12}(单|条|个|项|任务|作业|派单|机手|地块|记录|人)"
+                    + "|^(它们|他们|她们|它|他|她)");
 
     /**
      * 业务数据问答：对「开始作业」做确定性处理，其余交给大模型工具调用。
@@ -387,6 +397,35 @@ public class QuestionRoutingService {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * 指代上一轮回答的追问（如“告诉我这两个单的机手是谁”）：不再直接回“无法识别”，
+     * 带完整会话历史走业务工具/模型回答；模型可直接引用上一轮列表并补充工具核实。
+     */
+    private RoutedAnswer answerContextualFollowUp(String message, List<AgentConversationMessage> history,
+                                                  String agentPrompt) {
+        if (message == null || message.isBlank() || history == null || history.isEmpty()) {
+            return null;
+        }
+        if (!FOLLOW_UP_CONTEXT.matcher(message).find()) {
+            return null;
+        }
+        boolean hasAssistant = history.stream().anyMatch(m ->
+                "assistant".equalsIgnoreCase(m.getRole()) && m.getContent() != null && !m.getContent().isBlank());
+        if (!hasAssistant) {
+            return null;
+        }
+        try {
+            ToolConversation conv = toolCallingService.handle(agentPrompt, message, history);
+            if (conv != null && "REPLY".equals(conv.status())
+                    && conv.reply() != null && !conv.reply().isBlank()) {
+                return RoutedAnswer.fromTool(conv);
+            }
+        } catch (Exception e) {
+            log.warn("上下文追问处理失败：{}", e.getMessage());
+        }
+        return null;
     }
 
     public RoutedAnswer prepareWorkStart(String farmWorkId, int widthCm, BigDecimal reportedArea) {
