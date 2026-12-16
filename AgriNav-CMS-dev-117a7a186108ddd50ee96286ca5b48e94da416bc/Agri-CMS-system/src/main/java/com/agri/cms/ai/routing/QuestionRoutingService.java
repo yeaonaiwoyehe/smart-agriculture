@@ -332,7 +332,8 @@ public class QuestionRoutingService {
 
     /** 对上一轮助手提议的肯定/继续类回复（如“可以啊，帮我选机手”）。 */
     private static final Pattern FOLLOW_UP_AFFIRMATIVE = Pattern.compile(
-            "^(可以|好的|好|行|嗯|对|是的|没问题|那就|那你|你帮我|帮我|给我|继续|来|要|选|推荐|安排|派)");
+            "^(可以|好的|好|行|嗯|对|是的|没问题|那就|那你|你帮我|帮我|给我|继续|来|要|选|推荐|安排|派"
+                    + "|那|然后|接着|接下来|之后|还有|所以|怎么|为什么|呢|再)");
 
     /** 追问中出现的业务关键词（即使没有“这/那”指代，也应按上下文继续业务问答）。 */
     private static final Pattern FOLLOW_UP_BUSINESS = Pattern.compile(
