@@ -26,6 +26,7 @@ import com.agri.cms.system.domain.vo.LandPlotVO;
 import com.agri.cms.system.mapper.LandPlotMapper;
 import com.agri.cms.system.mapper.LandPlotSplitMapper;
 import com.agri.cms.system.mapper.LandPlotMergeMapper;
+import com.agri.cms.system.mapper.RegionManageMapper;
 import com.agri.cms.system.mapper.GeoJsonLandPlotImportMapper;
 import com.agri.cms.system.mapper.EffectivePointBufferMapper;
 import com.agri.cms.system.service.ILandAddressService;
@@ -102,6 +103,9 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
 
     @Resource
     private EffectivePointBufferMapper effectivePointBufferMapper;
+
+    @Resource
+    private RegionManageMapper regionManageMapper;
 
     @Override
     @Transactional
@@ -180,6 +184,15 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 landPlotMapper.hasDemoProfiles(), fullScope, deptId);
     }
 
+    /** 校验表单提交的所属片区：必须是田野通下未删除的二级片区（sys_dept） */
+    private Long resolveRegionDeptId(Long deptId) {
+        if (deptId == null) return null;
+        if (regionManageMapper.selectRegion(deptId) == null) {
+            throw new LandPlotException("所属片区不存在或已删除，请重新选择所属片区");
+        }
+        return deptId;
+    }
+
     @Override
     @Transactional
     public AjaxResult updateLandPlot(LandPlotVO landPlotVO, MultipartFile file) {
@@ -200,8 +213,11 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 }
             }
 
-            landPlot.setBoundary(new Polygon(landPlotVO.getBoundary()));
-            landPlot.setUpdateBy(SecurityUtils.getUserId().toString());
+        landPlot.setBoundary(new Polygon(landPlotVO.getBoundary()));
+        if (landPlotVO.getDeptId() != null) {
+            landPlot.setDeptId(resolveRegionDeptId(landPlotVO.getDeptId()));
+        }
+        landPlot.setUpdateBy(SecurityUtils.getUserId().toString());
             landPlot.setUpdateTime(LocalDateTime.now());
             if (file != null) {
                 String image = FileUploadUtils.uploadMinio(file);
@@ -225,8 +241,17 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
             landPlot.setBoundary(new Polygon(landPlotVO.getBoundary()));
             landPlot.setCenterPoint(new org.postgis.Point(landPlotVO.getCenterPoint()));
             landPlot.setIsDeleted(Constants.NOT_DELETED);
-                        landPlot.setCreateBy(SecurityUtils.getUserId().toString());
-            landPlot.setDeptId(SecurityUtils.getDeptId());
+            landPlot.setCreateBy(SecurityUtils.getUserId().toString());
+            // 新增地块：优先使用表单选择的片区；未选择时默认取当前账号所属片区（仅当它是有效片区）
+            Long requestedDeptId;
+            if (landPlotVO.getDeptId() != null) {
+                requestedDeptId = resolveRegionDeptId(landPlotVO.getDeptId());
+            } else {
+                Long currentDeptId = SecurityUtils.getDeptId();
+                requestedDeptId = currentDeptId != null && regionManageMapper.selectRegion(currentDeptId) != null
+                        ? currentDeptId : null;
+            }
+            landPlot.setDeptId(requestedDeptId);
             landPlot.setUpdateBy(SecurityUtils.getUserId().toString());
             landPlot.setUpdateTime(LocalDateTime.now());
             landPlot.setCreateTime(LocalDateTime.now());
