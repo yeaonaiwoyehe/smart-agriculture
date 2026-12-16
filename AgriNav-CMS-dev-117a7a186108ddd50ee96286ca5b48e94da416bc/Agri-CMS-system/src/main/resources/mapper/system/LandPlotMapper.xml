@@ -19,6 +19,14 @@
             </otherwise>
         </choose>
     </sql>
+    <!-- 片区统一取地块所属部门（sys_dept，根节点田野通下的片区）；行政村取 VILLAGE 分组，缺失时按地址解析兜底 -->
+    <sql id="ledgerGroupJoins">
+        LEFT JOIN public.sys_dept dept ON dept.dept_id = plot.dept_id
+        LEFT JOIN public.land_plot_group_assignment agv
+               ON agv.land_plot_id = plot.id AND agv.group_type = 'VILLAGE'
+        LEFT JOIN public.land_plot_group gv
+               ON gv.group_type = 'VILLAGE' AND gv.group_code = agv.group_code
+    </sql>
     <sql id="ledgerJoins">
         <if test="codes">
             LEFT JOIN public.land_plot_import_code code ON code.land_plot_id = plot.id
@@ -26,19 +34,37 @@
         <if test="profiles">
             LEFT JOIN public.land_plot_demo_profile demo ON demo.land_plot_id = plot.id
         </if>
+        <include refid="ledgerGroupJoins"/>
+    </sql>
+    <sql id="ledgerVillage">
+        COALESCE(
+            NULLIF(gv.group_name, ''),
+            NULLIF(
+                CASE WHEN COALESCE(plot.address, '') ~ '(镇|乡|街道)'
+                     THEN regexp_replace(plot.address, '^.*(镇|乡|街道)', '')
+                     ELSE '' END,
+                ''
+            ),
+            '未分组'
+        )
     </sql>
     <sql id="ledgerDistrict">
-        CASE
-            WHEN strpos(address, '河东片区') > 0 THEN '河东片区'
-            WHEN strpos(address, '河西片区') > 0 THEN '河西片区'
-            WHEN strpos(address, '南滩片区') > 0 THEN '南滩片区'
-            WHEN strpos(address, '北塬片区') > 0 THEN '北塬片区'
-            WHEN strpos(address, '河东') > 0 THEN '河东片区'
-            WHEN strpos(address, '河西') > 0 THEN '河西片区'
-            WHEN strpos(address, '南滩') > 0 THEN '南滩片区'
-            WHEN strpos(address, '北塬') > 0 THEN '北塬片区'
-            ELSE COALESCE(NULLIF(regexp_replace(address, '[市县区镇乡村].*$', ''), ''), '未填写片区')
-        END
+        COALESCE(NULLIF(dept.dept_name, ''), '未分片区')
+    </sql>
+    <sql id="ledgerFilters">
+        <if test="keyword != null and keyword != ''">
+            AND (strpos(plot.land_name, #{keyword}) > 0 OR strpos(plot.address, #{keyword}) > 0
+              <if test="codes">OR strpos(code.plot_code, #{keyword}) > 0</if>
+              OR (<include refid="ledgerVillage"/>) LIKE '%' || #{keyword} || '%'
+              OR (<include refid="ledgerDistrict"/>) LIKE '%' || #{keyword} || '%'
+            )
+        </if>
+        <if test="village != null and village != ''">
+            AND (<include refid="ledgerVillage"/>) = #{village}
+        </if>
+        <if test="district != null and district != ''">
+            AND (<include refid="ledgerDistrict"/>) = #{district}
+        </if>
     </sql>
     <select id="selectLedgerPage" resultType="com.agri.cms.system.domain.vo.LandLedgerRow">
         SELECT plot.id, plot.land_name, plot.land_type, plot.land_area, plot.address,
@@ -47,27 +73,61 @@
             <when test="codes">code.plot_code,</when>
             <otherwise>NULL::varchar AS plot_code,</otherwise>
         </choose>
+        <include refid="ledgerVillage"/> AS village,
+        <include refid="ledgerDistrict"/> AS district,
         <choose>
             <when test="profiles">
-                demo.village, demo.crop, demo.grade, demo.price, demo.status, demo.land_plot_id IS NOT NULL AS demo
+                demo.crop, demo.grade, demo.price, demo.status, demo.land_plot_id IS NOT NULL AS demo
             </when>
             <otherwise>
-                NULL::varchar AS village, NULL::varchar AS crop, NULL::varchar AS grade,
+                NULL::varchar AS crop, NULL::varchar AS grade,
                 NULL::numeric AS price, NULL::varchar AS status, FALSE AS demo
             </otherwise>
         </choose>
         FROM public.land_plot plot
         <include refid="ledgerJoins"/>
         WHERE <include refid="ledgerScope"/>
-        <if test="keyword != null and keyword != ''">
-            AND (strpos(plot.land_name, #{keyword}) > 0 OR strpos(plot.address, #{keyword}) > 0
-              <if test="codes">OR strpos(code.plot_code, #{keyword}) > 0</if>
-            )
-        </if>
-        <if test="district != null and district != ''">
-            AND (<include refid="ledgerDistrict"/>) = #{district}
-        </if>
+        <include refid="ledgerFilters"/>
         ORDER BY plot.create_time DESC NULLS LAST, plot.id DESC
+    </select>
+    <select id="selectLedgerTotals" resultType="java.util.LinkedHashMap">
+        SELECT COUNT(*) AS "total",
+               COALESCE(SUM(plot.land_area::double precision), 0) AS "area",
+        <choose>
+            <when test="codes">COUNT(code.plot_code)</when>
+            <otherwise>0::bigint</otherwise>
+        </choose> AS "codedCount",
+        <choose>
+            <when test="profiles">
+                COUNT(demo.land_plot_id) AS "demoCount",
+                COUNT(*) FILTER (WHERE demo.status = '待作业') AS "pendingCount"
+            </when>
+            <otherwise>0::bigint AS "demoCount", 0::bigint AS "pendingCount"</otherwise>
+        </choose>
+        FROM public.land_plot plot
+        <include refid="ledgerJoins"/>
+        WHERE <include refid="ledgerScope"/>
+        <include refid="ledgerFilters"/>
+    </select>
+    <select id="selectLedgerVillageStats" resultType="com.agri.cms.system.domain.vo.LandLedgerGroupStat">
+        SELECT (<include refid="ledgerVillage"/>) AS "name",
+               COUNT(*) AS "plotCount",
+               COALESCE(SUM(plot.land_area::double precision), 0) AS "area"
+        FROM public.land_plot plot
+        <include refid="ledgerGroupJoins"/>
+        WHERE <include refid="ledgerScope"/>
+        GROUP BY 1
+        ORDER BY 1
+    </select>
+    <select id="selectLedgerDistrictStats" resultType="com.agri.cms.system.domain.vo.LandLedgerGroupStat">
+        SELECT (<include refid="ledgerDistrict"/>) AS "name",
+               COUNT(*) AS "plotCount",
+               COALESCE(SUM(plot.land_area::double precision), 0) AS "area"
+        FROM public.land_plot plot
+        <include refid="ledgerGroupJoins"/>
+        WHERE <include refid="ledgerScope"/>
+        GROUP BY 1
+        ORDER BY 1
     </select>
     <select id="summarizeLedger" resultType="com.agri.cms.system.domain.vo.LandLedgerDistrict">
         SELECT <include refid="ledgerDistrict"/> AS district, COUNT(*) AS plot_count,

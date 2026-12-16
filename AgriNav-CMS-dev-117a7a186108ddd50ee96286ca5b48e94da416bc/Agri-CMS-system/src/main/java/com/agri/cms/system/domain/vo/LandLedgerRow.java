@@ -9,5 +9,5 @@ public record LandLedgerRow(
         @JsonSerialize(using = ToStringSerializer.class) Long id,
         String landName, String landType, Float landArea, String address,
         String boundary, String centerPoint, String plotCode,
-        String village, String crop, String grade, BigDecimal price, String status, boolean demo) {
+        String village, String district, String crop, String grade, BigDecimal price, String status, boolean demo) {
 }

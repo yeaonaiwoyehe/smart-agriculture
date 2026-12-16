@@ -3,6 +3,7 @@ package com.agri.cms.system.service;
 import com.agri.cms.common.core.domain.AjaxResult;
 import com.agri.cms.system.domain.LandPlot;
 import com.agri.cms.system.domain.vo.LandLedgerDistrict;
+import com.agri.cms.system.domain.vo.LandLedgerOverview;
 import com.agri.cms.system.domain.vo.LandLedgerRow;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.agri.cms.system.domain.dto.LandPlotQueryDTO;
@@ -31,7 +32,10 @@ public interface LandPlotService extends IService<LandPlot> {
      */
     List<LandPlot> getLandPlotByCreatorName(Long userId, Long current, Long size);
 
-    IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district);
+    IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district, String village);
+
+    /** 台账概览：当前筛选条件下的汇总 + 行政村/片区选项（片区=部门，行政村=VILLAGE 分组/地址兜底） */
+    LandLedgerOverview getLedgerOverview(Long userId, String keyword, String district, String village);
 
     List<LandLedgerDistrict> summarizeLedger(Long userId);
 

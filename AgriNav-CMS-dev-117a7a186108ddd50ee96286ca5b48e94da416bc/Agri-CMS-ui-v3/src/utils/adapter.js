@@ -136,9 +136,11 @@ export function landFromBackend(row = {}, index = 0) {
     id,
     code: row.landCode || row.plotCode || '',
     name: row.landName || '未命名地块',
-    // 后端 LandPlot 无分组字段，禁止用地址推断片区；真实归属由 /landPlot/groups/assignments 提供
-    district: '',
-    // 后端 LandPlotVO 只有 address 文本，无 village 字段；禁止从地址文本拆分推断行政村
+    // 片区统一取地块所属部门（dept_id -> sys_dept），台账接口返回 district；
+    // 地块详情接口（/landPlot/{id}）无该字段时保持空，页面用台账行的值回填。
+    district: row.district || '',
+    // 行政村：台账接口按 VILLAGE 分组（缺失时按地址解析兜底）返回 village
+    village: row.village || '',
     address: row.address || '',
     // 后端 landType 是地块性质分类（"插花地" / "新增"），不是作物，不能映射到 crop
     landType: row.landType || '',

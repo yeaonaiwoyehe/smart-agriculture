@@ -16,9 +16,16 @@ import * as api from '@/api'
  */
 export const remoteLandList = ({ pageNum = 1, pageSize = 1000, ...rest } = {}, config) =>
   get('/landPlot', { current: pageNum, size: pageSize, ...rest }, config)
-export const remoteLandLedger = ({ pageNum, pageSize, keyword, district }) =>
-  get('/landPlot/ledger', { current: pageNum, size: pageSize, keyword, district })
+export const remoteLandLedger = ({ pageNum, pageSize, keyword, district, village }) =>
+  get('/landPlot/ledger', { current: pageNum, size: pageSize, keyword, district, village })
+export const remoteLandLedgerOverview = ({ keyword, district, village } = {}) =>
+  get('/landPlot/ledger/overview', { keyword, district, village })
 export const remoteLandLedgerSummary = () => get('/landPlot/ledger/summary')
+export const remoteLandRegions = () => get('/landPlot/regions')
+export const remoteLandRegionCreate = (body) => post('/landPlot/regions', body)
+export const remoteLandRegionUpdate = (deptId, body) => put(`/landPlot/regions/${encodeURIComponent(deptId)}`, body)
+export const remoteLandRegionDelete = (deptId) => del(`/landPlot/regions/${encodeURIComponent(deptId)}`)
+export const remoteLandRegionAssign = (body) => put('/landPlot/regions/assign', body)
 export const remoteLandQuery = ({ pageNum = 1, pageSize = 1000, ...rest } = {}) =>
   api.getLandPlotQuery({ current: pageNum, size: pageSize, ...rest })
 export const remoteLandGet = (id) => api.getLandPlotById(id)

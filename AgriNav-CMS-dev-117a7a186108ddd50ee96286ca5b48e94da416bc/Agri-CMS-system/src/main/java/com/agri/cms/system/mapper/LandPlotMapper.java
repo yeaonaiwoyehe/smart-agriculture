@@ -3,6 +3,7 @@ package com.agri.cms.system.mapper;
 import com.agri.cms.system.domain.LandPlot;
 import com.agri.cms.system.domain.vo.HeatmapDataVO;
 import com.agri.cms.system.domain.vo.LandLedgerDistrict;
+import com.agri.cms.system.domain.vo.LandLedgerGroupStat;
 import com.agri.cms.system.domain.vo.LandLedgerRow;
 import com.baomidou.dynamic.datasource.annotation.DS;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -32,8 +33,27 @@ public interface LandPlotMapper extends BaseMapper<LandPlot> {
 
     IPage<LandLedgerRow> selectLedgerPage(Page<LandLedgerRow> page, @Param("creator") String creator,
                                          @Param("keyword") String keyword, @Param("district") String district,
+                                         @Param("village") String village,
                                          @Param("codes") boolean codes, @Param("profiles") boolean profiles,
                                          @Param("fullScope") boolean fullScope, @Param("deptId") Long deptId);
+
+    /** 当前筛选条件（关键字/片区/行政村）下的地块数、面积、编码与演示状态汇总 */
+    Map<String, Object> selectLedgerTotals(@Param("creator") String creator,
+                                           @Param("keyword") String keyword,
+                                           @Param("district") String district,
+                                           @Param("village") String village,
+                                           @Param("codes") boolean codes, @Param("profiles") boolean profiles,
+                                           @Param("fullScope") boolean fullScope, @Param("deptId") Long deptId);
+
+    /** 当前账号可见地块按行政村聚合（筛选项与统计） */
+    List<LandLedgerGroupStat> selectLedgerVillageStats(@Param("creator") String creator,
+                                                        @Param("fullScope") boolean fullScope,
+                                                        @Param("deptId") Long deptId);
+
+    /** 当前账号可见地块按片区（部门）聚合（筛选项与统计） */
+    List<LandLedgerGroupStat> selectLedgerDistrictStats(@Param("creator") String creator,
+                                                         @Param("fullScope") boolean fullScope,
+                                                         @Param("deptId") Long deptId);
 
     List<LandLedgerDistrict> summarizeLedger(@Param("creator") String creator,
                                               @Param("codes") boolean codes, @Param("profiles") boolean profiles,
