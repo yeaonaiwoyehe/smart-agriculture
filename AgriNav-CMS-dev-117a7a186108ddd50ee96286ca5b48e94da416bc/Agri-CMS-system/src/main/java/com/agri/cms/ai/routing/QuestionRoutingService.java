@@ -5,6 +5,8 @@ import com.agri.cms.ai.agent.TaskQueryResult;
 import com.agri.cms.ai.agent.TaskQueryService;
 import com.agri.cms.ai.agent.UnfinishedWorksService;
 import com.agri.cms.ai.agent.AiFarmWorkCreateService;
+import com.agri.cms.ai.agent.DispatchSuggestionResult;
+import com.agri.cms.ai.agent.DispatchSuggestionService;
 import com.agri.cms.ai.agent.WorkOrderService;
 import com.agri.cms.ai.client.LlmClient;
 import com.agri.cms.ai.conversation.AgentConversation;
@@ -62,6 +64,7 @@ public class QuestionRoutingService {
     private final WorkOrderService workOrderService;
     private final UnfinishedWorksService unfinishedWorksService;
     private final AiFarmWorkCreateService aiFarmWorkCreateService;
+    private final DispatchSuggestionService dispatchSuggestionService;
     private final AiScopeGuard scopeGuard;
     private final ScopeClassifier scopeClassifier;
     private final PromptTemplateManager promptTemplateManager;
@@ -75,6 +78,7 @@ public class QuestionRoutingService {
                                   WorkOrderService workOrderService,
                                   UnfinishedWorksService unfinishedWorksService,
                                   AiFarmWorkCreateService aiFarmWorkCreateService,
+                                  DispatchSuggestionService dispatchSuggestionService,
                                   AiScopeGuard scopeGuard,
                                   ScopeClassifier scopeClassifier,
                                   PromptTemplateManager promptTemplateManager) {
@@ -87,6 +91,7 @@ public class QuestionRoutingService {
         this.workOrderService = workOrderService;
         this.unfinishedWorksService = unfinishedWorksService;
         this.aiFarmWorkCreateService = aiFarmWorkCreateService;
+        this.dispatchSuggestionService = dispatchSuggestionService;
         this.scopeGuard = scopeGuard;
         this.scopeClassifier = scopeClassifier;
         this.promptTemplateManager = promptTemplateManager;
@@ -184,6 +189,12 @@ public class QuestionRoutingService {
                 return createFarmWork;
             }
 
+            // 管理端问“机手列表/有哪些机手/可派机手”：直接返回真实机手候选与派单建议
+            RoutedAnswer operatorList = answerOperatorList(message);
+            if (operatorList != null) {
+                return operatorList;
+            }
+
             // 1. 服务范围判定放在意图识别之前：越界问题不再消耗意图识别与路由的模型调用
             if (!isInServiceScope(message, history)) {
                 return RoutedAnswer.refused(scopeGuard.outOfScopeReply(message));
@@ -267,9 +278,9 @@ public class QuestionRoutingService {
         if (scopeGuard.isContinuation(message, history)) {
             return true;
         }
-        // 指代上一轮业务回答的追问（如「它们分别是什么作业」）不按孤立句子判越界
-        if (FOLLOW_UP_CONTEXT.matcher(message).find() && hasAssistantHistory(history)) {
-            log.info("指代上一轮业务内容的追问，放行");
+        // 指代/延续上一轮业务内容的追问（如「它们分别是什么作业」「可以啊，帮我选机手」）不按孤立句子判越界
+        if (isFollowUpContext(message) && hasAssistantHistory(history)) {
+            log.info("指代/延续上一轮业务内容的追问，放行");
             return true;
         }
         Boolean inScope = scopeClassifier.classify(message);
@@ -279,6 +290,14 @@ public class QuestionRoutingService {
         }
         log.info("消息超出农业服务范围，直接拒答（语义判定={}）", inScope);
         return false;
+    }
+
+    /** 判断当前句是否是上一轮助手的追问/延续（指代、肯定继续、或带业务关键词的短追问）。 */
+    private boolean isFollowUpContext(String message) {
+        if (message == null || message.isBlank()) return false;
+        return FOLLOW_UP_CONTEXT.matcher(message).find()
+                || FOLLOW_UP_AFFIRMATIVE.matcher(message).find()
+                || FOLLOW_UP_BUSINESS.matcher(message).find();
     }
 
     /** 默认作业幅宽（厘米），与 StartWorkTool 保持一致 */
@@ -305,6 +324,19 @@ public class QuestionRoutingService {
     /** 管理端明确要求创建农活/作业需求（疑问式“怎么创建/需要什么”不在此列）。 */
     private static final Pattern CREATE_FARM_WORK_REQUEST = Pattern.compile(
             "(创建|新建|新增|添加|发布|建一个|建个|弄一个|弄个).{0,8}(农活|作业需求|作业任务|任务)");
+
+    /** 管理端询问机手列表/候选机手。 */
+    private static final Pattern OPERATOR_LIST_QUESTION = Pattern.compile(
+            "(机手列表|机手名单|机手候选|机手信息|机手情况|有哪些机手|机手有哪些|可派机手|可用机手"
+                    + "|给我机手|机手给我|选机手|推荐机手|机手推荐)");
+
+    /** 对上一轮助手提议的肯定/继续类回复（如“可以啊，帮我选机手”）。 */
+    private static final Pattern FOLLOW_UP_AFFIRMATIVE = Pattern.compile(
+            "^(可以|好的|好|行|嗯|对|是的|没问题|那就|那你|你帮我|帮我|给我|继续|来|要|选|推荐|安排|派)");
+
+    /** 追问中出现的业务关键词（即使没有“这/那”指代，也应按上下文继续业务问答）。 */
+    private static final Pattern FOLLOW_UP_BUSINESS = Pattern.compile(
+            "(机手|列表|名单|派单|调度|选机|推荐|农机|农活|作业单|任务|地块|结算|异常|轨迹|面积|单价|空闲|在途)");
 
     /**
      * 业务数据问答：对「开始作业」做确定性处理，其余交给大模型工具调用。
@@ -475,6 +507,69 @@ public class QuestionRoutingService {
     }
 
     /**
+     * 管理端询问机手列表/候选机手：直接基于真实派单数据列出机手、状态、完成率与调度建议。
+     */
+    private RoutedAnswer answerOperatorList(String message) {
+        if (message == null || message.isBlank()) return null;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return null;
+        if (!OPERATOR_LIST_QUESTION.matcher(message).find()) return null;
+        boolean manager;
+        try {
+            Long uid = SecurityUtils.getUserId();
+            manager = SecurityUtils.isAdmin(uid)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader");
+        } catch (Exception e) {
+            manager = false;
+        }
+        if (!manager) return null;
+        try {
+            DispatchSuggestionResult result = dispatchSuggestionService.suggest();
+            List<DispatchSuggestionResult.OperatorCandidate> candidates = result == null
+                    || result.operatorCandidates() == null ? List.of() : result.operatorCandidates();
+            StringBuilder sb = new StringBuilder();
+            if (candidates.isEmpty()) {
+                sb.append("当前系统没有可用的机手账号。\n");
+            } else {
+                sb.append("当前系统机手列表（共 ").append(candidates.size()).append(" 人）：\n");
+                int index = 1;
+                for (DispatchSuggestionResult.OperatorCandidate c : candidates) {
+                    String display = c.nickName() != null && !c.nickName().isBlank()
+                            ? c.nickName() : c.userName();
+                    long total = c.completed() + c.inFlight() + c.timeout() + c.cancelled();
+                    sb.append(index++).append(". ").append(display)
+                            .append("（").append(c.userName()).append("）")
+                            .append("｜状态：").append(c.idle() ? "空闲" : "在途 " + c.inFlight() + " 单")
+                            .append("｜累计 ").append(total).append(" 单、已完成 ").append(c.completed())
+                            .append(" 单、完成率 ").append(rateText(c.completionRate())).append("%\n");
+                }
+                sb.append("\n口径：在途=待接收+已接单未完成；完成率=已完成/(已完成+在途+超时)，已取消不计入。\n");
+            }
+            if (result != null && result.recommendations() != null && !result.recommendations().isEmpty()) {
+                sb.append("调度建议：\n");
+                for (String rec : result.recommendations()) sb.append("- ").append(rec).append("\n");
+            }
+            if (result != null && result.dataGaps() != null && !result.dataGaps().isEmpty()) {
+                sb.append("数据缺口（需人工核对）：\n");
+                for (String gap : result.dataGaps()) sb.append("- ").append(gap).append("\n");
+            }
+            sb.append("实际派单请到「作业调度管理」由调度员选择机手与农机；如要我按某条农活给出具体推荐，可以继续问。");
+            return RoutedAnswer.fromTool(
+                    ToolConversation.reply(sb.toString()).withTool("get_dispatch_suggestion", "{}"));
+        } catch (Exception e) {
+            log.warn("机手列表查询失败：{}", e.getMessage(), e);
+            String msg = e.getMessage() == null || e.getMessage().isBlank() ? "系统异常，请稍后重试" : e.getMessage();
+            return RoutedAnswer.fromTool(
+                    ToolConversation.reply("获取机手列表失败：" + msg).withTool("get_dispatch_suggestion", "{}"));
+        }
+    }
+
+    private String rateText(double rate) {
+        return BigDecimal.valueOf(rate).stripTrailingZeros().toPlainString();
+    }
+
+    /**
      * 指代上一轮回答的追问（如“告诉我这两个单的机手是谁”）：不再直接回“无法识别”，
      * 带完整会话历史走业务工具/模型回答；模型可直接引用上一轮列表并补充工具核实。
      */
@@ -483,7 +578,7 @@ public class QuestionRoutingService {
         if (message == null || message.isBlank() || history == null || history.isEmpty()) {
             return null;
         }
-        if (!FOLLOW_UP_CONTEXT.matcher(message).find()) {
+        if (!isFollowUpContext(message)) {
             return null;
         }
         if (!hasAssistantHistory(history)) {
