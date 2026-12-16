@@ -410,6 +410,23 @@ export async function assignLandRegion(deptId, plotIds) {
   await remote.remoteLandRegionAssign({ deptId, plotIds })
 }
 
+/** 行政村字典（VILLAGE 分组）：供地块表单选择所属行政村 */
+export async function listLandVillages() {
+  const data = unwrapData(await remote.remoteLandVillages())
+  const rows = Array.isArray(data) ? data : []
+  return rows.map((v) => ({
+    code: String(v?.code ?? v?.groupCode ?? ''),
+    name: String(v?.name ?? v?.groupName ?? ''),
+    plotCount: Number(v?.plotCount ?? 0),
+    area: Number(v?.area ?? 0)
+  }))
+}
+/** 新增行政村（自动生成 12 位村编码） */
+export async function createLandVillage(villageName) {
+  const data = unwrapData(await remote.remoteLandVillageCreate(villageName)) || {}
+  return { code: String(data.code ?? ''), name: String(data.name ?? villageName) }
+}
+
 /**
  * Dashboard 专用：地块地图明细只取第一页（≤DASHBOARD_LAND_LIMIT），不走 fetchAllRows 的 20 页串行。
  * 仅做字段适配，不附带 __total —— 展示条数不能充当总数；总数由 getDashboardLandCount() 单独提供。
