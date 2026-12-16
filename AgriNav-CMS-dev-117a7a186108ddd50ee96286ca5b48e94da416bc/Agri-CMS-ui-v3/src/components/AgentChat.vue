@@ -190,8 +190,8 @@ const props = defineProps({
   presetQuickAsks: { type: Array, default: () => [] },
   // 欢迎态展示的「我能做什么」卡片：[{ title, desc }]
   capabilities: { type: Array, default: () => [] },
-  // 是否显示底部的示例问题胶囊（工作台已改为能力卡片，不再需要）
-  showQuickAsks: { type: Boolean, default: true },
+  // 是否显示底部的示例问题胶囊；Web 端不展示默认提示，仅在显式开启时使用
+  showQuickAsks: { type: Boolean, default: false },
   // 历史会话：{ id, messages: [AgentChat 消息结构] }；传入后接管当前对话上下文
   historyConversation: { type: Object, default: null }
 })
