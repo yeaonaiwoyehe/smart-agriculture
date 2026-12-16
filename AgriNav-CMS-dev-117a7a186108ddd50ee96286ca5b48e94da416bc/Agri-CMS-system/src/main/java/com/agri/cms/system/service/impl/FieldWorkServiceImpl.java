@@ -145,7 +145,8 @@ public class FieldWorkServiceImpl extends ServiceImpl<FieldWorkMapper, FieldWork
             crops = cropMapper.selectList(cropWrapper);
         }
         for (Crop crop : crops) {
-            CropWork cropWork = new CropWork(work.getId(), crop.getId(), Constants.IS_AVAILABLE);
+            // 构造参数顺序：cropId, workId, isAvailable（历史调用写反，导致 getWork 查不到新作业项）
+            CropWork cropWork = new CropWork(crop.getId(), work.getId(), Constants.IS_AVAILABLE);
             cropWorkMapper.insert(cropWork);
         }
 
