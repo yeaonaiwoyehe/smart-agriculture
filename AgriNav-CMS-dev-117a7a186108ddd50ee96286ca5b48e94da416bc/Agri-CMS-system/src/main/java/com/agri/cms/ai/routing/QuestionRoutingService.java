@@ -141,7 +141,7 @@ public class QuestionRoutingService {
         conversationService.saveUserMessage(conversation.getId(), message);
 
         // 2. 意图识别 + 路由分发，得到带来源标注的回答
-        RoutedAnswer answer = doRoute(message, side, history, agentCode);
+        RoutedAnswer answer = doRoute(message, side, history, agentCode, conversation.getId());
 
         // 3. 留存助手回答并刷新会话计数，最后把会话 ID 与耗时回传给前端
         long costMs = System.currentTimeMillis() - start;
@@ -154,7 +154,7 @@ public class QuestionRoutingService {
      * 意图识别并按路由类型分发到对应链路。
      */
     private RoutedAnswer doRoute(String message, String side, List<AgentConversationMessage> history,
-                                 String agentCode) {
+                                 String agentCode, Long conversationId) {
         // 记录当前端：工具层据此剔除不适用于该端的工具
         // （App 端只能查本人，不存在 query_operator_tasks，无法查他人数据）
         AiSideContext.set(side);
@@ -170,8 +170,16 @@ public class QuestionRoutingService {
                 return RoutedAnswer.refused(hardRefusal);
             }
 
-            // 管理端明确要求创建农活：走确定性解析+正式创建服务，避免被判 UNKNOWN 或误答
-            RoutedAnswer createFarmWork = answerCreateFarmWork(message);
+            // 管理端创建农活进行中：当前消息是上一个追问的回答（或确认/取消）
+            if (conversationId != null && aiFarmWorkCreateService.hasPending(conversationId)) {
+                String text = aiFarmWorkCreateService.answer(
+                        conversationId, message, SecurityUtils.getUsername(), SecurityUtils.getUserId());
+                return RoutedAnswer.fromTool(
+                        ToolConversation.reply(text).withTool("create_farm_work", "{}"));
+            }
+
+            // 管理端明确要求创建农活：开始逐项追问（不设默认参数，确认后才创建）
+            RoutedAnswer createFarmWork = answerCreateFarmWork(message, conversationId);
             if (createFarmWork != null) {
                 return createFarmWork;
             }
@@ -422,7 +430,7 @@ public class QuestionRoutingService {
      * 管理端「帮我创建一个农活」：解析原话中的地块/名称/面积/截止时间/类型/电话，
      * 缺省用演示默认值直接创建，并返回创建结果与来源；仅管理端管理者可用。
      */
-    private RoutedAnswer answerCreateFarmWork(String message) {
+    private RoutedAnswer answerCreateFarmWork(String message, Long conversationId) {
         if (message == null || message.isBlank()) return null;
         if (AiSideContext.APP.equals(AiSideContext.get())) return null;
         if (!CREATE_FARM_WORK_REQUEST.matcher(message).find()) return null;
@@ -440,14 +448,21 @@ public class QuestionRoutingService {
         // 询问“怎么创建/需要什么/流程步骤”时不做创建，直接给可操作说明（避免被判越界/无法识别）
         if (message.matches(".*(怎么|如何|流程|步骤|教程|需要什么|需要哪些|有哪些|什么条件|教我).*")) {
             String help = "创建农活有两种方式：\n"
-                    + "1. 直接对我说，例如「帮我创建一个农活，叫玉米播种，200亩，12月30日截止，旋耕」；"
-                    + "不写参数时我按默认创建（地块优先河北师范大学、100 亩、收割、7 天后 18:00 截止）。\n"
+                    + "1. 直接对我说「帮我创建一个农活」，我会依次问你：农活名称、地块、作业类型、作业面积、截止时间、联系电话；"
+                    + "也可以一开始就带上部分信息（例如「帮我创建一个农活，叫玉米播种，200亩，旋耕」），我只追问缺少的项，"
+                    + "全部问完后展示汇总，回复「确认创建」才写入。\n"
                     + "2. 到「农田作业管理」→ 新增，手工选择地块、作业类型、面积与截止时间。\n"
                     + "注意：同一地块同一时间只能有一个未结束农活。";
             return RoutedAnswer.fromTool(ToolConversation.reply(help).withTool("create_farm_work", "{}"));
         }
+        if (conversationId == null) {
+            return RoutedAnswer.fromTool(ToolConversation.reply(
+                    "无法开始创建农活：缺少会话标识，请刷新页面后重新说「帮我创建一个农活」。")
+                    .withTool("create_farm_work", "{}"));
+        }
         try {
-            String text = aiFarmWorkCreateService.create(message, SecurityUtils.getUsername(), SecurityUtils.getUserId());
+            String text = aiFarmWorkCreateService.start(
+                    conversationId, message, SecurityUtils.getUsername(), SecurityUtils.getUserId());
             return RoutedAnswer.fromTool(
                     ToolConversation.reply(text).withTool("create_farm_work", "{}"));
         } catch (Exception e) {
