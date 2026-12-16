@@ -324,6 +324,17 @@
             <div class="hint" style="margin-top: 4px">片区由你直接选择，保存后即按该片区统计，并影响队长数据权限范围；也可在台账勾选后批量「调整片区」。</div>
           </div>
         </el-form-item>
+        <el-form-item label="所属行政村" required>
+          <div style="width: 100%">
+            <div style="display: flex; gap: 8px; width: 100%">
+              <el-select v-model="landForm.villageCode" placeholder="请选择所属行政村" style="flex: 1" :loading="villageLoading">
+                <el-option v-for="v in villages" :key="v.code" :label="v.plotCount ? `${v.name}（${v.plotCount}块）` : v.name" :value="v.code" />
+              </el-select>
+              <el-button :loading="villageCreating" @click="promptAddVillage">新增行政村</el-button>
+            </div>
+            <div class="hint" style="margin-top: 4px">行政村用于台账按村筛选统计（一个村可跨多个片区）；选项来自行政村字典，没有目标村时可点「新增行政村」。</div>
+          </div>
+        </el-form-item>
         <el-form-item label="地块地址" required>
           <div style="width: 100%">
             <AddressCascade ref="addressCascadeRef" v-model="landForm.address" />
@@ -472,6 +483,8 @@ import {
   updateLandRegion,
   deleteLandRegion,
   assignLandRegion,
+  listLandVillages,
+  createLandVillage,
   listLandsForMap,
   getLand,
   getPlotWorkOrders,
@@ -529,6 +542,9 @@ const regionForm = reactive({ deptId: '', deptName: '', leader: '', phone: '', o
 const assignVisible = ref(false)
 const assigning = ref(false)
 const assignDeptId = ref('')
+const villages = ref([])
+const villageLoading = ref(false)
+const villageCreating = ref(false)
 const selectedLandId = ref('')
 
 /* ---------- S14.53C-6D：三角色数据范围收敛 ----------
@@ -645,13 +661,13 @@ const addressCascadeRef = ref(null)
 const legacyAddress = ref('')
 const store = useUserStore()
 const landForm = reactive({
-  landName: '', landType: '', deptId: '', address: '', landArea: null,
+  landName: '', landType: '', deptId: '', villageCode: '', address: '', landArea: null,
   boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
 })
 
 function resetLandForm() {
   Object.assign(landForm, {
-    landName: '', landType: '', deptId: '', address: '', landArea: null,
+    landName: '', landType: '', deptId: '', villageCode: '', address: '', landArea: null,
     boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
   })
   formFile.value = null
@@ -665,7 +681,7 @@ async function openCreate() {
   formMode.value = 'create'
   resetLandForm()
   formVisible.value = true
-  await loadRegions()
+  await Promise.all([loadRegions(), loadVillages()])
   // 默认归到当前账号所属片区（若是有效片区）；用户可自行改选
   const currentDeptId = String(store.deptId ?? '')
   const match = regions.value.find((r) => String(r.deptId) === currentDeptId)
@@ -676,16 +692,19 @@ async function openEdit(row) {
   resetLandForm()
   editingId.value = row.id
   formVisible.value = true
-  await loadRegions()
+  await Promise.all([loadRegions(), loadVillages()])
   try {
     const d = await getLand(row.id)
     const raw = d?.raw || {}
     const regionMatch = regions.value.find((r) => r.deptName === (row.district || d?.district || ''))
+    const villageMatch = villages.value.find((v) => v.name === (row.village || d?.village || ''))
     Object.assign(landForm, {
       landName: raw.landName || d?.name || '',
       landType: raw.landType || d?.landType || '',
       // 详情实体带 deptId；缺失时按台账行的片区名称匹配；都缺则留空让用户选择
       deptId: raw.deptId != null && raw.deptId !== '' ? String(raw.deptId) : (regionMatch?.deptId || ''),
+      // 行政村归属需按台账行/分组名称匹配村编码；缺失则留空让用户选择
+      villageCode: villageMatch?.code || '',
       address: '',
       landArea: d?.area ?? null,
       // 后端详情返回 WKT 原文，编辑时原样回填，避免重新构造几何
@@ -711,6 +730,7 @@ function validateLandForm() {
   if (!landForm.landName.trim()) return '请填写地块名称'
   if (!landForm.landType.trim()) return '请填写地块类型'
   if (!landForm.deptId) return '请选择所属片区'
+  if (!landForm.villageCode) return '请选择所属行政村'
   const cascadeAddress = landForm.address.trim()
   if (!cascadeAddress && !legacyAddress.value.trim()) return '请选择地块地址（至少选择省 / 市 / 区县）'
   if (cascadeAddress && (addressCascadeRef.value?.getDepth?.() || 0) < 3) return '地块地址至少需选择到区县一级'
@@ -734,6 +754,7 @@ async function submitLandForm() {
     landName: landForm.landName.trim(),
     landType: landForm.landType.trim(),
     deptId: landForm.deptId,
+    villageCode: landForm.villageCode,
     address: landForm.address.trim() || legacyAddress.value.trim(),
     landArea: Number(landForm.landArea),
     boundary: landForm.boundary.trim(),
@@ -874,6 +895,44 @@ async function loadRegions() {
     ElMessage.error(`片区列表加载失败：${e?.message || '未知错误'}`)
   } finally {
     regionLoading.value = false
+  }
+}
+
+async function loadVillages() {
+  villageLoading.value = true
+  try {
+    villages.value = await listLandVillages()
+  } catch (e) {
+    ElMessage.error(`行政村列表加载失败：${e?.message || '未知错误'}`)
+  } finally {
+    villageLoading.value = false
+  }
+}
+
+async function promptAddVillage() {
+  let value
+  try {
+    const res = await ElMessageBox.prompt('请输入行政村名称（2-30 个字符）', '新增行政村', {
+      confirmButtonText: '新增并选择',
+      cancelButtonText: '取消',
+      inputPattern: /^.{2,30}$/,
+      inputErrorMessage: '行政村名称长度需为 2-30 位'
+    })
+    value = String(res.value || '').trim()
+  } catch {
+    return
+  }
+  villageCreating.value = true
+  try {
+    const created = await createLandVillage(value)
+    await loadVillages()
+    const found = villages.value.find((v) => v.name === created.name) || villages.value.find((v) => v.name === value)
+    if (found) landForm.villageCode = found.code
+    ElMessage.success('行政村已新增')
+  } catch (e) {
+    ElMessage.error(`新增行政村失败：${e?.message || '未知错误'}`)
+  } finally {
+    villageCreating.value = false
   }
 }
 

@@ -26,6 +26,8 @@ export const remoteLandRegionCreate = (body) => post('/landPlot/regions', body)
 export const remoteLandRegionUpdate = (deptId, body) => put(`/landPlot/regions/${encodeURIComponent(deptId)}`, body)
 export const remoteLandRegionDelete = (deptId) => del(`/landPlot/regions/${encodeURIComponent(deptId)}`)
 export const remoteLandRegionAssign = (body) => put('/landPlot/regions/assign', body)
+export const remoteLandVillages = () => get('/landPlot/villages')
+export const remoteLandVillageCreate = (villageName) => post('/landPlot/villages', { villageName })
 export const remoteLandQuery = ({ pageNum = 1, pageSize = 1000, ...rest } = {}) =>
   api.getLandPlotQuery({ current: pageNum, size: pageSize, ...rest })
 export const remoteLandGet = (id) => api.getLandPlotById(id)

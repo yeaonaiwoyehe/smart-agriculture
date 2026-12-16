@@ -27,6 +27,7 @@ import com.agri.cms.system.mapper.LandPlotMapper;
 import com.agri.cms.system.mapper.LandPlotSplitMapper;
 import com.agri.cms.system.mapper.LandPlotMergeMapper;
 import com.agri.cms.system.mapper.RegionManageMapper;
+import com.agri.cms.system.mapper.VillageManageMapper;
 import com.agri.cms.system.mapper.GeoJsonLandPlotImportMapper;
 import com.agri.cms.system.mapper.EffectivePointBufferMapper;
 import com.agri.cms.system.service.ILandAddressService;
@@ -106,6 +107,9 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
 
     @Resource
     private RegionManageMapper regionManageMapper;
+
+    @Resource
+    private VillageManageMapper villageManageMapper;
 
     @Override
     @Transactional
@@ -199,6 +203,10 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
         AjaxResult params = AjaxResult.success();
         LandPlot landPlot = new LandPlot();
         BeanUtils.copyProperties(landPlotVO, landPlot);
+        String villageCode = landPlotVO.getVillageCode() == null ? null : landPlotVO.getVillageCode().trim();
+        if (StringUtils.isNotBlank(villageCode) && villageManageMapper.villageName(villageCode) == null) {
+            throw new LandPlotException("所属行政村不存在或已删除，请重新选择所属行政村");
+        }
         try {
             // 检查重复性(排除自身ID)
             if (StringUtils.isNotBlank(landPlot.getLandName()) && StringUtils.isNotBlank(landPlot.getAddress())) {
@@ -225,6 +233,15 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 params.put("url", image);
             }
             params.put("data", saveOrUpdate(landPlot));
+            // 行政村归组：villageCode 为 null 时保持原归属；为空串时清空（台账按地址兜底）；非空时写入/覆盖
+            if (landPlotVO.getVillageCode() != null) {
+                if (villageCode.isEmpty()) {
+                    villageManageMapper.unassignVillage(landPlot.getId());
+                } else {
+                    villageManageMapper.assignVillage(landPlot.getId(), villageCode,
+                            String.valueOf(SecurityUtils.getUserId()));
+                }
+            }
             return params;
         } catch (SQLException | IOException e) {
             throw new LandPlotException(LandPlotConstants.LAND_PLOT_UPDATE_EXCEPTION, e);
@@ -237,6 +254,10 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
         AjaxResult params = AjaxResult.success();
         LandPlot landPlot = new LandPlot();
         BeanUtils.copyProperties(landPlotVO, landPlot);
+        String villageCode = landPlotVO.getVillageCode() == null ? null : landPlotVO.getVillageCode().trim();
+        if (StringUtils.isNotBlank(villageCode) && villageManageMapper.villageName(villageCode) == null) {
+            throw new LandPlotException("所属行政村不存在或已删除，请重新选择所属行政村");
+        }
         try {
             landPlot.setBoundary(new Polygon(landPlotVO.getBoundary()));
             landPlot.setCenterPoint(new org.postgis.Point(landPlotVO.getCenterPoint()));
@@ -265,6 +286,12 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 throw new LandPlotException(LandPlotConstants.LAND_PLOT_ADD_EXCEPTION);
             }
             params.put("data", landPlot);
+
+            // 行政村归组：写入所选行政村；之后台账按村筛选/统计使用该归属
+            if (StringUtils.isNotBlank(villageCode)) {
+                villageManageMapper.assignVillage(landPlot.getId(), villageCode,
+                        String.valueOf(SecurityUtils.getUserId()));
+            }
 
             // 补地块编码：编码单独存在 land_plot_import_code 表，原先只有导入/合并/拆分
             // 才会写入，手工新建的地块在台账一直显示「—」。这里统一补 DK-{id}（幂等）。
