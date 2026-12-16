@@ -2129,8 +2129,9 @@ export async function getLiveTrack(trajectoryId) {
  * 手机实测（自由行走）开始：POST /trajectory/live/walk/start
  * 后端创建无边界演示地块 + 进行中作业单，用于手机浏览器真实 GPS 上报；仅管理端演示使用。
  */
-export async function startPhoneWalk() {
-  const data = unwrapData(await remote.remoteTrajectoryWalkStart()) || {}
+export async function startPhoneWalk(plotId = '') {
+  const body = plotId ? { plotId: toStringId(plotId) } : {}
+  const data = unwrapData(await remote.remoteTrajectoryWalkStart(body)) || {}
   const trajectoryId = toStringId(data.trajectoryId)
   if (!trajectoryId) throw new Error('开始实测失败：后端未返回实测作业单号')
   return {
@@ -2139,7 +2140,9 @@ export async function startPhoneWalk() {
     plotName: data.plotName || '【手机实测】自由行走',
     width: num(data.width) || 200,
     workType: String(data.workType || '4001'),
-    startedAt: data.startedAt || ''
+    startedAt: data.startedAt || '',
+    boundaryVerified: data.boundaryVerified === true,
+    demoPlot: data.demoPlot === true
   }
 }
 
