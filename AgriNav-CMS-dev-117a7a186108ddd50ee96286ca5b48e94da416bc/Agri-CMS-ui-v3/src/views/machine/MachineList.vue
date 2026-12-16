@@ -126,7 +126,7 @@
             </el-table-column>
             <el-table-column label="作业状态" width="92">
               <template #header>
-                <el-tooltip content="按农机联系电话关联作业单：有进行中作业单=作业中；其余一律=闲置" placement="top">
+                <el-tooltip content="有进行中派单或进行中作业单=作业中；其余一律=闲置" placement="top">
                   <span>作业状态</span>
                 </el-tooltip>
               </template>
