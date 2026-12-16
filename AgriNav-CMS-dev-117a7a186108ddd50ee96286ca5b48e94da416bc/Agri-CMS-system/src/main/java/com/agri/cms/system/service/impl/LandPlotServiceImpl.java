@@ -19,6 +19,8 @@ import com.agri.cms.system.domain.dto.LandPlotQueryDTO;
 import com.agri.cms.system.domain.record.LandPlotRecord;
 import com.agri.cms.system.domain.vo.HeatmapDataVO;
 import com.agri.cms.system.domain.vo.LandLedgerDistrict;
+import com.agri.cms.system.domain.vo.LandLedgerGroupStat;
+import com.agri.cms.system.domain.vo.LandLedgerOverview;
 import com.agri.cms.system.domain.vo.LandLedgerRow;
 import com.agri.cms.system.domain.vo.LandPlotVO;
 import com.agri.cms.system.mapper.LandPlotMapper;
@@ -120,12 +122,53 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     }
 
     @Override
-    public IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district) {
+    public IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district, String village) {
         LoginScope scope = LoginScope.current();
         boolean fullScope = scope.isFullScope();
         Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
-        return landPlotMapper.selectLedgerPage(new Page<>(current, size), userId.toString(), keyword, district,
+        return landPlotMapper.selectLedgerPage(new Page<>(current, size), userId.toString(), keyword, district, village,
                 importMapper.hasCodeTable(), landPlotMapper.hasDemoProfiles(), fullScope, deptId);
+    }
+
+    @Override
+    public LandLedgerOverview getLedgerOverview(Long userId, String keyword, String district, String village) {
+        LoginScope scope = LoginScope.current();
+        boolean fullScope = scope.isFullScope();
+        Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
+        boolean codes = importMapper.hasCodeTable();
+        boolean profiles = landPlotMapper.hasDemoProfiles();
+        Map<String, Object> totals = landPlotMapper.selectLedgerTotals(userId.toString(), keyword, district, village,
+                codes, profiles, fullScope, deptId);
+        LandLedgerOverview overview = new LandLedgerOverview();
+        overview.setTotal(longValue(totals, "total"));
+        overview.setArea(doubleValue(totals, "area"));
+        overview.setCodedCount(longValue(totals, "codedCount"));
+        overview.setDemoCount(longValue(totals, "demoCount"));
+        overview.setPendingCount(longValue(totals, "pendingCount"));
+        List<LandLedgerGroupStat> villages = landPlotMapper.selectLedgerVillageStats(userId.toString(), fullScope, deptId);
+        List<LandLedgerGroupStat> districts = landPlotMapper.selectLedgerDistrictStats(userId.toString(), fullScope, deptId);
+        overview.setVillages(villages);
+        overview.setDistricts(districts);
+        return overview;
+    }
+
+    private static Long longValue(Map<String, Object> map, String key) {
+        Object value = mapValue(map, key);
+        return value == null ? 0L : ((Number) value).longValue();
+    }
+
+    private static Double doubleValue(Map<String, Object> map, String key) {
+        Object value = mapValue(map, key);
+        return value == null ? 0D : ((Number) value).doubleValue();
+    }
+
+    private static Object mapValue(Map<String, Object> map, String key) {
+        if (map == null) return null;
+        if (map.containsKey(key)) return map.get(key);
+        for (Map.Entry<String, Object> entry : map.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(key)) return entry.getValue();
+        }
+        return null;
     }
 
     @Override

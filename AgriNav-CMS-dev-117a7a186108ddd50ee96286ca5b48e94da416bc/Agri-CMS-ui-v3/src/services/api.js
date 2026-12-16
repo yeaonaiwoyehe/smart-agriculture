@@ -371,6 +371,58 @@ export async function getLandLedgerSummary() {
 }
 
 /**
+ * 地块台账概览：当前筛选条件（关键字/片区/行政村）下的块数、面积、编码与演示状态汇总，
+ * 以及可选的行政村、片区列表（供筛选下拉）。
+ * 片区=地块所属部门（sys_dept），行政村=VILLAGE 分组（缺失时后端按地址解析兜底）。
+ */
+export async function getLandLedgerOverview(params = {}) {
+  const data = unwrapData(await remote.remoteLandLedgerOverview(params)) || {}
+  const toStats = (list) => (Array.isArray(list) ? list : []).map((item) => ({
+    name: String(item?.name ?? ''),
+    plotCount: Number(item?.plotCount ?? item?.plot_count ?? 0),
+    area: Number(item?.area ?? 0)
+  }))
+  return {
+    total: Number(data.total ?? 0),
+    area: Number(data.area ?? 0),
+    codedCount: Number(data.codedCount ?? 0),
+    demoCount: Number(data.demoCount ?? 0),
+    pendingCount: Number(data.pendingCount ?? 0),
+    villages: toStats(data.villages),
+    districts: toStats(data.districts)
+  }
+}
+
+/** 片区管理：片区统一为田野通下的二级部门（与地块/账号数据权限同一口径） */
+export async function listLandRegions() {
+  const data = unwrapData(await remote.remoteLandRegions())
+  const rows = Array.isArray(data) ? data : []
+  return rows.map((r) => ({
+    deptId: String(r?.deptId ?? r?.dept_id ?? ''),
+    deptName: String(r?.deptName ?? r?.dept_name ?? ''),
+    leader: String(r?.leader ?? ''),
+    phone: String(r?.phone ?? ''),
+    orderNum: Number(r?.orderNum ?? r?.order_num ?? 0),
+    status: String(r?.status ?? '0'),
+    plotCount: Number(r?.plotCount ?? r?.plot_count ?? 0),
+    plotArea: Number(r?.plotArea ?? r?.plot_area ?? 0),
+    userCount: Number(r?.userCount ?? r?.user_count ?? 0)
+  }))
+}
+export async function createLandRegion(payload) {
+  await remote.remoteLandRegionCreate(payload)
+}
+export async function updateLandRegion(deptId, payload) {
+  await remote.remoteLandRegionUpdate(deptId, payload)
+}
+export async function deleteLandRegion(deptId) {
+  await remote.remoteLandRegionDelete(deptId)
+}
+export async function assignLandRegion(deptId, plotIds) {
+  await remote.remoteLandRegionAssign({ deptId, plotIds })
+}
+
+/**
  * Dashboard 专用：地块地图明细只取第一页（≤DASHBOARD_LAND_LIMIT），不走 fetchAllRows 的 20 页串行。
  * 仅做字段适配，不附带 __total —— 展示条数不能充当总数；总数由 getDashboardLandCount() 单独提供。
  * 后端 /landPlot 按 create_time DESC 排序（无次级键），这里不假设“最近 N 块”的稳定语义。
