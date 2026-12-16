@@ -1768,7 +1768,11 @@ export async function removeAgentConversation(id) {
   return payload?.code === 200 || payload?.code === undefined
 }
 export async function listMachineTypes(params = {}) {
-  const query = { pageNum: params.pageNum || 1, pageSize: params.pageSize || 100 }
+  const query = {
+    pageNum: params.pageNum || 1,
+    pageSize: params.pageSize || 100,
+    ...(params.includeDisabled ? { includeDisabled: true } : {})
+  }
   const payload = await remote.remoteMachineryTypeList(query)
   const rows = (payload?.data || []).map((t) => ({
     id: toStringId(t.id),
@@ -1917,6 +1921,18 @@ export async function takeDownMachine(id) {
   if (!id) throw new Error('缺少农机 ID')
   const payload = await remote.remoteMachineryTakeDown(id)
   return payload?.msg || '农机已下架'
+}
+/** 重新上架：PUT /agriculturalMachinery/relist/{id}（有效期已过/已注销会被后端拒绝） */
+export async function relistMachine(id) {
+  if (!id) throw new Error('缺少农机 ID')
+  const payload = await remote.remoteMachineryRelist(id)
+  return payload?.msg || '农机已重新上架'
+}
+/** 物理删除农机档案：DELETE /agriculturalMachinery/remove/{id}（有派单历史会被后端拒绝） */
+export async function removeMachine(id) {
+  if (!id) throw new Error('缺少农机 ID')
+  const payload = await remote.remoteMachineryRemove(id)
+  return payload?.msg || '农机已删除'
 }
 
 function accountingResultFromBackend(data = {}, asPreview) {
