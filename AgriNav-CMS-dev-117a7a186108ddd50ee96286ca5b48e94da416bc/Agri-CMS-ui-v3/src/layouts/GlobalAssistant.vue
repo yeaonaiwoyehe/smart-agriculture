@@ -158,7 +158,6 @@
               :page-context="pageContext"
               :welcome-title="welcomeTitle"
               :welcome-desc="welcomeDesc"
-              :preset-quick-asks="quickAsks"
               compact
               assistant-mode
               @conversation-change="onConversationChange"
@@ -196,13 +195,6 @@ const panelRef = ref(null)
 
 const welcomeTitle = '您好，我是农机智能助手。'
 const welcomeDesc = '我可以帮助您查询作业任务、分析作业异常、查看结算数据以及提供调度建议。'
-const quickAsks = [
-  '今天有哪些待作业地块？',
-  '当前农机作业情况如何？',
-  '帮我分析异常轨迹。',
-  '查询本月结算数据。',
-  '有哪些待处理事项？'
-]
 
 const pageContext = computed(() => ({
   key: route.meta?.menuKey || '',
