@@ -11,6 +11,7 @@ import com.agri.cms.common.utils.uuid.UUID;
 import com.agri.cms.system.domain.*;
 import com.agri.cms.system.domain.dto.AgriculturalMachineryDTO;
 import com.agri.cms.system.domain.vo.AgriculturalMachineryVO;
+import com.agri.cms.system.mapper.AgriculturalMachineryInfoMapper;
 import com.agri.cms.system.service.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,6 +46,8 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     private AgriculturalMachineryImageService agriculturalMachineryImageService;
     @Autowired
     private AgriculturalMachineryInfoService agriculturalMachineryInfoService;
+    @Autowired
+    private AgriculturalMachineryInfoMapper agriculturalMachineryInfoMapper;
     @Autowired
     private AgriculturalMachineryLocationService agriculturalMachineryLocationService;
     @Autowired
@@ -96,6 +99,54 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
         //根据id条件
         wrapper.eq(AgriculturalMachinery::getId, id);
         agriculturalMachineryInfoService.update(wrapper);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void relist(String id) {
+        assertCanManage(id);
+        AgriculturalMachinery target = agriculturalMachineryInfoService.getById(id);
+        if (target == null) {
+            throw new ServiceException("农机不存在", 404);
+        }
+        if (target.getStatus() != null && target.getStatus() == DELETE) {
+            throw new ServiceException("该农机已注销，不能重新上架，请新增农机", 400);
+        }
+        if (target.getEndTime() != null && target.getEndTime().isBefore(LocalDateTime.now())) {
+            throw new ServiceException("该农机有效期已过（" + target.getEndTime().toLocalDate()
+                    + "），请先编辑有效期后再上架", 400);
+        }
+        if (target.getStatus() != null && target.getStatus() == Constants.AVAILABLE) {
+            throw new ServiceException("该农机已经是上架状态", 400);
+        }
+        LambdaUpdateWrapper<AgriculturalMachinery> wrapper = new LambdaUpdateWrapper<>();
+        wrapper.eq(AgriculturalMachinery::getId, id)
+                .set(AgriculturalMachinery::getStatus, Constants.AVAILABLE)
+                .set(AgriculturalMachinery::getUpdateBy, LoginScope.current().getUserId().toString())
+                .set(AgriculturalMachinery::getUpdateTime, LocalDateTime.now());
+        agriculturalMachineryInfoService.update(wrapper);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void remove(String id) {
+        assertCanManage(id);
+        AgriculturalMachinery target = agriculturalMachineryInfoService.getById(id);
+        if (target == null) {
+            throw new ServiceException("农机不存在", 404);
+        }
+        long dispatchCount = agriculturalMachineryInfoMapper.countDispatchesByMachineId(id);
+        if (dispatchCount > 0) {
+            throw new ServiceException("该农机已有 " + dispatchCount + " 条派单记录，不能删除；请使用「下架」保留历史记录", 400);
+        }
+        // 仅删除无派单历史的档案及其图片/作物/作业区域子表
+        agriculturalMachineryCropService.remove(new LambdaQueryWrapper<AgriculturalMachineryCrop>()
+                .eq(AgriculturalMachineryCrop::getAgriculturalMachineryId, id));
+        agriculturalMachineryImageService.remove(new LambdaQueryWrapper<AgriculturalMachineryImage>()
+                .eq(AgriculturalMachineryImage::getAgriculturalMachineryId, id));
+        agriculturalMachineryLocationService.remove(new LambdaQueryWrapper<AgriculturalMachineryLocation>()
+                .eq(AgriculturalMachineryLocation::getAgriculturalMachineryId, id));
+        agriculturalMachineryInfoService.removeById(id);
     }
 
     @Override

@@ -5,6 +5,7 @@
       desc="农机档案与设备管理"
     >
       <template #actions>
+        <el-button v-if="!roleLimited" :icon="Setting" @click="openTypeManager">类型管理</el-button>
         <el-button v-if="!roleLimited" :icon="Plus" @click="openCreate">新增农机</el-button>
         <el-button :icon="Aim" @click="router.push('/monitor')">查看实时位置</el-button>
       </template>
@@ -83,9 +84,8 @@
       </template>
     </el-dialog>
 
-    <!-- S14.53C-6C：档案/地图/类型字典三个页签仅管理员可见；受限角色不加载任何农机数据 -->
-    <el-tabs v-model="tab" class="mt-3" v-if="!roleLimited">
-      <el-tab-pane label="农机档案" name="machines">
+    <!-- 单页农机档案：仅管理员可见；受限角色不加载任何农机数据 -->
+    <div class="mt-3" v-if="!roleLimited">
         <div class="filter-bar">
           <el-input
             v-model="keyword"
@@ -101,9 +101,6 @@
           <span v-if="typeError" class="filter-hint" style="color: var(--el-color-danger)">
             {{ typeError }}<el-button link type="primary" size="small" @click="loadTypes">重试</el-button>
           </span>
-          <el-tooltip content="后端未提供农机与片区的归属字段/接口，暂不支持按片区筛选" placement="bottom">
-            <el-input disabled placeholder="片区筛选暂不支持" style="width: 148px" />
-          </el-tooltip>
           <el-select v-model="listing" placeholder="上架状态" style="width: 118px">
             <el-option v-for="s in listingOptions" :key="s" :label="s" :value="s" />
           </el-select>
@@ -113,12 +110,8 @@
 
         <PanelCard title="农机档案" sub="点击行查看详情" tight>
           <el-table :data="pagedMachines" size="small" row-key="id" style="width: 100%" @row-click="openDetail">
-            <el-table-column label="记录ID" width="132" show-overflow-tooltip>
-              <template #default="{ row }">
-                <span class="cell-main mono">{{ row.id }}</span>
-              </template>
-            </el-table-column>
             <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
+            <el-table-column prop="type" label="类型" width="112" show-overflow-tooltip />
             <el-table-column label="适用作业" min-width="120" show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="workTypeLabel(row)" style="font-size: 11px">{{ workTypeLabel(row) }}</span>
@@ -127,12 +120,6 @@
             </el-table-column>
             <el-table-column label="地址" width="110" show-overflow-tooltip>
               <template #default="{ row }"><span>{{ row.address || '—' }}</span></template>
-            </el-table-column>
-            <el-table-column label="在线状态" width="86">
-              <template #default="{ row }">
-                <StatusTag v-if="row.hasOnlineStatus" :status="row.online ? 'online' : 'offline'" />
-                <span v-else class="hint" style="font-size: 11px">暂无数据</span>
-              </template>
             </el-table-column>
             <el-table-column label="上架状态" width="80">
               <template #default="{ row }"><StatusTag :status="row.available ? '已上架' : '已下架'" /></template>
@@ -143,17 +130,13 @@
                 <span v-else class="hint" style="font-size: 11px">暂无数据</span>
               </template>
             </el-table-column>
-            <el-table-column label="今日面积" width="76" align="right">
-              <template #default="{ row }"><span class="num">{{ row.todayArea === null ? '—' : `${row.todayArea} 亩` }}</span></template>
-            </el-table-column>
-            <el-table-column label="效率" width="66" align="right">
-              <template #default="{ row }"><span class="num">{{ row.efficiency === null ? '—' : `${row.efficiency} 亩/h` }}</span></template>
-            </el-table-column>
-            <el-table-column label="操作" width="166">
+            <el-table-column label="操作" width="232" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
                 <el-button link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
-                <el-button v-if="row.available" link type="danger" size="small" @click.stop="takeDown(row)">下架</el-button>
+                <el-button v-if="row.available" link type="warning" size="small" @click.stop="takeDown(row)">下架</el-button>
+                <el-button v-else link type="success" size="small" @click.stop="relistRow(row)">上架</el-button>
+                <el-button link type="danger" size="small" @click.stop="removeMachineRow(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -166,81 +149,47 @@
             background
           />
         </PanelCard>
-      </el-tab-pane>
+    </div>
 
-      <!-- S13.31 农机类型字典维护 -->
-      <el-tab-pane label="农机类型字典" name="types">
-        <PanelCard title="农机类型字典">
-          <template #extra>
-            <el-button size="small" type="primary" :icon="Plus" @click="openCreateType">新增类型</el-button>
-            <el-button size="small" :icon="Refresh" :loading="typeLoading" @click="loadTypeTable">刷新</el-button>
+    <!-- 农机类型管理 Drawer -->
+    <el-drawer v-model="typeManagerVisible" title="农机类型管理" :size="680" destroy-on-close>
+      <div class="filter-bar">
+        <span class="filter-hint grow">类型用于农机分类、筛选与新增/编辑表单；有农机在用的类型不能停用。</span>
+        <el-button size="small" type="primary" :icon="Plus" @click="openCreateType">新增类型</el-button>
+        <el-button size="small" :icon="Refresh" :loading="typeLoading" @click="loadTypeManager">刷新</el-button>
+      </div>
+      <el-alert v-if="typeError" type="error" :closable="false" show-icon class="mb-2" :title="typeError" />
+      <el-table v-else v-loading="typeLoading" :data="typeManagerRows" size="small" border stripe>
+        <el-table-column prop="name" label="类型名称" min-width="180" />
+        <el-table-column label="使用台数" width="100" align="center">
+          <template #default="{ row }">{{ typeUsage(row) }} 台</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <span :class="['tag', isTypeDeleted(row.status) ? 'red' : (isTypeActive(row.status) ? 'green' : '')]">
+              {{ typeStatusText(row.status) }}
+            </span>
           </template>
-          <el-alert v-if="typeError" type="error" :closable="false" show-icon class="mb-2" :title="typeError" />
-          <el-empty v-else-if="!typeLoading && !typeRows.length" description="后端暂无农机类型，请先在新增" />
-          <el-table v-else :data="typeRows" size="small" border stripe>
-            <el-table-column prop="id" label="ID" width="80" />
-            <el-table-column prop="name" label="类型名称" min-width="140" />
-            <el-table-column label="状态" width="110">
-              <template #default="{ row }">
-                <span :class="['tag', isTypeDeleted(row.status) ? 'red' : (isTypeActive(row.status) ? 'green' : '')]">
-                  {{ typeStatusText(row.status) }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="120" fixed="right">
-              <template #default="{ row }">
-                <el-button size="small" link @click="openEditType(row)">编辑</el-button>
-                <el-button v-if="isTypeActive(row.status)" size="small" link type="warning" @click="handleDeleteType(row)">停用</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </PanelCard>
-      </el-tab-pane>
-
-      <!-- 机手作业进度：谁负责哪块地、进行到哪一步（数据由认领/派单→任务→地块→作业单推导） -->
-      <el-tab-pane label="机手进度" name="progress">
-        <PanelCard title="机手作业进度" sub="谁负责哪块地、进行到哪一步">
-          <template #extra>
-            <el-select v-model="progressFilter" size="small" style="width: 136px" @change="loadProgress">
-              <el-option label="全部进度" value="" />
-              <el-option label="已分配待开工" value="ASSIGNED" />
-              <el-option label="进行中" value="IN_PROGRESS" />
-              <el-option label="已完成" value="COMPLETED" />
-              <el-option label="已取消" value="CANCELLED" />
-            </el-select>
-            <el-button size="small" :icon="Refresh" :loading="progressLoading" @click="loadProgress">刷新</el-button>
+        </el-table-column>
+        <el-table-column label="操作" width="160" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" link type="primary" @click="openEditType(row)">编辑</el-button>
+            <el-button
+              v-if="isTypeActive(row.status)"
+              size="small"
+              link
+              type="warning"
+              :disabled="typeUsage(row) > 0"
+              :title="typeUsage(row) > 0 ? '该类型仍有农机在用，请先调整这些农机的类型' : ''"
+              @click="handleDeleteType(row)"
+            >停用</el-button>
+            <el-button v-else size="small" link type="success" @click="handleEnableType(row)">启用</el-button>
           </template>
-          <el-alert v-if="progressError" type="error" :closable="false" show-icon class="mb-2" :title="progressError" />
-          <el-empty v-else-if="!progressLoading && !progressRows.length" description="暂无已分配或已认领的任务" />
-          <el-table v-else v-loading="progressLoading" :data="progressRows" size="small" border stripe>
-            <el-table-column label="机手" min-width="150">
-              <template #default="{ row }">
-                <div>{{ row.operatorNick || row.operatorName || row.operatorId }}</div>
-                <div class="cell-sub mono">{{ row.operatorName }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column prop="taskName" label="任务" min-width="130" show-overflow-tooltip />
-            <el-table-column label="地块" min-width="150" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.plotName || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="面积(亩)" width="92" align="right">
-              <template #default="{ row }">{{ row.area ?? '—' }}</template>
-            </el-table-column>
-            <el-table-column label="进度" width="130">
-              <template #default="{ row }"><StatusTag :status="row.progressText" /></template>
-            </el-table-column>
-            <el-table-column label="作业单" width="160">
-              <template #default="{ row }"><span class="mono">{{ row.workOrderId || '—' }}</span></template>
-            </el-table-column>
-            <el-table-column label="最近更新" width="140">
-              <template #default="{ row }">{{ formatTime(row.updateTime) || '—' }}</template>
-            </el-table-column>
-          </el-table>
-        </PanelCard>
-      </el-tab-pane>
-    </el-tabs>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
 
-    <!-- 农机类型字典 Dialog -->
+    <!-- 农机类型 Dialog -->
     <el-dialog v-model="typeDialog" :title="typeForm.id ? '编辑农机类型' : '新增农机类型'" width="420px" destroy-on-close>
       <el-form :model="typeForm" label-width="100px" size="default">
         <el-form-item label="类型名称" required>
@@ -252,7 +201,11 @@
             active-text="启用"
             inactive-text="停用"
             inline-prompt
+            :disabled="typeForm.usage > 0"
           />
+          <span v-if="typeForm.usage > 0" class="filter-hint" style="margin-left: 10px">
+            该类型仍有 {{ typeForm.usage }} 台农机在用，不能停用
+          </span>
         </el-form-item>
         <el-form-item v-else>
           <span class="filter-hint">新增后默认为启用状态（后端强制 status=0），无需选择。</span>
@@ -271,16 +224,11 @@
             <div class="detail-title">{{ detail.name }} · {{ detail.type }}</div>
             <div class="detail-sub">{{ detail.address || '地址未填写' }}</div>
           </div>
-          <StatusTag v-if="detail.hasOnlineStatus" :status="detail.online ? 'online' : 'offline'" />
-          <StatusTag v-else label="在线状态暂无" status="" />
           <StatusTag :status="detail.available ? '已上架' : '已下架'" />
           <StatusTag v-if="detail.workStatus" :status="detail.workStatus" />
         </div>
 
         <div class="detail-grid">
-          <div class="detail-field"><div class="detail-label">记录ID</div><div class="detail-value mono">{{ detail.id }}</div></div>
-          <div class="detail-field"><div class="detail-label">今日作业面积</div><div class="detail-value">{{ detail.todayArea === null ? '暂无数据' : `${detail.todayArea} 亩` }}</div></div>
-          <div class="detail-field"><div class="detail-label">作业效率</div><div class="detail-value">{{ detail.efficiency === null ? '暂无数据' : `${detail.efficiency} 亩/小时` }}</div></div>
           <div class="detail-field"><div class="detail-label">累计作业面积</div><div class="detail-value">{{ detail.totalArea === null ? '暂无数据' : `${detail.totalArea} 亩` }}</div></div>
           <div class="detail-field"><div class="detail-label">有效期至</div><div class="detail-value">{{ formatTime(detail.endTime) || '未设置' }}</div></div>
         </div>
@@ -346,10 +294,9 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Aim, Picture, Plus, Refresh } from '@element-plus/icons-vue'
-import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, listWorkTypes, createMachine, updateMachine, takeDownMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
+import { Aim, Picture, Plus, Refresh, Setting } from '@element-plus/icons-vue'
+import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, listWorkTypes, createMachine, updateMachine, takeDownMachine, relistMachine, removeMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
 import { listCrops } from '@/api/crop'
-import { get } from '@/utils/request'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -376,39 +323,6 @@ const WORK_LOCATION_TIMEOUT = 20000
 const WORK_LOCATION_STALE_HOURS = 48
 /* 单账号失败后的重试次数（不含首次） */
 const WORK_LOCATION_RETRY = 1
-
-const tab = ref('machines')
-
-/* ---------------- 机手作业进度（第三个页签） ----------------
- * GET /operatorProgress/list：按机手列出「哪块地 + 干到哪一步」，
- * 进度由后端从认领/派单 → 任务 → 地块 → 作业单推导，不在前端拼接。
- * 首次切到该页签才请求，避免进入页面就多发一次。
- */
-const progressRows = ref([])
-const progressLoading = ref(false)
-const progressError = ref('')
-const progressFilter = ref('')
-let progressLoaded = false
-
-async function loadProgress() {
-  progressLoading.value = true
-  progressError.value = ''
-  try {
-    const res = await get('/operatorProgress/list', progressFilter.value ? { progress: progressFilter.value } : undefined)
-    const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : [])
-    progressRows.value = list
-    progressLoaded = true
-  } catch (error) {
-    progressRows.value = []
-    progressError.value = `机手进度加载失败：${error?.response?.data?.msg || error?.message || '未知错误'}`
-  } finally {
-    progressLoading.value = false
-  }
-}
-
-watch(tab, (name) => {
-  if (name === 'progress' && !progressLoaded) loadProgress()
-})
 
 const allMachines = ref([])
 const baseError = ref('')
@@ -442,13 +356,14 @@ const tlUser = computed(() => !isAdmin.value && isTeamLeader())
 const financeUser = computed(() => isFinance())
 const roleLimited = computed(() => !isAdmin.value)
 const machineTypes = ref([])
-const typeRows = computed(() => machineTypes.value)
+const typeManagerRows = ref([])
+const typeManagerVisible = ref(false)
 const typeLoading = ref(false)
 const typeError = ref('')
 /* S13.31 农机类型字典 Dialog */
 const typeDialog = ref(false)
 const typeSubmitting = ref(false)
-const typeForm = reactive({ id: '', name: '', isActive: true })
+const typeForm = reactive({ id: '', name: '', isActive: true, usage: 0 })
 const crops = ref([])
 /* 作物字典为空/失败时明确提示：农机 DTO 的 cropId 为必填，字典为空会直接阻塞新增与编辑 */
 const cropError = ref('')
@@ -543,8 +458,39 @@ async function loadTypes() {
   }
 }
 
-/* ---------- S13.31 农机类型字典 CRUD ---------- */
-function loadTypeTable() { return loadTypes() }
+/* ---------- 农机类型管理（抽屉） ---------- */
+async function loadTypeManager() {
+  if (roleLimited.value) return
+  typeLoading.value = true
+  typeError.value = ''
+  try {
+    const { rows } = await listMachineTypes({ pageSize: 200, includeDisabled: true })
+    typeManagerRows.value = rows
+    // 筛选/新增表单只使用启用类型；管理列表同时展示已停用，便于重新启用
+    machineTypes.value = rows.filter((r) => isTypeActive(r.status))
+    if (!rows.length) typeError.value = '后端暂无农机类型，请点击「新增类型」创建'
+  } catch (e) {
+    typeManagerRows.value = []
+    typeError.value = `农机类型加载失败：${e?.message || '未知错误'}`
+  } finally {
+    typeLoading.value = false
+  }
+}
+
+function openTypeManager() {
+  typeManagerVisible.value = true
+  loadTypeManager()
+}
+
+function typeUsage(row) {
+  if (!row?.id) return 0
+  const id = String(row.id)
+  return allMachines.value.filter((m) => {
+    const rawTypeId = String(m?.raw?.typeId ?? '')
+    if (rawTypeId) return rawTypeId === id
+    return m?.type === row.name
+  }).length
+}
 
 /* 后端 status 为 Integer：0=启用（NOT_DELETED）、1=停用（DELETED）。兼容数字字符串；未知值不误判为启用。 */
 function isTypeActive(status) { return Number(status) === MACHINE_TYPE_STATUS.NOT_DELETED }
@@ -559,6 +505,7 @@ function openCreateType() {
   typeForm.id = ''
   typeForm.name = ''
   typeForm.isActive = true
+  typeForm.usage = 0
   typeDialog.value = true
 }
 
@@ -567,6 +514,7 @@ function openEditType(row) {
   typeForm.name = row.name
   // 编辑回显真实状态：停用记录默认仍为停用，保存不会误启用。
   typeForm.isActive = isTypeActive(row.status)
+  typeForm.usage = typeUsage(row)
   typeDialog.value = true
 }
 
@@ -584,7 +532,7 @@ async function submitTypeDialog() {
       : await addMachineType(typeForm.name.trim())
     ElMessage.success(msg || '保存成功')
     typeDialog.value = false
-    await loadTypeTable()
+    await Promise.all([loadTypeManager(), loadBase()])
   } catch (e) {
     // 失败保留 Dialog 与输入，不自动重试。
     ElMessage.error(`保存失败：${e.message || '未知错误'}`)
@@ -594,9 +542,13 @@ async function submitTypeDialog() {
 }
 
 async function handleDeleteType(row) {
+  if (typeUsage(row) > 0) {
+    ElMessage.warning('该类型仍有农机在用，请先调整这些农机的类型后再停用')
+    return
+  }
   try {
     await ElMessageBox.confirm(
-      `确定停用农机类型「${row.name}」吗？此操作调用真实 DELETE 接口，后端将 status 置为 1（逻辑停用），而非物理删除。`,
+      `确定停用农机类型「${row.name}」吗？停用后不再出现在农机类型下拉与筛选中，可在「类型管理」中重新启用。`,
       '停用确认',
       { type: 'warning', confirmButtonText: '确认停用', cancelButtonText: '取消' }
     )
@@ -604,9 +556,19 @@ async function handleDeleteType(row) {
   try {
     const msg = await deleteMachineType(row.id)
     ElMessage.success(msg || '已停用')
-    await loadTypeTable()
+    await Promise.all([loadTypeManager(), loadBase()])
   } catch (e) {
     ElMessage.error(`停用失败：${e.message || '未知错误'}`)
+  }
+}
+
+async function handleEnableType(row) {
+  try {
+    const msg = await updateMachineType(row.id, row.name, MACHINE_TYPE_STATUS.NOT_DELETED)
+    ElMessage.success(msg || '类型已启用')
+    await Promise.all([loadTypeManager(), loadBase()])
+  } catch (e) {
+    ElMessage.error(`启用失败：${e.message || '未知错误'}`)
   }
 }
 
@@ -728,6 +690,41 @@ async function takeDown(row) {
   } catch (e) {
     const m = e?.payload?.msg || e?.message || '未知错误'
     ElMessage.error(/403|无权限|Forbidden|权限/i.test(m) ? `无权限（home:agriculturalMachinery:remove）：${m}` : `下架失败：${m}`)
+  }
+}
+async function relistRow(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确认重新上架农机「${row.name}」？上架后重新进入派单候选；若有效期已过，需先编辑有效期再上架。`,
+      '上架农机',
+      { type: 'warning', confirmButtonText: '确认上架', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  try {
+    const msg = await relistMachine(row.id)
+    ElMessage.success(msg)
+    await loadBase()
+  } catch (e) {
+    const m = e?.payload?.msg || e?.message || '未知错误'
+    ElMessage.error(/403|无权限|Forbidden|权限/i.test(m) ? `无权限（home:agriculturalMachinery:update）：${m}` : `上架失败：${m}`)
+  }
+}
+async function removeMachineRow(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除农机「${row.name}」？删除档案会同时移除其图片、作物与作业区域；有派单记录的农机不能删除，只能下架保留历史。`,
+      '删除农机',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  try {
+    const msg = await removeMachine(row.id)
+    ElMessage.success(msg || '农机已删除')
+    await loadBase()
+    if (typeManagerVisible.value) await loadTypeManager()
+  } catch (e) {
+    const m = e?.payload?.msg || e?.message || '未知错误'
+    ElMessage.error(/403|无权限|Forbidden|权限/i.test(m) ? `无权限（home:agriculturalMachinery:remove）：${m}` : `删除失败：${m}`)
   }
 }
 const pagedMachines = computed(() => tableMachines.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))

@@ -119,6 +119,8 @@ export const remoteMachineryTypeDelete = (id) => del(`/agriculturalMachineryType
 export const remoteMachineryCreate = (form) => post('/agriculturalMachinery/add', form)
 export const remoteMachineryUpdate = (form) => put('/agriculturalMachinery', form)
 export const remoteMachineryTakeDown = (id) => del(`/agriculturalMachinery/${encodeURIComponent(id)}`)
+export const remoteMachineryRelist = (id) => put(`/agriculturalMachinery/relist/${encodeURIComponent(id)}`)
+export const remoteMachineryRemove = (id) => del(`/agriculturalMachinery/remove/${encodeURIComponent(id)}`)
 
 /* ---------- 轨迹核算与回放（S13.6，均为只读接口） ----------
  * POST /trajectory/accounting/preview  Body PreviewRequest{plotId,widthCm,segments}

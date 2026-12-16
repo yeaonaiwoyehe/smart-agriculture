@@ -60,6 +60,28 @@ public class AgriculturalMachineryController extends BaseController {
     }
 
     /**
+     * 重新上架（下架 -> 上架）
+     */
+    @PutMapping("/relist/{id}")
+    @Operation(summary = "重新上架农机")
+    @PreAuthorize("@ss.hasPermi('home:agriculturalMachinery:update')")
+    public AjaxResult relist(@PathVariable(name = "id") String id) {
+        agriculturalMachineryService.relist(id);
+        return AjaxResult.success("农机已重新上架");
+    }
+
+    /**
+     * 物理删除农机档案（有派单历史时拒绝）
+     */
+    @DeleteMapping("/remove/{id}")
+    @Operation(summary = "删除农机档案")
+    @PreAuthorize("@ss.hasPermi('home:agriculturalMachinery:remove')")
+    public AjaxResult remove(@PathVariable(name = "id") String id) {
+        agriculturalMachineryService.remove(id);
+        return AjaxResult.success("农机已删除");
+    }
+
+    /**
      * 查询农机找活的信息
      *
      * @param agriculturalMachineryDTO
