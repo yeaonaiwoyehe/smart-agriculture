@@ -573,8 +573,9 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
         // 适用作业类型：把逗号分隔的 work 表 ID 翻译成作业名称（如 4002 -> 旋耕）
         vo.setWorkTypeNames(resolveWorkTypeNames(machinery.getWorkTypeIds(), workNameMap));
 
-        // 作业量统计：按农机联系方式（机手手机号）关联已结束的作业单
-        fillWorkStats(vo, machinery.getPhoneNumber());
+        // 作业状态与作业量：按真实业务链路关联 农机 → 派单(machine_id) → 农活(farm_work_id) → 作业单(farm_work_id)；
+        // 不再用联系电话拼接作业单（联系电话只是档案联系方式，与作业单归属无必然关系）。
+        fillWorkStats(vo);
 
         return vo;
     }
@@ -605,34 +606,44 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     }
 
     /**
-     * 农机作业量：今日面积 / 效率 / 累计面积。
+     * 农机作业状态与作业量：今日面积 / 效率 / 累计面积。
      *
-     * 数据来源是 trajectory_info（按 phone_number 关联），口径：
+     * 数据链路：农机(id) → work_dispatch.machine_id → work_dispatch.farm_work_id
+     * → trajectory_info.farm_work_id。联系电话仅作档案联系方式，不参与作业单归属。
      * <ul>
-     *   <li>累计面积 = 该手机号下所有已结束作业单（status=1）的核算面积之和；</li>
-     *   <li>今日面积 = 其中 end_time 落在今天的部分；</li>
-     *   <li>效率 = 今日面积 / 今日作业时长（小时），时长为 start_time→end_time 之和。</li>
+     *   <li>作业状态：有 ACCEPTED/DISPATCHED 派单，或关联作业单存在 status=0 进行中 → 作业中；否则闲置；</li>
+     *   <li>累计面积 = 关联的已结束作业单（status=1）核算面积之和；</li>
+     *   <li>今日面积 = 其中 end_time 落在今天的部分；效率 = 今日面积 / 今日作业时长；</li>
+     *   <li>没有关联派单/作业单时面积保持 null，页面显示「暂无数据」，不编造。</li>
      * </ul>
-     * 没有机手手机号或没有作业单时保持 null，页面显示「暂无数据」，不编造。
      */
-    private void fillWorkStats(AgriculturalMachineryVO vo, String phoneNumber) {
+    private void fillWorkStats(AgriculturalMachineryVO vo) {
         // 作业状态只有两种：有进行中派单/进行中作业单=作业中，其余一律=闲置
         vo.setWorkStatus("闲置");
-        if (vo.getId() != null) {
-            Long openDispatches = workDispatchMapper.selectCount(new LambdaQueryWrapper<WorkDispatch>()
-                    .eq(WorkDispatch::getMachineId, vo.getId())
-                    .in(WorkDispatch::getStatus, List.of(WorkDispatch.STATUS_ACCEPTED, WorkDispatch.STATUS_DISPATCHED)));
-            if (openDispatches != null && openDispatches > 0) {
-                vo.setWorkStatus("作业中");
-            }
-        }
-        if (phoneNumber == null || phoneNumber.isBlank()) {
+        if (vo.getId() == null) {
             return;
         }
         try {
+            List<WorkDispatch> dispatches = workDispatchMapper.selectList(
+                    new LambdaQueryWrapper<WorkDispatch>()
+                            .eq(WorkDispatch::getMachineId, vo.getId())
+                            .ne(WorkDispatch::getStatus, WorkDispatch.STATUS_CANCELLED));
+            boolean hasOpenDispatch = dispatches.stream().anyMatch(d ->
+                    WorkDispatch.STATUS_ACCEPTED.equals(d.getStatus())
+                            || WorkDispatch.STATUS_DISPATCHED.equals(d.getStatus()));
+            if (hasOpenDispatch) {
+                vo.setWorkStatus("作业中");
+            }
+            Set<String> farmWorkIds = dispatches.stream()
+                    .map(WorkDispatch::getFarmWorkId)
+                    .filter(id -> id != null && !id.isBlank())
+                    .collect(Collectors.toSet());
+            if (farmWorkIds.isEmpty()) {
+                return;
+            }
             List<TrajectoryInfo> orders = trajectoryInfoService.list(
                     new LambdaQueryWrapper<TrajectoryInfo>()
-                            .eq(TrajectoryInfo::getPhoneNumber, phoneNumber));
+                            .in(TrajectoryInfo::getFarmWorkId, farmWorkIds));
             if (orders.isEmpty()) {
                 return;
             }
@@ -668,7 +679,7 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
                     : null);
         } catch (RuntimeException e) {
             // 统计属于增强展示，失败不影响档案列表
-            log.warn("农机作业量统计失败 phone={}", phoneNumber, e);
+            log.warn("农机作业量统计失败 machine={}", vo.getId(), e);
         }
     }
 
