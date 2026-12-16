@@ -157,8 +157,29 @@
 .chat-scroll {
   flex: 1;
   overflow-y: auto;
+  /* 固定预留滚动条槽位：消息长短变化导致滚动条出现/消失时，内容宽度不再左右抖动 */
+  scrollbar-gutter: stable;
+  /* 滚到边界时不把外层页面一起带着滚，避免面板/页面被“拉扯” */
+  overscroll-behavior: contain;
+  /* 自动滚底由脚本控制，关闭浏览器滚动锚定避免两套滚动逻辑互相拉扯 */
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(20, 81, 61, 0.26) transparent;
   padding: 4px 2px 10px;
   min-height: 0;
+}
+.chat-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.chat-scroll::-webkit-scrollbar-thumb {
+  background: rgba(20, 81, 61, 0.22);
+  border-radius: 8px;
+}
+.chat-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(20, 81, 61, 0.36);
+}
+.chat-scroll::-webkit-scrollbar-track {
+  background: transparent;
 }
 .msg {
   display: flex;
