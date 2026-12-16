@@ -422,14 +422,18 @@
           </el-select>
         </el-form-item>
         <el-form-item label="农机" required>
-          <el-select v-model="assignForm.machineId" filterable clearable placeholder="选择具体农机（哪台车干活）" style="width: 100%">
+          <el-select v-model="assignForm.machineId" filterable clearable placeholder="选择具体农机（哪台车干活）" no-data-text="暂无可派农机（全部在用或已下架）" style="width: 100%">
             <el-option
               v-for="m in machineOptions"
               :key="m.id"
-              :label="m.typeName ? `${m.name}（${m.typeName}）` : m.name"
+              :label="machineOptionLabel(m)"
               :value="m.id"
+              :disabled="m.occupied"
             />
           </el-select>
+          <div class="hint" style="margin-top: 4px; line-height: 1.6">
+            已被进行中派单占用的农机不可选择；完成、取消或超时后自动释放。批量派单会把这台农机同时绑定到本批全部任务。
+          </div>
         </el-form-item>
         <el-form-item label="截止时间" required>
           <el-date-picker v-model="assignForm.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm" placeholder="必须晚于当前时间" style="width: 100%" />
@@ -498,7 +502,7 @@ import {
   cancelDispatch, completeDispatch,
   createTask, dispatchBatch, dispatchOne,
   getDispatch, getDispatchStats, getDispatchSuggestions, listDispatches,
-  listLands, listLandsForMap, listMachines, listTasks, listWorkTypes, refreshDispatchTimeout,
+  listLands, listLandsForMap, listDispatchMachineOptions, listTasks, listWorkTypes, refreshDispatchTimeout,
   revokeTask, updateTask
 } from '@/services/api'
 import { useUserStore } from '@/stores/user'
@@ -1240,24 +1244,21 @@ const assignVisible = ref(false)
 const assignMode = ref('single')
 const assignSubmitting = ref(false)
 const assignForm = reactive({ farmWorkId: '', farmWorkIds: [], assigneeId: '', machineId: '', deadline: '', unitPrice: '', remark: '' })
-// 可选农机：派单必须落到具体设备（同一机手可能有多台车）
+// 可选农机：派单必须落到具体设备；仅上架农机，已被进行中派单占用的由后端标记并禁用
 const machineOptions = ref([])
-let machineOptionsLoaded = false
 async function loadMachineOptions() {
-  if (machineOptionsLoaded) return
   try {
-    const res = await listMachines({ pageNum: 1, pageSize: 500 })
-    const rows = Array.isArray(res?.rows) ? res.rows : (Array.isArray(res) ? res : [])
-    machineOptions.value = rows.map((m) => ({
-      id: String(m.id ?? m.raw?.id ?? ''),
-      name: m.name || m.raw?.name || String(m.id),
-      typeName: m.type || m.typeName || '',
-      workTypeIds: String(m.workTypeIds ?? m.raw?.workTypeIds ?? '')
-    })).filter((m) => m.id)
-    machineOptionsLoaded = true
+    machineOptions.value = await listDispatchMachineOptions()
   } catch (e) {
     machineOptions.value = []
   }
+}
+function machineOptionLabel(m) {
+  if (!m) return ''
+  if (m.occupied) {
+    return `${m.name} · 已占用（${m.dispatchNo || '派单中'}${m.assigneeNick ? ' / ' + m.assigneeNick : ''}）`
+  }
+  return m.name
 }
 const assignTaskOptions = computed(() => {
   // 只使用后端下发的「待派作业」：已排除已认领、已派单、进行中、已完成的任务。
@@ -1284,6 +1285,8 @@ async function submitAssign() {
   if (assignMode.value === 'batch' && !assignForm.farmWorkIds.length) return ElMessage.warning('请至少选择一条作业需求')
   if (!assignForm.assigneeId) return ElMessage.warning('请选择机手')
   if (!assignForm.machineId) return ElMessage.warning('请选择农机（哪台车干活），否则无法确认实际作业设备')
+  const selectedMachine = machineOptions.value.find((m) => m.id === assignForm.machineId)
+  if (selectedMachine?.occupied) return ElMessage.warning('所选农机已被其他进行中派单占用，请重新选择')
   if (!assignForm.deadline) return ElMessage.warning('请选择截止时间')
   const deadlineTs = parseTime(assignForm.deadline)
   if (deadlineTs === null || deadlineTs <= Date.now()) return ElMessage.warning('截止时间必须晚于当前时间')
@@ -1299,6 +1302,7 @@ async function submitAssign() {
       const res = await dispatchBatch({
         farmWorkIds: assignForm.farmWorkIds,
         assigneeId: assignForm.assigneeId,
+        machineId: assignForm.machineId,
         deadline: assignForm.deadline,
         remark: assignForm.remark
       })
@@ -1330,6 +1334,7 @@ async function submitAssign() {
     }
   } finally {
     assignSubmitting.value = false
+    await loadMachineOptions()
   }
 }
 
