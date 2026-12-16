@@ -17,9 +17,6 @@
       <div v-else v-loading="crop.loading">
         <el-table v-if="crop.list.length" :data="crop.list" size="small" style="width: 100%">
           <el-table-column prop="cropName" label="作物名称" min-width="180" />
-          <el-table-column label="作物 ID" min-width="200">
-            <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
-          </el-table-column>
           <el-table-column label="操作" width="130" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click="openCropEdit(row)">编辑</el-button>
@@ -48,9 +45,6 @@
       <div v-else v-loading="work.loading">
         <el-table v-if="work.list.length" :data="work.list" size="small" style="width: 100%">
           <el-table-column prop="workName" label="作业项名称" min-width="180" />
-          <el-table-column label="作业项 ID" min-width="200">
-            <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
-          </el-table-column>
           <el-table-column label="操作" width="130" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click="openWorkEdit(row)">编辑</el-button>
