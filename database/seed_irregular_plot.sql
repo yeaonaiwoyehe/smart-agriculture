@@ -58,6 +58,11 @@ ON CONFLICT (id) DO UPDATE SET
   owner_phone = EXCLUDED.owner_phone,
   dept_id = EXCLUDED.dept_id;
 
+-- 1.1) 一地一码：编码单独存在 land_plot_import_code 表（新建地块时要补 DK-{id}）
+INSERT INTO land_plot_import_code (plot_code, land_plot_id, create_by, create_time)
+VALUES ('DK-9005', 9005, '1', (now() AT TIME ZONE 'Asia/Shanghai'))
+ON CONFLICT DO NOTHING;
+
 -- 2) 农活任务：冬小麦播种·斜角地（status=0 可接单，已派给农机手1）
 INSERT INTO farm_work (id, name, area, end_time, phone_number, create_by, create_time, status)
 VALUES (
