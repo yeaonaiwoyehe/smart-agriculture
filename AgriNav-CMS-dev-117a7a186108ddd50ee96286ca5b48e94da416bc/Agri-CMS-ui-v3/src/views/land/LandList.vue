@@ -316,6 +316,14 @@
       <el-form label-width="92px">
         <el-form-item label="地块名称" required><el-input v-model="landForm.landName" maxlength="50" placeholder="如：示范田-13 规则矩形" /></el-form-item>
         <el-form-item label="地块类型" required><el-input v-model="landForm.landType" placeholder="后端取值示例：新增 / 插花地" /></el-form-item>
+        <el-form-item label="所属片区" required>
+          <div style="width: 100%">
+            <el-select v-model="landForm.deptId" placeholder="请选择所属片区" style="width: 100%" :loading="regionLoading">
+              <el-option v-for="r in regions" :key="r.deptId" :label="r.deptName" :value="r.deptId" />
+            </el-select>
+            <div class="hint" style="margin-top: 4px">片区由你直接选择，保存后即按该片区统计，并影响队长数据权限范围；也可在台账勾选后批量「调整片区」。</div>
+          </div>
+        </el-form-item>
         <el-form-item label="地块地址" required>
           <div style="width: 100%">
             <AddressCascade ref="addressCascadeRef" v-model="landForm.address" />
@@ -477,6 +485,7 @@ import {
 } from '@/services/api'
 // S14.53C-6D：三角色数据范围收敛
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
+import { useUserStore } from '@/stores/user'
 
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -634,14 +643,15 @@ const editingId = ref('')
 const addressCascadeRef = ref(null)
 // 后端 LandPlotVO 只保存 address 文本，不含行政区划编码；旧地址无法反解，编辑时原样保留
 const legacyAddress = ref('')
+const store = useUserStore()
 const landForm = reactive({
-  landName: '', landType: '', address: '', landArea: null,
+  landName: '', landType: '', deptId: '', address: '', landArea: null,
   boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
 })
 
 function resetLandForm() {
   Object.assign(landForm, {
-    landName: '', landType: '', address: '', landArea: null,
+    landName: '', landType: '', deptId: '', address: '', landArea: null,
     boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
   })
   formFile.value = null
@@ -651,22 +661,31 @@ function resetLandForm() {
   legacyAddress.value = ''
   addressCascadeRef.value?.reset()
 }
-function openCreate() {
+async function openCreate() {
   formMode.value = 'create'
   resetLandForm()
   formVisible.value = true
+  await loadRegions()
+  // 默认归到当前账号所属片区（若是有效片区）；用户可自行改选
+  const currentDeptId = String(store.deptId ?? '')
+  const match = regions.value.find((r) => String(r.deptId) === currentDeptId)
+  if (match) landForm.deptId = match.deptId
 }
 async function openEdit(row) {
   formMode.value = 'edit'
   resetLandForm()
   editingId.value = row.id
   formVisible.value = true
+  await loadRegions()
   try {
     const d = await getLand(row.id)
     const raw = d?.raw || {}
+    const regionMatch = regions.value.find((r) => r.deptName === (row.district || d?.district || ''))
     Object.assign(landForm, {
       landName: raw.landName || d?.name || '',
       landType: raw.landType || d?.landType || '',
+      // 详情实体带 deptId；缺失时按台账行的片区名称匹配；都缺则留空让用户选择
+      deptId: raw.deptId != null && raw.deptId !== '' ? String(raw.deptId) : (regionMatch?.deptId || ''),
       address: '',
       landArea: d?.area ?? null,
       // 后端详情返回 WKT 原文，编辑时原样回填，避免重新构造几何
@@ -691,6 +710,7 @@ function onPickFormFile(e) {
 function validateLandForm() {
   if (!landForm.landName.trim()) return '请填写地块名称'
   if (!landForm.landType.trim()) return '请填写地块类型'
+  if (!landForm.deptId) return '请选择所属片区'
   const cascadeAddress = landForm.address.trim()
   if (!cascadeAddress && !legacyAddress.value.trim()) return '请选择地块地址（至少选择省 / 市 / 区县）'
   if (cascadeAddress && (addressCascadeRef.value?.getDepth?.() || 0) < 3) return '地块地址至少需选择到区县一级'
@@ -713,6 +733,7 @@ async function submitLandForm() {
   const payload = {
     landName: landForm.landName.trim(),
     landType: landForm.landType.trim(),
+    deptId: landForm.deptId,
     address: landForm.address.trim() || legacyAddress.value.trim(),
     landArea: Number(landForm.landArea),
     boundary: landForm.boundary.trim(),
