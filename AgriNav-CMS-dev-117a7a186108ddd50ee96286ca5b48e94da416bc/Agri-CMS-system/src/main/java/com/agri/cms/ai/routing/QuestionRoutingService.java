@@ -4,6 +4,7 @@ import com.agri.cms.ai.agent.TaskCard;
 import com.agri.cms.ai.agent.TaskQueryResult;
 import com.agri.cms.ai.agent.TaskQueryService;
 import com.agri.cms.ai.agent.UnfinishedWorksService;
+import com.agri.cms.ai.agent.AiFarmWorkCreateService;
 import com.agri.cms.ai.agent.WorkOrderService;
 import com.agri.cms.ai.client.LlmClient;
 import com.agri.cms.ai.conversation.AgentConversation;
@@ -60,6 +61,7 @@ public class QuestionRoutingService {
     private final TaskQueryService taskQueryService;
     private final WorkOrderService workOrderService;
     private final UnfinishedWorksService unfinishedWorksService;
+    private final AiFarmWorkCreateService aiFarmWorkCreateService;
     private final AiScopeGuard scopeGuard;
     private final ScopeClassifier scopeClassifier;
     private final PromptTemplateManager promptTemplateManager;
@@ -72,6 +74,7 @@ public class QuestionRoutingService {
                                   TaskQueryService taskQueryService,
                                   WorkOrderService workOrderService,
                                   UnfinishedWorksService unfinishedWorksService,
+                                  AiFarmWorkCreateService aiFarmWorkCreateService,
                                   AiScopeGuard scopeGuard,
                                   ScopeClassifier scopeClassifier,
                                   PromptTemplateManager promptTemplateManager) {
@@ -83,6 +86,7 @@ public class QuestionRoutingService {
         this.taskQueryService = taskQueryService;
         this.workOrderService = workOrderService;
         this.unfinishedWorksService = unfinishedWorksService;
+        this.aiFarmWorkCreateService = aiFarmWorkCreateService;
         this.scopeGuard = scopeGuard;
         this.scopeClassifier = scopeClassifier;
         this.promptTemplateManager = promptTemplateManager;
@@ -164,6 +168,12 @@ public class QuestionRoutingService {
             if (hardRefusal != null) {
                 log.info("消息命中安全边界，直接拒答");
                 return RoutedAnswer.refused(hardRefusal);
+            }
+
+            // 管理端明确要求创建农活：走确定性解析+正式创建服务，避免被判 UNKNOWN 或误答
+            RoutedAnswer createFarmWork = answerCreateFarmWork(message);
+            if (createFarmWork != null) {
+                return createFarmWork;
             }
 
             // 1. 服务范围判定放在意图识别之前：越界问题不再消耗意图识别与路由的模型调用
@@ -284,6 +294,10 @@ public class QuestionRoutingService {
             "(这|那|上述|上面|前面|刚才|它们|他们|她们|这些|那些|该|此).{0,12}(单|条|个|项|任务|作业|派单|机手|地块|记录|人)"
                     + "|^(它们|他们|她们|它|他|她)");
 
+    /** 管理端明确要求创建农活/作业需求（疑问式“怎么创建/需要什么”不在此列）。 */
+    private static final Pattern CREATE_FARM_WORK_REQUEST = Pattern.compile(
+            "(创建|新建|新增|添加|发布|建一个|建个|弄一个|弄个).{0,8}(农活|作业需求|作业任务|任务)");
+
     /**
      * 业务数据问答：对「开始作业」做确定性处理，其余交给大模型工具调用。
      *
@@ -401,6 +415,42 @@ public class QuestionRoutingService {
                     || SecurityUtils.hasRole("finance");
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /**
+     * 管理端「帮我创建一个农活」：解析原话中的地块/名称/面积/截止时间/类型/电话，
+     * 缺省用演示默认值直接创建，并返回创建结果与来源；仅管理端管理者可用。
+     */
+    private RoutedAnswer answerCreateFarmWork(String message) {
+        if (message == null || message.isBlank()) return null;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return null;
+        if (!CREATE_FARM_WORK_REQUEST.matcher(message).find()) return null;
+        // 询问“怎么创建/需要什么/流程步骤”时不做创建，交回正常问答
+        if (message.matches(".*(怎么|如何|流程|步骤|教程|需要什么|需要哪些|有哪些|什么条件|教我).*")) {
+            return null;
+        }
+        boolean manager;
+        try {
+            Long uid = SecurityUtils.getUserId();
+            manager = SecurityUtils.isAdmin(uid)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader");
+        } catch (Exception e) {
+            manager = false;
+        }
+        if (!manager) return null;
+        try {
+            String text = aiFarmWorkCreateService.create(message, SecurityUtils.getUsername(), SecurityUtils.getUserId());
+            return RoutedAnswer.fromTool(
+                    ToolConversation.reply(text).withTool("create_farm_work", "{}"));
+        } catch (Exception e) {
+            log.warn("AI 创建农活失败：{}", e.getMessage(), e);
+            String msg = e.getMessage() == null || e.getMessage().isBlank()
+                    ? "系统异常，请稍后重试" : e.getMessage();
+            return RoutedAnswer.fromTool(
+                    ToolConversation.reply("创建农活失败：" + msg).withTool("create_farm_work", "{}"));
         }
     }
 
