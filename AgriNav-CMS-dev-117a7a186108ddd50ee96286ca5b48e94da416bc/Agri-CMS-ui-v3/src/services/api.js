@@ -1798,9 +1798,8 @@ export async function deleteMachineType(id) {
   return payload?.msg || '农机类型已停用'
 }
 
-/* ---------- S13.31 作物字典 CRUD ----------
- * 注意：crop.is_deleted 语义与后端冲突（DDL 默认 FALSE，但 getCrop 以 TRUE 作为可用条件），
- * 页面接入已暂停 addCrop/updateCrop，仅使用 listCropsFull 与 deleteCropDict；待后端确认后恢复。
+/* ---------- 作物字典 CRUD ----------
+ * 后端已统一：crop.is_deleted = false 表示可用，true 表示已删除；getCrop 仅返回可用作物。
  */
 /** 作物列表（普通字典，无分页）—— GET /crop/getCrop */
 export async function listCropsFull() {
@@ -1833,7 +1832,7 @@ export async function deleteCropDict(cropId) {
   return payload?.msg || '作物已停用（关联作业项同步停用）'
 }
 
-/* ---------- S13.31 作业项字典 CRUD（update/delete） ---------- */
+/* ---------- 作业项字典 CRUD ---------- */
 /**
  * 作业项字典列表 —— GET /fieldWork/list
  * 与 /fieldWork/listUnique 不同：list 返回全量可用作业项（含 cropId 关联），
@@ -1849,30 +1848,24 @@ export async function listFieldWorkDict() {
     isDeleted: w.isDeleted
   }))
 }
-/** 修改作业项 —— POST /fieldWork/updateWork（暂不可安全调用，保持 fail-closed）
- * 后端 updateWork 在 isDeleted=false 时会把该作业项在 crop_work 的关联全部置为不可用（破坏性副作用），
- * 且 isDeleted 为 null 时会在 `!work.getIsDeleted()` 处空指针。语义未修复前不发送请求。
- */
-export async function updateFieldWorkDict() {
-  const err = new Error('POST /fieldWork/updateWork 暂不可调用：后端会停用该作业项的全部作物关联，等待后端修复')
-  err.code = 'BACKEND_SIDE_EFFECT_PENDING'
-  throw err
+/** 修改作业项 —— POST /fieldWork/updateWork；仅改名称，不再停用 crop_work 关联 */
+export async function updateFieldWorkDict(id, workName) {
+  if (!id) throw new Error('缺少作业项 ID')
+  if (!workName?.trim()) throw new Error('请填写作业项名称')
+  const payload = await remote.remoteFieldWorkDictUpdate({ id, workName: workName.trim() })
+  return payload?.msg || '作业项已更新'
 }
-/** 删除作业项 —— DELETE /fieldWork/deleteWork?workId=；逻辑删除，同步 crop_work */
+/** 删除作业项 —— DELETE /fieldWork/deleteWork?workId=；逻辑删除 is_deleted=true，同步停用 crop_work */
 export async function deleteFieldWorkDict(workId) {
   if (!workId) throw new Error('缺少作业项 ID')
   const payload = await remote.remoteFieldWorkDictDelete(workId)
   return payload?.msg || '作业项已停用'
 }
-/**
- * 新增作业项 —— POST /fieldWork/addWork
- * 后端同时声明两个 @RequestBody（FieldWork work + Long cropId），契约阻塞。
- * 继续抛出 BACKEND_CONTRACT_PENDING，不发送 HTTP 请求。
- */
-export async function addFieldWorkDict(workName, cropId) {
-  const err = new Error('POST /fieldWork/addWork 契约阻塞：后端同时声明两个 @RequestBody，暂不发送请求')
-  err.code = 'BACKEND_CONTRACT_PENDING'
-  throw err
+/** 新增作业项 —— POST /fieldWork/addWork；只提交名称，后端默认关联全部可用作物 */
+export async function addFieldWorkDict(workName) {
+  if (!workName?.trim()) throw new Error('请填写作业项名称')
+  const payload = await remote.remoteFieldWorkDictAdd({ workName: workName.trim() })
+  return payload?.msg || '作业项已新增'
 }
 
 /**

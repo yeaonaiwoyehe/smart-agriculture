@@ -46,15 +46,18 @@ public class FieldWorkController {
     @GetMapping("/list")
     @Operation(summary = "获取全部可用工作类型")
     public AjaxResult getWorkByCropId() {
-        return AjaxResult.success(fieldWorkService.list());
+        QueryWrapper<FieldWork> wrapper = new QueryWrapper<>();
+        wrapper.eq("is_deleted", false).orderByAsc("create_time", "id");
+        return AjaxResult.success(fieldWorkService.list(wrapper));
     }
 
 
     @PostMapping("/addWork")
     @PreAuthorize(("@ss.hasPermi('field:work:add')"))
     @Operation(summary = "添加新的工作类型")
-    public AjaxResult addWork(@RequestBody @NotNull FieldWork work, @RequestBody @Nullable Long cropId) {
-        return fieldWorkService.addWork(work, cropId);
+    public AjaxResult addWork(@RequestBody @NotNull FieldWork work) {
+        // 字典新增仅提交作业项名称；默认关联全部可用作物，保证任务创建时可选。
+        return fieldWorkService.addWork(work, null);
     }
 
     @DeleteMapping("/deleteWork")

@@ -185,9 +185,10 @@ export const remoteCropDelete = (cropId) => del('/crop/deleteCrop', { cropId })
  * POST /fieldWork/updateWork        @RequestBody FieldWork（FieldWorkController.updateWork）
  * DELETE /fieldWork/deleteWork?workId=  query param workId；逻辑删除 is_deleted=1，同步 crop_work.is_available
  * GET  /fieldWork/listUnique        WorkType 唯一类型字典（remoteWorkTypeList）
- * POST /fieldWork/addWork           后端同时声明两个 @RequestBody，契约阻塞不调用
+ * POST /fieldWork/addWork           @RequestBody FieldWork（只提交作业项名称，默认关联全部可用作物）
  */
 export const remoteFieldWorkDictList = () => get('/fieldWork/list')
+export const remoteFieldWorkDictAdd = (data) => post('/fieldWork/addWork', data)
 export const remoteFieldWorkDictUpdate = (data) => post('/fieldWork/updateWork', data)
 export const remoteFieldWorkDictDelete = (workId) => del('/fieldWork/deleteWork', { workId })
 

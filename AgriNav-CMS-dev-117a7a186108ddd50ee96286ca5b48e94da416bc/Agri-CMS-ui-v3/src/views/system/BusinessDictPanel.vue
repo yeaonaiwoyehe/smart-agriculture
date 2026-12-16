@@ -1,18 +1,14 @@
 <template>
   <div class="dict-panel">
     <el-alert class="mb-2" type="info" :closable="false" show-icon title="业务字典 · 属于 field 模块"
-      description="本页签只展示作物（/crop/getCrop）与作业项（/fieldWork/list）两类业务字典，与「系统字典」页签的 /system/dict/type、/system/dict/data 不是同一数据源，两者互不替代。" />
-    <el-alert class="mb-2" type="warning" :closable="false" show-icon title="字典写操作已按后端风险收口"
-      description="后端 is_deleted 语义与建表默认值/演示数据存在冲突，且作业项编辑会停用该作业项的全部作物关联。当前仅开放真实列表查询与删除，新增/编辑暂不开放，待后端确认契约后恢复。" />
+      description="本页签维护作物（/crop/getCrop）与作业项（/fieldWork/list）两类业务字典，与「系统字典」页签的 /system/dict/type、/system/dict/data 不是同一数据源，两者互不替代。支持新增、编辑、删除。" />
 
     <!-- ==================== 作物字典 ==================== -->
-    <PanelCard title="作物字典" sub="GET /crop/getCrop · DELETE /crop/deleteCrop?cropId=">
+    <PanelCard title="作物字典" sub="GET /crop/getCrop · POST /crop/addCrop · POST /crop/updateCrop · DELETE /crop/deleteCrop">
       <template #extra>
+        <el-button type="primary" plain size="small" :icon="Plus" @click="openCropCreate">新增作物</el-button>
         <el-button size="small" :icon="Refresh" :loading="crop.loading" @click="loadCrops">刷新</el-button>
       </template>
-
-      <el-alert class="mb-2" type="info" :closable="false" show-icon title="作物新增 / 编辑暂不开放"
-        description="后端 getCrop 以 is_deleted = TRUE 作为可用条件，而 crop 表默认值与演示数据均为 FALSE，新增后的记录不会出现在该列表中；updateCrop 在 is_deleted 为 TRUE 时会停用该作物的全部作业项关联。语义需后端确认后再开放。" />
 
       <div v-if="crop.error" class="state-block">
         <el-alert type="error" :closable="false" show-icon :title="crop.error" />
@@ -20,35 +16,30 @@
       </div>
       <div v-else v-loading="crop.loading">
         <el-table v-if="crop.list.length" :data="crop.list" size="small" style="width: 100%">
-          <el-table-column prop="cropName" label="作物名称" min-width="160" />
+          <el-table-column prop="cropName" label="作物名称" min-width="180" />
           <el-table-column label="作物 ID" min-width="200">
             <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
           </el-table-column>
-          <el-table-column label="is_deleted" width="110">
-            <template #default="{ row }"><span class="mono">{{ String(row.isDeleted) }}</span></template>
-          </el-table-column>
-          <el-table-column label="操作" width="90">
+          <el-table-column label="操作" width="130" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openCropEdit(row)">编辑</el-button>
               <el-button link type="danger" size="small" @click="removeCrop(row)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <el-empty v-else-if="!crop.loading" description="后端未返回作物（getCrop 以 is_deleted = TRUE 过滤）" />
+        <el-empty v-else-if="!crop.loading" description="暂无作物，点击「新增作物」添加" />
       </div>
       <p class="dict-hint">
-        is_deleted 为后端原始值，前端不做反转判断：建表默认 FALSE 表示未删除，但 getCrop 以 TRUE 作为可用条件，需后端确认。
-        删除调用 deleteCrop，后端会把 is_deleted 置为 FALSE 并同步停用该作物的 crop_work 关联。
+        删除为逻辑删除（is_deleted = true）：作物不再出现在作物字典与任务创建下拉中，同时停用该作物在 crop_work 的作业项关联；已删除作物不占用名称。
       </p>
     </PanelCard>
 
     <!-- ==================== 作业项字典 ==================== -->
-    <PanelCard class="mt-3" title="作业项字典" sub="GET /fieldWork/list · DELETE /fieldWork/deleteWork?workId=">
+    <PanelCard class="mt-3" title="作业项字典" sub="GET /fieldWork/list · POST /fieldWork/addWork · POST /fieldWork/updateWork · DELETE /fieldWork/deleteWork">
       <template #extra>
+        <el-button type="primary" plain size="small" :icon="Plus" @click="openWorkCreate">新增作业项</el-button>
         <el-button size="small" :icon="Refresh" :loading="work.loading" @click="loadWorks">刷新</el-button>
       </template>
-
-      <el-alert class="mb-2" type="warning" :closable="false" show-icon title="作业项新增 / 编辑暂不开放"
-        description="POST /fieldWork/addWork 同时声明两个 @RequestBody，契约冲突；POST /fieldWork/updateWork 在 isDeleted=false 时会把该作业项在 crop_work 的关联全部置为不可用，属破坏性副作用。前端不提供新增与编辑入口，也不允许其他入口调用该接口。" />
 
       <div v-if="work.error" class="state-block">
         <el-alert type="error" :closable="false" show-icon :title="work.error" />
@@ -56,46 +47,74 @@
       </div>
       <div v-else v-loading="work.loading">
         <el-table v-if="work.list.length" :data="work.list" size="small" style="width: 100%">
-          <el-table-column prop="workName" label="作业项名称" min-width="160" />
+          <el-table-column prop="workName" label="作业项名称" min-width="180" />
           <el-table-column label="作业项 ID" min-width="200">
             <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
           </el-table-column>
-          <el-table-column label="is_deleted" width="110">
-            <template #default="{ row }"><span class="mono">{{ String(row.isDeleted) }}</span></template>
-          </el-table-column>
-          <el-table-column label="操作" width="90">
+          <el-table-column label="操作" width="130" fixed="right">
             <template #default="{ row }">
-              <el-button v-if="!row.isDeleted" link type="danger" size="small" @click="removeWork(row)">删除</el-button>
-              <span v-else class="dict-hint">不可操作</span>
+              <el-button link type="primary" size="small" @click="openWorkEdit(row)">编辑</el-button>
+              <el-button link type="danger" size="small" @click="removeWork(row)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <el-empty v-else-if="!work.loading" description="后端暂无作业项记录" />
+        <el-empty v-else-if="!work.loading" description="暂无作业项，点击「新增作业项」添加" />
       </div>
       <p class="dict-hint">
-        /fieldWork/list 返回 work 表全量记录（后端未按 is_deleted 过滤），与 /fieldWork/listUnique 返回的唯一 WorkType 类型字典不是同一接口。
-        删除调用 deleteWork，后端会将该作业项在 crop_work 的关联置为不可用；work.is_deleted 的写入值（FALSE）与删除语义存在冲突，删除后记录可能仍出现在列表中。
+        新增作业项会自动关联当前全部可用作物，任务创建时即可选择；编辑仅修改名称，不影响已有作物关联；删除为逻辑删除并停用 crop_work 关联。
+        派单/监控使用的作业类型清单来自独立接口 /fieldWork/listUnique（work_type 表），本页不修改。
       </p>
     </PanelCard>
+
+    <!-- 作物新增/编辑 -->
+    <el-dialog v-model="cropDialog.visible" :title="cropDialog.mode === 'create' ? '新增作物' : '编辑作物'" width="420px" destroy-on-close>
+      <el-form label-width="84px" @submit.prevent>
+        <el-form-item label="作物名称" required>
+          <el-input v-model="cropDialog.name" maxlength="30" show-word-limit placeholder="如：冬小麦" @keyup.enter="submitCrop" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="cropDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="cropDialog.saving" @click="submitCrop">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 作业项新增/编辑 -->
+    <el-dialog v-model="workDialog.visible" :title="workDialog.mode === 'create' ? '新增作业项' : '编辑作业项'" width="420px" destroy-on-close>
+      <el-form label-width="96px" @submit.prevent>
+        <el-form-item label="作业项名称" required>
+          <el-input v-model="workDialog.name" maxlength="30" show-word-limit placeholder="如：播种" @keyup.enter="submitWork" />
+        </el-form-item>
+      </el-form>
+      <p class="dict-hint" style="margin: 0 0 4px 96px">新增后自动关联全部可用作物；派单作业类型仍需在独立类型字典中维护。</p>
+      <template #footer>
+        <el-button @click="workDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="workDialog.saving" @click="submitWork">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
-import { listCropsFull, deleteCropDict, listFieldWorkDict, deleteFieldWorkDict } from '@/services/api'
+import { Plus, Refresh } from '@element-plus/icons-vue'
+import {
+  listCropsFull, addCrop, updateCrop, deleteCropDict,
+  listFieldWorkDict, addFieldWorkDict, updateFieldWorkDict, deleteFieldWorkDict
+} from '@/services/api'
 import PanelCard from '@/components/PanelCard.vue'
 
 /* 统一错误文案：保留后端真实 msg，403 明确标出无权限，不吞掉失败原因。 */
 function errText(err, label) {
-  const msg = err?.payload?.msg || err?.message || '未知错误'
+  const msg = err?.payload?.msg || err?.msg || err?.message || '未知错误'
   if (err?.status === 403 || err?.code === 403) return `${label}失败：当前账号无该接口权限（403），${msg}`
   return `${label}失败：${msg}`
 }
 
-/* ---------------- 作物字典（只读 + 删除） ---------------- */
+/* ---------------- 作物字典 ---------------- */
 const crop = reactive({ loading: false, error: '', list: [] })
+const cropDialog = reactive({ visible: false, mode: 'create', saving: false, id: '', name: '' })
 
 async function loadCrops() {
   crop.loading = true
@@ -111,10 +130,45 @@ async function loadCrops() {
   }
 }
 
+function openCropCreate() {
+  cropDialog.mode = 'create'
+  cropDialog.id = ''
+  cropDialog.name = ''
+  cropDialog.visible = true
+}
+
+function openCropEdit(row) {
+  cropDialog.mode = 'edit'
+  cropDialog.id = row.id
+  cropDialog.name = row.cropName || ''
+  cropDialog.visible = true
+}
+
+async function submitCrop() {
+  const name = String(cropDialog.name || '').trim()
+  if (!name) {
+    ElMessage.warning('请填写作物名称')
+    return
+  }
+  cropDialog.saving = true
+  try {
+    const msg = cropDialog.mode === 'create'
+      ? await addCrop(name)
+      : await updateCrop(cropDialog.id, name)
+    ElMessage.success(msg || (cropDialog.mode === 'create' ? '作物已新增' : '作物已更新'))
+    cropDialog.visible = false
+    await loadCrops()
+  } catch (err) {
+    ElMessage.error(errText(err, '作物保存'))
+  } finally {
+    cropDialog.saving = false
+  }
+}
+
 async function removeCrop(row) {
   try {
     await ElMessageBox.confirm(
-      `确定删除作物「${row.cropName}」吗？后端 deleteCrop 会把 is_deleted 置为 FALSE，并同步停用该作物在 crop_work 的全部作业项关联。`,
+      `确定删除作物「${row.cropName}」吗？删除后作物不再出现在字典与任务创建下拉中，并停用该作物的作业项关联。`,
       '删除作物',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     )
@@ -130,8 +184,9 @@ async function removeCrop(row) {
   }
 }
 
-/* ---------------- 作业项字典（只读 + 删除） ---------------- */
+/* ---------------- 作业项字典 ---------------- */
 const work = reactive({ loading: false, error: '', list: [] })
+const workDialog = reactive({ visible: false, mode: 'create', saving: false, id: '', name: '' })
 
 async function loadWorks() {
   work.loading = true
@@ -147,10 +202,45 @@ async function loadWorks() {
   }
 }
 
+function openWorkCreate() {
+  workDialog.mode = 'create'
+  workDialog.id = ''
+  workDialog.name = ''
+  workDialog.visible = true
+}
+
+function openWorkEdit(row) {
+  workDialog.mode = 'edit'
+  workDialog.id = row.id
+  workDialog.name = row.workName || ''
+  workDialog.visible = true
+}
+
+async function submitWork() {
+  const name = String(workDialog.name || '').trim()
+  if (!name) {
+    ElMessage.warning('请填写作业项名称')
+    return
+  }
+  workDialog.saving = true
+  try {
+    const msg = workDialog.mode === 'create'
+      ? await addFieldWorkDict(name)
+      : await updateFieldWorkDict(workDialog.id, name)
+    ElMessage.success(msg || (workDialog.mode === 'create' ? '作业项已新增' : '作业项已更新'))
+    workDialog.visible = false
+    await loadWorks()
+  } catch (err) {
+    ElMessage.error(errText(err, '作业项保存'))
+  } finally {
+    workDialog.saving = false
+  }
+}
+
 async function removeWork(row) {
   try {
     await ElMessageBox.confirm(
-      `确定删除作业项「${row.workName}」吗？后端 deleteWork 会将该作业项在 crop_work 的关联全部置为不可用；work.is_deleted 写入值与删除语义存在冲突，删除后该记录可能仍出现在列表中。`,
+      `确定删除作业项「${row.workName}」吗？删除后该作业项不再可用，并停用其全部作物关联。`,
       '删除作业项',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     )
@@ -178,4 +268,5 @@ defineExpose({ reloadAll })
 <style scoped>
 .state-block { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: 8px 0; }
 .dict-hint { margin: 8px 0 0; font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
+.mono { font-variant-numeric: tabular-nums; }
 </style>
