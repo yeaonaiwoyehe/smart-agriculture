@@ -249,6 +249,11 @@ public class QuestionRoutingService {
         if (scopeGuard.isContinuation(message, history)) {
             return true;
         }
+        // 指代上一轮业务回答的追问（如「它们分别是什么作业」）不按孤立句子判越界
+        if (FOLLOW_UP_CONTEXT.matcher(message).find() && hasAssistantHistory(history)) {
+            log.info("指代上一轮业务内容的追问，放行");
+            return true;
+        }
         Boolean inScope = scopeClassifier.classify(message);
         if (Boolean.TRUE.equals(inScope)) {
             log.info("关键词未命中，语义判定在服务范围内，放行");
@@ -411,9 +416,7 @@ public class QuestionRoutingService {
         if (!FOLLOW_UP_CONTEXT.matcher(message).find()) {
             return null;
         }
-        boolean hasAssistant = history.stream().anyMatch(m ->
-                "assistant".equalsIgnoreCase(m.getRole()) && m.getContent() != null && !m.getContent().isBlank());
-        if (!hasAssistant) {
+        if (!hasAssistantHistory(history)) {
             return null;
         }
         try {
@@ -426,6 +429,12 @@ public class QuestionRoutingService {
             log.warn("上下文追问处理失败：{}", e.getMessage());
         }
         return null;
+    }
+
+    /** 会话历史中是否已有助手回答（用于判断当前句是否为指代上一轮内容的追问）。 */
+    private boolean hasAssistantHistory(List<AgentConversationMessage> history) {
+        return history != null && history.stream().anyMatch(m ->
+                "assistant".equalsIgnoreCase(m.getRole()) && m.getContent() != null && !m.getContent().isBlank());
     }
 
     public RoutedAnswer prepareWorkStart(String farmWorkId, int widthCm, BigDecimal reportedArea) {
