@@ -19,9 +19,11 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -212,31 +214,45 @@ public class TrajectoryLiveService {
       }
 
       /**
-       * 手机实测（自由行走）开始：创建无边界演示地块 + 进行中作业单，
-       * 使手机真实 GPS 可走通「上报 → 实时监控 → 轨迹」链路。
+       * 手机实测开始：创建进行中演示作业单，使手机真实 GPS 可走通「上报 → 实时监控 → 轨迹」链路。
        *
-       * <p>仅管理端演示使用：无边界地块仅用于让“随便走”不被界内校验丢弃；
-       * 同账号重复开始会先清理上一次实测数据；结束后由 stopPhoneWalk 清理，不进入正式核算。</p>
+       * <p>plotId 为空时创建无边界演示地块，让“随便走”不被界内校验丢弃；
+       * plotId 非空时使用真实地块（如「河北师范大学」），按该地块边界校验，界外点丢弃。
+       * 仅管理端演示使用；同账号重复开始会先清理上一次实测数据；结束后由 stopPhoneWalk 清理，
+       * 不进入正式核算，真实地块本身与正式作业单不受影响。</p>
        */
       @Transactional(rollbackFor = Exception.class)
-      public Map<String, Object> startPhoneWalk(String username, Long userId, Long deptId, String nickName) {
+      public Map<String, Object> startPhoneWalk(String username, Long userId, Long deptId,
+                                                String nickName, Long plotId) {
           if (username == null || username.isBlank()) {
               throw new ServiceException("无法识别当前登录账号");
           }
           cleanupPhoneWalk(username);
           LocalDateTime now = LocalDateTime.now(WORK_OFFSET);
 
-          LandPlot plot = new LandPlot();
-          plot.setLandName(WALK_PLOT_PREFIX + "自由行走");
-          plot.setLandType("演示实测");
-          plot.setIsDeleted(0);
-          plot.setAddress("手机 GPS 实时上报（无地块边界，仅用于实时监控实测，不参与正式核算）");
-          plot.setCreateBy(username);
-          plot.setCreateTime(now);
-          plot.setDeptId(deptId);
-          plot.setOwnerName(nickName == null || nickName.isBlank() ? username : nickName);
-          plot.setOwnerPhone(username);
-          landPlots.insert(plot);
+          LandPlot plot;
+          boolean demoPlot = false;
+          if (plotId != null) {
+              // 使用真实地块（如「河北师范大学」）：按该地块边界做界内校验，走出边界会记为 outOfPlot
+              plot = landPlots.selectById(plotId);
+              if (plot == null || !Integer.valueOf(0).equals(plot.getIsDeleted())) {
+                  throw new ServiceException("所选地块不存在或已删除，请刷新后重新选择");
+              }
+          } else {
+              // 自由行走：临时无边界演示地块，任意走动点位都能入库
+              demoPlot = true;
+              plot = new LandPlot();
+              plot.setLandName(WALK_PLOT_PREFIX + "自由行走");
+              plot.setLandType("演示实测");
+              plot.setIsDeleted(0);
+              plot.setAddress("手机 GPS 实时上报（无地块边界，仅用于实时监控实测，不参与正式核算）");
+              plot.setCreateBy(username);
+              plot.setCreateTime(now);
+              plot.setDeptId(deptId);
+              plot.setOwnerName(nickName == null || nickName.isBlank() ? username : nickName);
+              plot.setOwnerPhone(username);
+              landPlots.insert(plot);
+          }
 
           // 轨迹查询/归档链路要求作业单号以 WO- 开头（WorkOrderTrajectoryArchiveService.validateRequest）
           String trajectoryId = "WO-WALK-" + now.format(WALK_ID_FMT) + "-"
@@ -265,6 +281,8 @@ public class TrajectoryLiveService {
           result.put("width", order.getWidth());
           result.put("workType", order.getWorkType());
           result.put("startedAt", order.getStartTime());
+          result.put("boundaryVerified", liveMapper.countPlotBoundary(plot.getId()) > 0);
+          result.put("demoPlot", demoPlot);
           return result;
       }
 
@@ -286,25 +304,46 @@ public class TrajectoryLiveService {
           if (username == null || username.isBlank()) {
               return result;
           }
-          List<LandPlot> plots = landPlots.selectList(new LambdaQueryWrapper<LandPlot>()
+          List<LandPlot> demoPlots = landPlots.selectList(new LambdaQueryWrapper<LandPlot>()
                   .eq(LandPlot::getCreateBy, username)
                   .likeRight(LandPlot::getLandName, WALK_PLOT_PREFIX)
                   .eq(LandPlot::getIsDeleted, 0));
-          if (plots.isEmpty()) {
-              return result;
+          Set<Long> demoPlotIds = new HashSet<>();
+          for (LandPlot p : demoPlots) {
+              if (p.getId() != null) demoPlotIds.add(p.getId());
           }
-          List<Long> plotIds = plots.stream().map(LandPlot::getId)
-                  .filter(java.util.Objects::nonNull).toList();
-          if (plotIds.isEmpty()) {
-              return result;
-          }
-          int points = buffer.delete(new LambdaQueryWrapper<EffectivePointBuffer>()
-                  .eq(EffectivePointBuffer::getPhoneNumber, username)
-                  .in(EffectivePointBuffer::getPlotId, plotIds));
-          int ordersDeleted = orders.delete(new LambdaQueryWrapper<TrajectoryInfo>()
+          // 只清理本账号的实测作业单（WO-WALK-*）；真实地块上的正式作业单/点位不动
+          List<TrajectoryInfo> walkOrders = orders.selectList(new LambdaQueryWrapper<TrajectoryInfo>()
                   .eq(TrajectoryInfo::getPhoneNumber, username)
-                  .in(TrajectoryInfo::getPlotId, plotIds));
-          int plotsDeleted = landPlots.deleteBatchIds(plotIds);
+                  .likeRight(TrajectoryInfo::getTrajectoryInfoId, "WO-WALK-"));
+          int points = 0;
+          int ordersDeleted = 0;
+          for (TrajectoryInfo order : walkOrders) {
+              if (order.getPlotId() == null) {
+                  ordersDeleted += orders.deleteById(order.getTrajectoryInfoId());
+                  continue;
+              }
+              LambdaQueryWrapper<EffectivePointBuffer> pointQuery =
+                      new LambdaQueryWrapper<EffectivePointBuffer>()
+                              .eq(EffectivePointBuffer::getPhoneNumber, username)
+                              .eq(EffectivePointBuffer::getPlotId, order.getPlotId());
+              // 真实地块：仅删本次实测开始后的点，不误删该地块上正式作业单的点
+              if (!demoPlotIds.contains(order.getPlotId()) && order.getStartTime() != null) {
+                  pointQuery.ge(EffectivePointBuffer::getDeviceTime, order.getStartTime().minusSeconds(60));
+              }
+              points += buffer.delete(pointQuery);
+              ordersDeleted += orders.deleteById(order.getTrajectoryInfoId());
+          }
+          // 清理演示地块残留（含旧数据/异常中断）与演示地块本身
+          for (Long plotId : demoPlotIds) {
+              points += buffer.delete(new LambdaQueryWrapper<EffectivePointBuffer>()
+                      .eq(EffectivePointBuffer::getPhoneNumber, username)
+                      .eq(EffectivePointBuffer::getPlotId, plotId));
+              ordersDeleted += orders.delete(new LambdaQueryWrapper<TrajectoryInfo>()
+                      .eq(TrajectoryInfo::getPhoneNumber, username)
+                      .eq(TrajectoryInfo::getPlotId, plotId));
+          }
+          int plotsDeleted = demoPlotIds.isEmpty() ? 0 : landPlots.deleteBatchIds(demoPlotIds);
           result.put("orders", ordersDeleted);
           result.put("points", points);
           result.put("plots", plotsDeleted);

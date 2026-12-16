@@ -53,6 +53,19 @@ public class TrajectoryLiveController extends BaseController {
         }
     }
 
+    /** 手机实测开始请求体：plotId 为空表示自由行走（无边界演示地块）；传值则使用真实地块边界 */
+    public static class WalkStartBody {
+        private String plotId;
+
+        public String getPlotId() {
+            return plotId;
+        }
+
+        public void setPlotId(String plotId) {
+            this.plotId = plotId;
+        }
+    }
+
     @PostMapping("/report")
     @Operation(summary = "手机端作业中上报定位点（批量，最多200点）")
     @PreAuthorize("isAuthenticated()")
@@ -84,11 +97,19 @@ public class TrajectoryLiveController extends BaseController {
     @PostMapping("/walk/start")
     @Operation(summary = "开始手机实测（自由行走演示）")
     @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
-    public AjaxResult walkStart() {
+    public AjaxResult walkStart(@RequestBody(required = false) WalkStartBody body) {
         LoginUser loginUser = getLoginUser();
         Long deptId = loginUser.getUser() == null ? null : loginUser.getUser().getDeptId();
         String nickName = loginUser.getUser() == null ? null : loginUser.getUser().getNickName();
-        return success(liveService.startPhoneWalk(loginUser.getUsername(), getUserId(), deptId, nickName));
+        Long plotId = null;
+        if (body != null && body.getPlotId() != null && !body.getPlotId().isBlank()) {
+            try {
+                plotId = Long.parseLong(body.getPlotId().trim());
+            } catch (NumberFormatException e) {
+                return AjaxResult.error("地块 ID 不合法");
+            }
+        }
+        return success(liveService.startPhoneWalk(loginUser.getUsername(), getUserId(), deptId, nickName, plotId));
     }
 
     /** 结束手机实测并清理演示地块、演示作业单与暂存定位点。 */
