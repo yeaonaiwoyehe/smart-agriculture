@@ -306,13 +306,6 @@
         </el-drawer>
       </el-tab-pane>
 
-      <!-- ==================== 部门管理（只读，S14.11B） ==================== -->
-      <el-tab-pane label="部门管理" name="dept">
-        <!-- 首次进入该页签才挂载，避免在其它页签时也发起部门请求 -->
-        <DeptPanel v-if="loaded.dept" ref="deptPanelRef" />
-      </el-tab-pane>
-
-
       <!-- ==================== 个人中心（只读，S14.11E） ==================== -->
       <el-tab-pane label="个人中心" name="profile">
         <!-- 首次进入该页签才挂载，避免在其它页签时也发起个人资料请求 -->
@@ -601,7 +594,6 @@ import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import BusinessDictPanel from '@/views/system/BusinessDictPanel.vue'
-import DeptPanel from '@/views/system/DeptPanel.vue'
 import NoticePanel from '@/views/system/NoticePanel.vue'
 import ProfilePanel from '@/views/system/ProfilePanel.vue'
 
@@ -1054,7 +1046,6 @@ function goAgentMonitor() {
 
 /* ---------------- 按需加载 ---------------- */
 const dictPanelRef = ref(null)
-const deptPanelRef = ref(null)
 const noticePanelRef = ref(null)
 const profilePanelRef = ref(null)
 const loaders = {
@@ -1063,14 +1054,13 @@ const loaders = {
   login: loadLogin,
   oper: loadOper,
   audit: loadAudit,
-  // 部门、公告、个人中心与业务字典由子面板自身在挂载时加载，这里保持占位，避免 ensure 调用空函数报错。
-  dept: () => {},
+  // 公告、个人中心与业务字典由子面板自身在挂载时加载，这里保持占位，避免 ensure 调用空函数报错。
   notice: () => {},
   profile: () => {},
   dict: () => {},
   server: () => {}
 }
-const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, dept: false, notice: false, profile: false, dict: false })
+const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, notice: false, profile: false, dict: false })
 
 function ensure(key) {
   if (!isAdminUser() || loaded[key]) return
@@ -1114,10 +1104,6 @@ const currentLoading = computed(() => {
 })
 function reloadCurrent() {
   if (!isAdminUser()) return
-  if (tab.value === 'dept') {
-    deptPanelRef.value?.reloadAll?.()
-    return
-  }
   if (tab.value === 'notice') {
     noticePanelRef.value?.reloadAll?.()
     return

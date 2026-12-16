@@ -168,11 +168,10 @@ export async function getDashboard() {
   const admin = isAdminUser()
   const tlOnly = !admin && isTeamLeader()
   const landsAllowed = admin || tlOnly
-  const [landRes, countRes, machineRes, heatRes, areaRes, completionRes, activeRes, agentAuditRes] = await Promise.all([
+  const [landRes, countRes, machineRes, areaRes, completionRes, activeRes, agentAuditRes] = await Promise.all([
     landsAllowed ? dashboardCall(() => listLandsForDashboard()) : Promise.resolve(dashboardGated()),
     landsAllowed ? dashboardCall(() => getDashboardLandCount()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => listMachines()) : Promise.resolve(dashboardGated()),
-    admin ? dashboardCall(() => remote.remoteLandHeatmap()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteScreen.totalArea()) : Promise.resolve(dashboardGated()),
     // 完成率改为实时统计（原 /screen 接口读 Redis 日更缓存，数据变化后页面上是旧值）
     admin ? dashboardCall(() => fetchFarmWorkCompletion()) : Promise.resolve(dashboardGated()),
@@ -185,16 +184,6 @@ export async function getDashboard() {
   const machines = Array.isArray(machineRes.value) ? machineRes.value : []
   const machineTotal = dashboardNumber(machineRes.value?.__total)
   const listedCount = machines.filter((m) => m.available).length
-
-  const heatPoints = (heatRes.value ? rowsOf(heatRes.value) : [])
-    .map((h) => {
-      const lng = Number(h.longitude ?? h.lng)
-      const lat = Number(h.latitude ?? h.lat)
-      if (!Number.isFinite(lng) || !Number.isFinite(lat)) return null
-      const weight = Number(h.weight ?? h.count ?? 1)
-      return [lng, lat, Number.isFinite(weight) ? weight : 1]
-    })
-    .filter(Boolean)
 
   // 地块总数与地图数组彻底分离：count 为 null 表示未知，禁止用 lands.length 充当总数
   const countValue = countRes.value || {}
@@ -217,7 +206,6 @@ export async function getDashboard() {
       error: machineRes.error,
       gated: !admin
     },
-    heat: { points: heatPoints, error: heatRes.error, gated: !admin },
     totalArea: { value: dashboardNumber(areaRes.value?.landArea), error: areaRes.error, gated: !admin },
     completionRate: {
       value: dashboardNumber(completionRes.value?.percent),

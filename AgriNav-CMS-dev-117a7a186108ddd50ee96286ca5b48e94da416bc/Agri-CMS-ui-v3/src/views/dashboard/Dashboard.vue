@@ -160,10 +160,10 @@
             </ul>
           </el-alert>
         </div>
-        <FarmMap :lands="lands" :machines="machines" :heat="heatPoints" :height="300"
+        <FarmMap :lands="lands" :machines="machines" :height="300"
           @select-land="goLand" @select-machine="goMachine" />
-        <div v-if="!mapErrors.length && !lands.length && !machines.length && !heatPoints.length" class="pad-empty">
-          <el-empty description="暂无地块、农机或热力数据" :image-size="70" />
+        <div v-if="!mapErrors.length && !lands.length && !machines.length" class="pad-empty">
+          <el-empty description="暂无地块或农机数据" :image-size="70" />
         </div>
       </PanelCard>
     </div>
@@ -243,7 +243,6 @@ function leaderFoot(key) {
 
 const lands = computed(() => data.value?.lands?.list || [])
 const machines = computed(() => data.value?.machines?.list || [])
-const heatPoints = computed(() => data.value?.heat?.points || [])
 
 function fmtNumber(value, digits = 1) {
   if (value === null || value === undefined || value === '') return '—'
@@ -325,7 +324,6 @@ const moduleErrors = computed(() => {
     { key: 'lands', label: '地块', error: data.value.lands?.error },
     { key: 'landCount', label: '地块总数', error: data.value.lands?.countError },
     { key: 'machines', label: '农机', error: data.value.machines?.error },
-    { key: 'heat', label: '热力', error: data.value.heat?.error },
     { key: 'area', label: '地块总面积', error: data.value.totalArea?.error },
     { key: 'completion', label: '作业完成率', error: data.value.completionRate?.error },
     { key: 'active', label: '用户活跃率', error: data.value.activeRate?.error },
@@ -334,7 +332,7 @@ const moduleErrors = computed(() => {
   return items.filter((i) => i.error)
 })
 
-const mapErrors = computed(() => moduleErrors.value.filter((i) => ['lands', 'machines', 'heat'].includes(i.key)))
+const mapErrors = computed(() => moduleErrors.value.filter((i) => ['lands', 'machines'].includes(i.key)))
 
 const mapSub = computed(() => {
   if (!data.value) return '地图加载中'
@@ -342,9 +340,9 @@ const mapSub = computed(() => {
   // 展示条数与总数分别声明；总数未知时明确写“未知”，不伪造数字
   const total = data.value?.lands?.total
   const totalText = (total === null || total === undefined) ? '未知' : String(total)
-  // S14.53C-6B：team_leader 农机/热力按角色门禁不加载，副标题只声明地块范围，避免“0 台/0 个”误导
-  if (tlUser.value) return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块（片区数据范围，农机与热力暂不展示）`
-  return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机 · ${heatPoints.value.length} 个热力点`
+  // S14.53C-6B：team_leader 农机按角色门禁不加载，副标题只声明地块范围，避免“0 台”误导
+  if (tlUser.value) return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块（片区数据范围，农机暂不展示）`
+  return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机`
 })
 
 /* ---- 今日运营条：管理者视角看"团队现在卡在哪"，不是"我有什么待办" ---- */
@@ -447,11 +445,10 @@ async function load() {
   try {
     if (tlUser.value) {
       leaderData.value = await getLeaderDashboard()
-      // 队长地图复用地块列表（后端按片区过滤）；农机/热力无片区范围，传空数组避免误导。
+      // 队长地图复用地块列表（后端按片区过滤）；农机无片区范围，传空数组避免误导。
       data.value = {
         lands: { list: leaderData.value.lands?.list || [], total: leaderData.value.lands?.total },
-        machines: { list: [] },
-        heat: { points: [] }
+        machines: { list: [] }
       }
     } else {
       data.value = await getDashboard()
