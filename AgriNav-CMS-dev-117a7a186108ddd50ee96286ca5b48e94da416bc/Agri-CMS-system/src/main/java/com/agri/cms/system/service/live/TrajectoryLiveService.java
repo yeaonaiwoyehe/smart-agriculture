@@ -238,7 +238,8 @@ public class TrajectoryLiveService {
           plot.setOwnerPhone(username);
           landPlots.insert(plot);
 
-          String trajectoryId = "WALK-" + now.format(WALK_ID_FMT) + "-"
+          // 轨迹查询/归档链路要求作业单号以 WO- 开头（WorkOrderTrajectoryArchiveService.validateRequest）
+          String trajectoryId = "WO-WALK-" + now.format(WALK_ID_FMT) + "-"
                   + String.format("%04d", ThreadLocalRandom.current().nextInt(10000));
           TrajectoryInfo order = new TrajectoryInfo();
           order.setTrajectoryInfoId(trajectoryId);
