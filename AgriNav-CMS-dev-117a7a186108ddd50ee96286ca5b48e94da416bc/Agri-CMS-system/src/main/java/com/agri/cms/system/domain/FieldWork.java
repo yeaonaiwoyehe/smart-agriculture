@@ -1,5 +1,7 @@
 package com.agri.cms.system.domain;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
@@ -12,6 +14,8 @@ import java.time.LocalDateTime;
 @TableName("work")
 public class FieldWork {
     @TableId
+    // 新增作业项使用 UUID 派生 18~19 位 ID，超出 JS 安全整数范围；序列化为字符串，避免前端丢精度/无 ID。
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
     private String workName;
     private Boolean isDeleted;
