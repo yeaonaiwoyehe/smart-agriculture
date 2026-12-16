@@ -309,13 +309,13 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 landPlotExcludeService.batchSave(landPlotExcludes, landPlot.getId());
             }
 
-            // 添加到redis
+            // 添加到redis：Spring Data Geo Point 构造为 (longitude, latitude)，WKT 为 POINT(lng lat)
             String point = landPlotVO.getCenterPoint();
+            String lngText = point.substring(point.indexOf("(") + 1, point.indexOf(" "));
+            String latText = point.substring(point.indexOf(" ") + 1, point.indexOf(")"));
             redisCache.setCacheGeoValue(
                     Constants.LAND_PLOT_GEO_KEY,
-                    new Point(Double.parseDouble(point.substring(point.indexOf(" ") + 1,
-                            point.indexOf(")"))), Double.parseDouble(point.substring(point.indexOf("(") + 1,
-                            point.indexOf(" ")))),
+                    new Point(Double.parseDouble(lngText), Double.parseDouble(latText)),
                     landPlot.getId()
             );
             checkPathService.initSingleLandPlot(landPlot.getId());
