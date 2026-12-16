@@ -23,14 +23,12 @@
       <template #default><el-button size="small" type="primary" @click="loadLands">重试</el-button></template>
     </el-alert>
 
-    <div v-if="!blocked" class="grid cols-4">
+    <div v-if="!blocked" class="grid cols-3">
       <StatCard label="地块总数" :value="overview?.total ?? '—'" unit="块" icon="MapLocation" :foot="hasFilter ? '当前筛选结果' : '当前账号可见地块'" />
       <StatCard label="总面积" :value="overview ? overview.area.toFixed(2) : '—'" unit="亩" icon="DataLine" :foot="hasFilter ? '当前筛选结果' : '当前账号可见地块'" />
       <StatCard label="一地一码覆盖率"
         :value="overview?.total ? (overview.codedCount / overview.total * 100).toFixed(2) : '—'"
         unit="%" icon="CircleCheck" :foot="hasFilter ? '当前筛选结果' : '当前账号可见地块'" />
-      <StatCard label="待作业地块" :value="overview?.demoCount ? overview.pendingCount : '—'"
-        unit="块" icon="Warning" tone="amber" :foot="overview?.demoCount ? '按模拟作业状态统计' : '暂无地块作业状态'" />
     </div>
 
     <div v-if="!blocked" class="filter-bar mt-3">
