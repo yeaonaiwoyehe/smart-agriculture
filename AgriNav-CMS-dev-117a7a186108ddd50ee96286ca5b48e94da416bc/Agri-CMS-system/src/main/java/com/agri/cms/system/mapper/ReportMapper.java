@@ -39,9 +39,12 @@ public interface ReportMapper {
             </choose>
             """;
     String DISTRICT_COLUMNS = """
-            COALESCE(rg.group_name, """ + ADDRESS_DISTRICT + """
-            ) AS district, COALESCE('region:' || rg.group_code, 'address:' || """ + ADDRESS_DISTRICT + """
-            ) AS district_key
+            COALESCE(NULLIF(BTRIM(dept.dept_name), ''), rg.group_name, """ + ADDRESS_DISTRICT + """
+            ) AS district,
+            CASE WHEN NULLIF(BTRIM(dept.dept_name), '') IS NOT NULL THEN 'dept:' || dept.dept_id::text
+                 WHEN rg.group_code IS NOT NULL THEN 'region:' || rg.group_code
+                 ELSE 'address:' || """ + ADDRESS_DISTRICT + """
+            END AS district_key
             """;
 
     // A date-cohort source uses the same district and work-type keys regardless of the metric.
@@ -51,6 +54,7 @@ public interface ReportMapper {
             """;
     String DIMENSION_JOINS = """
             LEFT JOIN public.land_plot lp ON lp.id = src.plot_id AND lp.is_deleted = 0
+            LEFT JOIN public.sys_dept dept ON dept.dept_id = lp.dept_id
             """ + PLOT_GROUPS + """
             LEFT JOIN LATERAL (
                 SELECT w.id, w.work_name
