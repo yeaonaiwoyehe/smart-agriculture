@@ -142,6 +142,10 @@ export const remoteTrajectoryAnomalies = (params) => get('/trajectory/playback/a
 export const remoteTrajectoryLiveMonitor = (params) => get('/trajectory/live/monitor', params)
 /* 作业中暂存点轨迹（GET /trajectory/accounting/live?trajectoryId=），管理员/队长可查他人 */
 export const remoteTrajectoryLiveTrack = (params) => get('/trajectory/accounting/live', params)
+/* 手机实测（自由行走）：创建/清理无边界演示作业单，手机浏览器真实 GPS 上报 */
+export const remoteTrajectoryWalkStart = (body = {}) => post('/trajectory/live/walk/start', body)
+export const remoteTrajectoryWalkStop = (body = {}) => post('/trajectory/live/walk/stop', body)
+export const remoteTrajectoryLiveReport = (body) => post('/trajectory/live/report', body)
 /* S14.27E：轨迹人工修正只读查询（B-12，仅 GET） */
 export const remoteTrajectoryCorrections = (params) => get('/trajectory/playback/corrections', params)
 export const remoteTrajectoryCorrectionHistory = (params) => get('/trajectory/playback/corrections/history', params)

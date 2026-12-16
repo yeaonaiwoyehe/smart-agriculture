@@ -43,6 +43,13 @@ export const constantRoutes = [
     meta: { title: '登录' }
   },
   {
+    // 手机实测独立页：手机浏览器打开，真实 GPS 上报；不套后台布局，便于操场边走边看
+    path: '/monitor/walk',
+    name: 'monitorWalk',
+    component: () => import('@/views/monitor/PhoneWalk.vue'),
+    meta: { title: '手机实测 · 实时定位' }
+  },
+  {
     path: '/',
     name: 'RootLayout',
     component: MainLayout,

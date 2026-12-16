@@ -8,9 +8,10 @@
         <span v-if="!blocked" class="sync-badge">
           <span class="sync-dot" />
           实时 {{ livePollSec }} 秒 · 归档 {{ pollIntervalSec }} 秒 · <span class="next-count" :title="nextRefreshTooltip">{{ nextRefreshText }}</span>
-        </span>
-        <el-button v-if="!blocked" :icon="Refresh" @click="refresh">刷新</el-button>
-      </template>
+          </span>
+          <el-button v-if="!blocked" :icon="Refresh" @click="refresh">刷新</el-button>
+          <el-button v-if="!blocked" @click="openPhoneWalk">手机实测</el-button>
+        </template>
     </PageHeader>
 
     <el-alert v-if="!blocked" type="info" :closable="false" show-icon class="mt-3"
@@ -975,6 +976,12 @@ async function load(showTip = false, silent = false) {
     // 本次拉取结束（无论成败），从现在起算下一次自动刷新
     if (tickTimer) nextRefreshTarget = Date.now() + POLL_INTERVAL_MS
   }
+}
+
+function openPhoneWalk() {
+  // 独立页（非后台布局）：手机浏览器打开后用真实 GPS 上报，监控页实时显示
+  const url = `${window.location.origin}${window.location.pathname}#/monitor/walk`
+  window.open(url, '_blank')
 }
 
 async function refresh() {
