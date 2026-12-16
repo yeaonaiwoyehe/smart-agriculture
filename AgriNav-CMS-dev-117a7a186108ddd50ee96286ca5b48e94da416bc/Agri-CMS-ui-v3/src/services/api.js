@@ -1737,7 +1737,9 @@ export async function routeQuestion({ message, side = 'ma', conversationId, agen
     receiptNo: d.receiptNo || null,
     toolName: d.toolName || null,
     costMs: d.costMs ?? null,
-    conversationId: d.conversationId ?? null
+    // 会话 ID 为雪花 ID：后端已按字符串下发，这里再兜底转字符串，禁止 Number 化丢精度
+    conversationId: d.conversationId === null || d.conversationId === undefined || d.conversationId === ''
+      ? null : String(d.conversationId)
   }
 }
 

@@ -320,7 +320,7 @@ async function send(text, skipUser = false) {
         conversationId: conversationId.value,
         agentId: props.agentId
       })
-      conversationId.value = res.conversationId || conversationId.value
+      conversationId.value = res.conversationId ? String(res.conversationId) : conversationId.value
       if (res.conversationId) notifySession('conversation-change', String(res.conversationId))
       if (!res.answer || !res.answer.trim()) throw new Error('模型返回空回答')
       msg.origin = 'llm'
