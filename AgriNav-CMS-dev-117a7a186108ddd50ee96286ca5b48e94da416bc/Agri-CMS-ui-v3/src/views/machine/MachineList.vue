@@ -1,8 +1,8 @@
 <template>
   <div class="page" v-loading="loading">
     <PageHeader
-      title="农机与农机手"
-      desc="农机档案与设备管理"
+      title="农机档案"
+      desc="农机档案与类型管理"
     >
       <template #actions>
         <el-button v-if="!roleLimited" :icon="Setting" @click="openTypeManager">类型管理</el-button>
@@ -89,7 +89,7 @@
         <div class="filter-bar">
           <el-input
             v-model="keyword"
-            placeholder="搜索名称 / 记录ID"
+            placeholder="搜索农机名称"
             clearable
             style="width: 200px"
             @keyup.enter="applyKeyword"
@@ -924,7 +924,7 @@ function formatPointTime(ms) {
 }
 
 /* 搜索/筛选全部复用 allMachines 本地过滤（与 api.js listMachines 原有本地过滤语义一致）：
- * 关键字匹配 id/name（后端仅支持下推 name，此处本地可同时命中记录ID）；
+ * 关键字匹配名称；
  * 类型按后端返回的机型文案精确匹配；上架状态按真实业务状态 available。 */
 const appliedKeyword = ref('')
 function applyKeyword() {
@@ -934,7 +934,7 @@ function applyKeyword() {
 const tableMachines = computed(() => {
   let rows = allMachines.value
   const k = appliedKeyword.value
-  if (k) rows = rows.filter((m) => String(m.id).includes(k) || String(m.name || '').includes(k))
+  if (k) rows = rows.filter((m) => String(m.name || '').includes(k))
   if (type.value !== '全部') rows = rows.filter((m) => m.type === type.value)
   if (listing.value !== '全部') rows = rows.filter((m) => (listing.value === '已上架' ? m.available : !m.available))
   return rows
