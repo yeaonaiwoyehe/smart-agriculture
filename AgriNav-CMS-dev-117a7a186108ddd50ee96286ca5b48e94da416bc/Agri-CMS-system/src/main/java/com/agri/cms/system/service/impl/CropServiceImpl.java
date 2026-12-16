@@ -35,17 +35,27 @@ public class CropServiceImpl extends ServiceImpl<CropMapper, Crop> implements IC
 
     @Transactional
     public AjaxResult addCrop(Crop crop) {
-        // 首先检查新增的作物类型是否已经存在，如果存在就不插入
-        if (cropMapper.checkCropIsInsertedByName(crop.getCropName())) {
+        if (crop == null || crop.getCropName() == null || crop.getCropName().trim().isEmpty()) {
+            return AjaxResult.warn("作物名称不能为空");
+        }
+        String name = crop.getCropName().trim();
+        // 仅校验未删除作物重名；已删除作物不占用名称
+        if (cropMapper.checkCropIsInsertedByName(name)) {
             return AjaxResult.warn("当前作物已经存在");
         }
         crop.setId(UUID.randomUUID().getMostSignificantBits() & Long.MAX_VALUE);
+        crop.setCropName(name);
+        // crop.is_deleted：false=可用，true=已删除（与 getCrop 查询条件保持一致）
+        crop.setIsDeleted(false);
+        LocalDateTime now = LocalDateTime.now();
+        crop.setCreateTime(now);
+        crop.setUpdateTime(now);
 
         if (cropMapper.insert(crop) > 0) {
-            return AjaxResult.success("插入成功");
+            return AjaxResult.success("新增成功");
         }
 
-        return AjaxResult.error("插入失败");
+        return AjaxResult.error("新增失败");
     }
 
     @Transactional
@@ -55,74 +65,58 @@ public class CropServiceImpl extends ServiceImpl<CropMapper, Crop> implements IC
             return AjaxResult.warn("参数错误");
         }
 
-        // 使用一个查询包裹器来确保只查找未被逻辑删除的作物
-        QueryWrapper<Crop> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("id", cropId)
-                .eq("is_deleted", Constants.IS_AVAILABLE);
-
-        // 确认当前作物存在且未被删除
-        Crop crop = cropMapper.selectOne(queryWrapper);
-        if (crop != null) {
-            // 逻辑删除作物
-            crop.setIsDeleted(Constants.IS_DELETED);
-            cropMapper.updateById(crop);
-
-            // 逻辑删除 crop_work 表中的数据
-            QueryWrapper<CropWork> cropWorkQueryWrapper = new QueryWrapper<>();
-            cropWorkQueryWrapper.eq("crop_id", cropId)
-                    .eq("is_available", Constants.IS_AVAILABLE);
-
-            CropWork cropWork = new CropWork();
-            cropWork.setAvailable(Constants.IS_DELETED);
-            cropWorkService.update(cropWork, cropWorkQueryWrapper);
-
-            // 记录操作日志
-            log.trace("Deleted crop with id: " + cropId);
-
-            return AjaxResult.success("删除成功");
+        Crop crop = cropMapper.selectById(cropId);
+        if (crop == null || Boolean.TRUE.equals(crop.getIsDeleted())) {
+            return AjaxResult.warn("作物不存在或已删除");
         }
 
-        return AjaxResult.error("删除失败");
+        // crop.is_deleted：false=可用，true=已删除；停用后 getCrop 不再返回
+        crop.setIsDeleted(true);
+        crop.setUpdateTime(LocalDateTime.now());
+        cropMapper.updateById(crop);
+
+        // crop_work.is_available：true=可用；同步停用该作物的作业项关联
+        QueryWrapper<CropWork> cropWorkQueryWrapper = new QueryWrapper<>();
+        cropWorkQueryWrapper.eq("crop_id", cropId)
+                .eq("is_available", Constants.IS_AVAILABLE);
+        CropWork cropWork = new CropWork();
+        cropWork.setAvailable(false);
+        cropWorkService.update(cropWork, cropWorkQueryWrapper);
+
+        return AjaxResult.success("删除成功");
     }
 
     @Transactional
     public AjaxResult updateCrop(Crop crop) {
         // 数据完整性校验
-        if (crop == null || crop.getId() == null || crop.getCropName() == null) {
+        if (crop == null || crop.getId() == null || crop.getCropName() == null || crop.getCropName().trim().isEmpty()) {
             return AjaxResult.error("作物ID或名称不合法");
         }
+        String name = crop.getCropName().trim();
 
         // 尝试获取当前数据库中的记录
         Crop existingCrop = cropMapper.selectById(crop.getId());
-        if (existingCrop == null) {
+        if (existingCrop == null || Boolean.TRUE.equals(existingCrop.getIsDeleted())) {
             return AjaxResult.warn("该作物不存在");
         }
 
-        // 校验是否有需要修改的字段
-        if (existingCrop.getCropName().equals(crop.getCropName())
-                && existingCrop.getIsDeleted().equals(crop.getIsDeleted())) {
+        if (existingCrop.getCropName().equals(name)) {
             return AjaxResult.warn("无需修改，数据无差异");
         }
-
-        // 更新记录的更新时间
-        crop.setUpdateTime(LocalDateTime.now());
-
-        // 执行作物表的更新
-        int updatedCount = cropMapper.updateById(crop);
-
-        if (updatedCount > 0) {
-            // 如果作物被标记为删除，则更新关联表中作物工作状态
-            if (crop.getIsDeleted() != null && crop.getIsDeleted()) {
-                QueryWrapper<CropWork> cropWorkQueryWrapper = new QueryWrapper<>();
-                cropWorkQueryWrapper.eq("crop_id", crop.getId());
-                cropWorkQueryWrapper.eq("is_available", Constants.IS_AVAILABLE);
-                CropWork cropWork = new CropWork();
-                cropWork.setAvailable(Constants.IS_DELETED);
-                cropWorkService.update(cropWork, cropWorkQueryWrapper);
-            }
-            return AjaxResult.success("修改成功");
+        // 仅校验未删除作物重名（排除自身）
+        QueryWrapper<Crop> duplicate = new QueryWrapper<>();
+        duplicate.eq("crop_name", name)
+                .ne("id", crop.getId())
+                .eq("is_deleted", false);
+        if (cropMapper.selectCount(duplicate) > 0) {
+            return AjaxResult.warn("当前作物已经存在");
         }
 
-        return AjaxResult.error("更新失败");
+        // 仅修改名称，不触碰 is_deleted 与 crop_work 关联
+        existingCrop.setCropName(name);
+        existingCrop.setUpdateTime(LocalDateTime.now());
+        return cropMapper.updateById(existingCrop) > 0
+                ? AjaxResult.success("修改成功")
+                : AjaxResult.error("更新失败");
     }
 }
