@@ -195,6 +195,12 @@ public class QuestionRoutingService {
                 return operatorList;
             }
 
+            // 管理端问“怎么派单/派单流程”：直接给出平台操作路径，避免查不到接口
+            RoutedAnswer dispatchGuide = answerDispatchHowTo(message);
+            if (dispatchGuide != null) {
+                return dispatchGuide;
+            }
+
             // 1. 服务范围判定放在意图识别之前：越界问题不再消耗意图识别与路由的模型调用
             if (!isInServiceScope(message, history)) {
                 return RoutedAnswer.refused(scopeGuard.outOfScopeReply(message));
@@ -329,6 +335,10 @@ public class QuestionRoutingService {
     private static final Pattern OPERATOR_LIST_QUESTION = Pattern.compile(
             "(机手列表|机手名单|机手候选|机手信息|机手情况|有哪些机手|机手有哪些|可派机手|可用机手"
                     + "|给我机手|机手给我|选机手|推荐机手|机手推荐)");
+
+    /** 管理端询问派单操作流程。 */
+    private static final Pattern DISPATCH_HOWTO_QUESTION = Pattern.compile(
+            "(怎么|如何|怎样|流程|步骤|操作).{0,8}派单|派单.{0,8}(怎么|如何|流程|步骤|操作)");
 
     /** 对上一轮助手提议的肯定/继续类回复（如“可以啊，帮我选机手”）。 */
     private static final Pattern FOLLOW_UP_AFFIRMATIVE = Pattern.compile(
@@ -568,6 +578,35 @@ public class QuestionRoutingService {
 
     private String rateText(double rate) {
         return BigDecimal.valueOf(rate).stripTrailingZeros().toPlainString();
+    }
+
+    /**
+     * 管理端「怎么派单/派单流程」：给出真实页面路径与前置条件，避免被当成知识库缺文档或“没有派单接口”。
+     */
+    private RoutedAnswer answerDispatchHowTo(String message) {
+        if (message == null || message.isBlank()) return null;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return null;
+        if (!DISPATCH_HOWTO_QUESTION.matcher(message).find()) return null;
+        boolean manager;
+        try {
+            Long uid = SecurityUtils.getUserId();
+            manager = SecurityUtils.isAdmin(uid)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader");
+        } catch (Exception e) {
+            manager = false;
+        }
+        if (!manager) return null;
+        String text = "管理端派单流程：\n"
+                + "1. 先确认有待派农活：到「农田作业管理」查看/新增，或直接对我说「帮我创建一个农活」。\n"
+                + "2. 打开「作业调度管理」，选择农活（可批量）、机手、农机、截止时间、单价后提交派单；\n"
+                + "   - 已被进行中派单占用的农机不可选；同一地块同一时间只能有一个未结束农活；\n"
+                + "   - 批量派单会把所选农机绑定到本批全部任务。\n"
+                + "3. 机手接单后开始作业，平台「实时作业监控」会显示位置、在线状态与轨迹。\n"
+                + "4. 派单前我可以帮你查机手列表、给调度建议（如「给我机手列表」「帮我选机手」）；"
+                + "AI 只给建议，不会直接写派单，最终由你在「作业调度管理」确认提交。";
+        return RoutedAnswer.fromTool(ToolConversation.reply(text).withTool("dispatch_guide", "{}"));
     }
 
     /**
