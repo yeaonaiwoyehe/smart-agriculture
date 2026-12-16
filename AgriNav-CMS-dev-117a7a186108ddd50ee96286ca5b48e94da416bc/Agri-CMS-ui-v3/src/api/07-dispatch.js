@@ -35,7 +35,8 @@ export const postDispatchBatch = (...args) => post('/dispatch/batch', ...args)
 export const getDispatchList = (...args) => get('/dispatch/list', ...args)
 export const getDispatchStats = (...args) => get('/dispatch/stats', ...args)
 export const postDispatchTimeout = (...args) => post('/dispatch/timeout', ...args)
-export const getDispatchSuggestion = (...args) => get('/dispatch/suggestion', ...args)
+  export const getDispatchSuggestion = (...args) => get('/dispatch/suggestion', ...args)
+  export const getDispatchMachineOptions = (...args) => get('/dispatch/machine-options', ...args)
 
 export const dispatchApi = {
   postDispatch,
@@ -47,6 +48,7 @@ export const dispatchApi = {
   getDispatchList,
   getDispatchStats,
   postDispatchTimeout,
-  getDispatchSuggestion,
-}
+    getDispatchSuggestion,
+    getDispatchMachineOptions,
+  }
 export default dispatchApi

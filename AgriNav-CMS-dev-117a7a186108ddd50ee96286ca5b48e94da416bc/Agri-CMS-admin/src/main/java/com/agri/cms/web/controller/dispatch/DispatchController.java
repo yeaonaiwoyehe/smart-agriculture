@@ -122,4 +122,11 @@ public class DispatchController extends BaseController {
         DispatchSuggestionResult result = suggestionService.suggest();
         return AjaxResult.success(result);
     }
+
+    @Operation(summary = "派单可选农机（仅上架，标记占用）")
+    @GetMapping("/machine-options")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader')")
+    public AjaxResult machineOptions() {
+        return AjaxResult.success(dispatchService.machineOptions());
+    }
 }

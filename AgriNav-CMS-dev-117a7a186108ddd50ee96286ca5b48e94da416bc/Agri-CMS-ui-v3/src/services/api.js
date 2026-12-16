@@ -1108,6 +1108,25 @@ export async function getDispatchSuggestions() {
 }
 
 /**
+ * 派单可选农机：GET /dispatch/machine-options
+ * 仅返回上架农机，并带 occupied/dispatchNo/assigneeNick；占用项前端禁用。
+ */
+export async function listDispatchMachineOptions() {
+  assertDispatchNotFinance('查询派单可选农机')
+  const data = unwrapData(await dispatchApi.getDispatchMachineOptions())
+  const rows = Array.isArray(data) ? data : (Array.isArray(data?.rows) ? data.rows : [])
+  return rows.map((m) => ({
+    id: toStringId(m.id),
+    name: m.name || m.id || '',
+    typeId: toStringId(m.typeId),
+    occupied: m.occupied === true || m.occupied === 1 || m.occupied === 'true',
+    dispatchNo: m.dispatchNo || '',
+    assigneeNick: m.assigneeNick || '',
+    deadline: m.deadline || ''
+  })).filter((m) => m.id)
+}
+
+/**
  * 批量派单：后端 batch 接口仅支持 farmWorkIds，不支持地块 id 数组；
  * 前端无调用方（Agent 对话审批已切跳转业务页），死导出保留位置以便后端接口补齐后接入。
  */
