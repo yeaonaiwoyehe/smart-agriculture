@@ -1,6 +1,6 @@
 <template>
   <div class="chat-wrap" :class="{ compact }">
-    <div ref="scrollEl" class="chat-scroll">
+    <div ref="scrollEl" class="chat-scroll" @scroll.passive="onChatScroll">
       <div v-if="messages.length === 0" class="chat-hello">
         <div class="hello-inner">
           <div class="hello-avatar"><el-icon :size="20"><ChatDotRound /></el-icon></div>
@@ -155,12 +155,17 @@
       <div class="chat-toolbar">
         <span class="tag no-dot" style="font-size: 10px">工具调用需鉴权</span>
         <span class="grow" />
-        <span v-if="llmEnabled" class="tag no-dot" style="font-size: 10px">{{ conversationId ? '会话续接中' : '新会话' }}</span>
-        <el-button v-if="llmEnabled && conversationId" size="small" :disabled="loading" @click="newSession">新会话</el-button>
+        <!-- 会话状态槽位/按钮/发送按钮固定占位，避免发送时 loading 或首轮后按钮显隐导致工具栏左右抽动 -->
+        <span v-if="llmEnabled" class="session-slot">
+          <span class="tag no-dot" style="font-size: 10px">{{ conversationId ? '会话续接中' : '新会话' }}</span>
+        </span>
+        <el-button v-if="llmEnabled" size="small" :disabled="loading || !conversationId" @click="newSession">新会话</el-button>
         <el-button size="small" :disabled="loading" @click="draft = ''">清空</el-button>
-        <el-button size="small" type="primary" :loading="loading" :disabled="!draft.trim()" @click="send()">
-          发送
-        </el-button>
+        <span class="send-slot">
+          <el-button size="small" type="primary" :loading="loading" :disabled="!draft.trim()" style="width: 100%" @click="send()">
+            发送
+          </el-button>
+        </span>
       </div>
     </div>
 
@@ -204,6 +209,8 @@ const messages = ref([])
 const draft = ref('')
 const loading = ref(false)
 const scrollEl = ref(null)
+// 是否跟随底部：用户主动往上翻看历史时，新回答不再强行把滚动条拽回底部
+let stickToBottom = true
 // 真实模型链路开关：/llm/* 鉴权与会话归属未确认前默认关闭，避免向共享/生产环境发起模型调用
 const LLM_ENABLED = String(import.meta.env.VITE_APP_LLM_ROUTE_ENABLED || '').toLowerCase() === 'true'
 const llmEnabled = LLM_ENABLED
@@ -215,7 +222,8 @@ function loadConversation(payload) {
   if (!payload?.id) return
   conversationId.value = String(payload.id)
   messages.value = Array.isArray(payload.messages) ? payload.messages : []
-  nextTick(() => scrollToEnd())
+  stickToBottom = true
+  scrollToEnd(true)
 }
 watch(
   () => props.historyConversation,
@@ -241,9 +249,17 @@ const pretty = (v) => {
   }
 }
 
-function scrollToEnd() {
+function onChatScroll() {
+  const el = scrollEl.value
+  if (!el) return
+  stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+}
+
+function scrollToEnd(force = false) {
   nextTick(() => {
-    if (scrollEl.value) scrollEl.value.scrollTop = scrollEl.value.scrollHeight
+    const el = scrollEl.value
+    if (!el) return
+    if (force || stickToBottom) el.scrollTop = el.scrollHeight
   })
 }
 
@@ -291,7 +307,8 @@ async function send(text, skipUser = false) {
   })
   messages.value.push(msg)
   loading.value = true
-  scrollToEnd()
+  stickToBottom = true
+  scrollToEnd(true)
 
   /**
    * 把回答转成可安全渲染的 HTML：
@@ -408,6 +425,8 @@ function newSession() {
   conversationId.value = null
   messages.value = []
   draft.value = ''
+  stickToBottom = true
+  nextTick(() => { if (scrollEl.value) scrollEl.value.scrollTop = 0 })
   notifySession('conversation-change', null)
 }
 
@@ -721,5 +740,18 @@ defineExpose({ send, reset, newSession, loadConversation })
   color: #8a6000;
   font-size: 10.5px;
   line-height: 1.6;
+}
+/* 工具栏固定槽位：避免 loading 图标、首轮后“新会话”按钮显隐造成横向抽动 */
+.session-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  flex: none;
+}
+.send-slot {
+  display: inline-flex;
+  width: 76px;
+  flex: none;
 }
 </style>
