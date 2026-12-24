@@ -33,10 +33,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -65,6 +68,9 @@ public class QuestionRoutingService {
     private final UnfinishedWorksService unfinishedWorksService;
     private final AiFarmWorkCreateService aiFarmWorkCreateService;
     private final DispatchSuggestionService dispatchSuggestionService;
+    /** 按用户限制 AI 调用频率（默认 30 次/分钟），防止脚本刷模型额度；单机内存窗口即可满足当前部署 */
+    private static final int AI_RATE_LIMIT_PER_MINUTE = 30;
+    private final Map<Long, Deque<Long>> aiRateWindows = new ConcurrentHashMap<>();
     private final AiScopeGuard scopeGuard;
     private final ScopeClassifier scopeClassifier;
     private final PromptTemplateManager promptTemplateManager;
@@ -136,6 +142,15 @@ public class QuestionRoutingService {
         if (message == null || message.isBlank()) {
             return RoutedAnswer.unknown("请输入你的问题。");
         }
+        try {
+            Long rateUser = SecurityUtils.getUserId();
+            if (rateUser != null && !allowAiRequest(rateUser)) {
+                return RoutedAnswer.businessReply("请求过于频繁，请稍后再试（每分钟最多 "
+                        + AI_RATE_LIMIT_PER_MINUTE + " 次提问）。");
+            }
+        } catch (Exception ignored) {
+            // 无登录上下文（例如内部调用）不在这里拦截
+        }
 
         // 1. 续接或新建会话，先留存用户提问
         AgentConversation conversation =
@@ -153,6 +168,22 @@ public class QuestionRoutingService {
         conversationService.saveAssistantMessage(conversation.getId(), answer);
         conversationService.touchAfterRound(conversation.getId());
         return answer.withConversation(conversation.getId(), costMs);
+    }
+
+    /** 滑动窗口限流：每个用户 60 秒内最多 30 次 AI 请求。 */
+    private boolean allowAiRequest(Long userId) {
+        long now = System.currentTimeMillis();
+        Deque<Long> window = aiRateWindows.computeIfAbsent(userId, k -> new ArrayDeque<>());
+        synchronized (window) {
+            while (!window.isEmpty() && now - window.peekFirst() > 60_000L) {
+                window.pollFirst();
+            }
+            if (window.size() >= AI_RATE_LIMIT_PER_MINUTE) {
+                return false;
+            }
+            window.addLast(now);
+            return true;
+        }
     }
 
     /**
