@@ -28,8 +28,8 @@ public class MimeTypeUtils {
     public static final String[] DEFAULT_ALLOWED_EXTENSION = {
             // 图片
             "bmp", "gif", "jpg", "jpeg", "png",
-            // word excel powerpoint
-            "doc", "docx", "xls", "xlsx", "ppt", "pptx", "html", "htm", "txt",
+              // word excel powerpoint（不接收 html/htm：上传文件通过同源 /profile 静态访问，避免存储型 XSS）
+              "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt",
             // 压缩文件
             "rar", "zip", "gz", "bz2",
             // 视频格式
