@@ -92,6 +92,25 @@ public class SettlementQueryService {
     }
 
     /**
+     * 管理端月度结算汇总：按结算周期开始日期归集，phones 为 null 表示全平台，空集合表示无可见数据。
+     */
+    public List<Settlement> listMonthlySettlements(int year, int month, List<String> phones) {
+        LocalDate monthStart = LocalDate.of(year, month, 1);
+        LocalDate monthEnd = monthStart.withDayOfMonth(monthStart.lengthOfMonth());
+        if (phones != null && phones.isEmpty()) {
+            return List.of();
+        }
+        LambdaQueryWrapper<Settlement> wrapper = new LambdaQueryWrapper<Settlement>()
+                .ge(Settlement::getPeriodStart, monthStart)
+                .le(Settlement::getPeriodStart, monthEnd)
+                .orderByDesc(Settlement::getCreateTime);
+        if (phones != null) {
+            wrapper.in(Settlement::getPhoneNumber, phones);
+        }
+        return settlementMapper.selectList(wrapper);
+    }
+
+    /**
      * 查单价规则；workType 为空时返回全部启用规则。
      */
     public List<PricingRule> listPricingRules(Long workType) {
