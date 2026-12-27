@@ -43,8 +43,8 @@ public enum IntentType {
             List.of(IntentParams.TASK_ID), "获取派单建议，人工确认后才执行"),
     ANALYZE_ALERT("ANALYZE_ALERT", "异常研判", "ma",
             List.of(IntentParams.WORK_ORDER_NO), "分析解释某条作业异常"),
-    POLICY_QA("POLICY_QA", "制度口径问答", "ma",
-            List.of(), "制度、规则、流程口径问答"),
+      POLICY_QA("POLICY_QA", "制度口径问答", "ma",
+              List.of(), "制度、规则、流程口径问答，以及农技农艺、政策补贴、平台操作等知识性咨询（小麦播种、病虫害防治、补贴申请、页面怎么用等）"),
 
     // 管理端也需要查询业务数据（此前缺失，导致「今天有哪些任务」只能回 UNKNOWN）
     QUERY_TASK_LIST("QUERY_TASK_LIST", "查询任务列表", "ma",
