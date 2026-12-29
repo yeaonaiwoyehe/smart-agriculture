@@ -101,7 +101,7 @@ async function onPick(lv, val) {
   if (val && next) await loadLevel(next, val)
 }
 
-function reset() {
+  function reset() {
   LEVELS.forEach((lv) => {
     options[lv.key] = []
     picked[lv.key] = ''
@@ -111,11 +111,36 @@ function reset() {
   composedText.value = ''
   depth.value = 0
   emit('update:modelValue', '')
-  loadLevel(LEVELS[0], '')
-}
+    loadLevel(LEVELS[0], '')
+  }
 
-onMounted(() => loadLevel(LEVELS[0], ''))
-defineExpose({ reset, getDepth: () => depth.value })
+  // 供「河北师范大学」等演示默认值预选：按编码逐级加载并选中省/市/区县/乡镇
+  async function selectCodes(codes) {
+    if (!codes) return 0
+    LEVELS.forEach((lv) => {
+      options[lv.key] = []
+      picked[lv.key] = ''
+      names[lv.key] = ''
+    })
+    errorText.value = ''
+    await loadLevel(LEVELS[0], '')
+    for (let i = 0; i < LEVELS.length; i++) {
+      const lv = LEVELS[i]
+      const wanted = codes[lv.key]
+      if (wanted === undefined || wanted === null || wanted === '') break
+      const matched = options[lv.key].find((opt) => String(opt.code) === String(wanted))
+      if (!matched) break
+      picked[lv.key] = matched.code
+      names[lv.key] = matched.name
+      const next = LEVELS[i + 1]
+      if (next) await loadLevel(next, matched.code)
+    }
+    syncModel()
+    return depth.value
+  }
+  
+  onMounted(() => loadLevel(LEVELS[0], ''))
+  defineExpose({ reset, selectCodes, getDepth: () => depth.value })
 </script>
 
 <style scoped>

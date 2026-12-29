@@ -321,6 +321,7 @@
         <template #title>普通新增/批量录入，推荐用 Excel 导入（更简单）</template>
         <template #default>
           一行一块地：填地块编号、名称、地址、中心点+面积即可；本表单用于精确边界 WKT、权属等专业数据。
+          <div style="margin-top: 4px">已预填「河北师范大学」演示数据（名称带“演示”避免与台账已有记录重名），可直接点「确认新增」或修改。</div>
           <el-button link type="primary" size="small" @click="switchToExcelImport">改用 Excel 导入 →</el-button>
         </template>
       </el-alert>
@@ -336,7 +337,7 @@
             <div class="hint" style="margin-top: 4px">片区由你直接选择，保存后即按该片区统计，并影响队长数据权限范围；也可在台账勾选后批量「调整片区」。</div>
           </div>
         </el-form-item>
-        <el-form-item label="所属行政村" required>
+        <el-form-item label="所属行政村">
           <div style="width: 100%">
             <div style="display: flex; gap: 8px; width: 100%">
               <el-select v-model="landForm.villageCode" placeholder="请选择所属行政村" style="flex: 1" :loading="villageLoading">
@@ -344,14 +345,14 @@
               </el-select>
               <el-button :loading="villageCreating" @click="promptAddVillage">新增行政村</el-button>
             </div>
-            <div class="hint" style="margin-top: 4px">行政村用于台账按村筛选统计/管理归属（一个村可跨多个片区）；与下方地址的「省市区乡镇」分开维护，地址不再选到村；没有目标村时可点「新增行政村」。</div>
+            <div class="hint" style="margin-top: 4px">可选：用于台账按村筛选统计/管理归属（一个村可跨多个片区）；与下方地址的「省市区乡镇」分开维护，地址不再选到村；没有目标村时可点「新增行政村」，不选则显示未分组。</div>
           </div>
         </el-form-item>
         <el-form-item label="地块地址" required>
           <div style="width: 100%">
             <AddressCascade ref="addressCascadeRef" v-model="landForm.address" />
             <div v-if="legacyAddress && !landForm.address" class="hint" style="margin-top: 4px">
-              历史地址：{{ legacyAddress }}（后端未保存行政区划编码，重新选择将覆盖原地址）
+              当前地址：{{ legacyAddress }}（可直接使用；重新选择将覆盖当前地址）
             </div>
           </div>
         </el-form-item>
@@ -501,7 +502,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Download, InfoFilled, MagicStick, MapLocation, OfficeBuilding, Picture, Plus, Upload } from '@element-plus/icons-vue'
@@ -696,6 +697,20 @@ const addressCascadeRef = ref(null)
 // 后端 LandPlotVO 只保存 address 文本，不含行政区划编码；旧地址无法反解，编辑时原样保留
 const legacyAddress = ref('')
 const store = useUserStore()
+// 演示默认值：取台账里已有的河北师范大学记录；名称加“演示”避免与已有地块重名而触发重复校验
+const DEMO_LAND_TEMPLATE = {
+  landName: '河北师范大学（演示）',
+  landType: '新增',
+  deptId: 204,
+  address: '河北省石家庄市裕华区南二环东路20号（河北师范大学裕华校区）',
+  addressCodes: { province: 130000, city: 130100, district: 130108, village: 130108008 },
+  landArea: 1926.7,
+  boundary: 'POLYGON((114.5075 37.994,114.523 37.994,114.523 38.0025,114.5075 38.0025,114.5075 37.994))',
+  centerPoint: 'POINT(114.51525 37.99825)',
+  measurementMethod: '人工测绘',
+  ownerName: '陈有福',
+  ownerPhone: '15888888888'
+}
   const landForm = reactive({
     landName: '', landType: '', deptId: '', villageCode: '', address: '', landArea: null,
     boundary: '', centerPoint: '', measurementMethod: '人工录入', ownerName: '', ownerPhone: ''
@@ -718,10 +733,42 @@ function resetLandForm() {
     advancedOpen.value = []
   formVisible.value = true
   await Promise.all([loadRegions(), loadVillages()])
-  // 默认归到当前账号所属片区（若是有效片区）；用户可自行改选
-  const currentDeptId = String(store.deptId ?? '')
-  const match = regions.value.find((r) => String(r.deptId) === currentDeptId)
-    if (match) landForm.deptId = match.deptId
+    // 演示默认值：预填河北师范大学地块，打开弹窗即可直接确认；地址优先按真实行政区划级联选中
+    Object.assign(landForm, {
+      landName: DEMO_LAND_TEMPLATE.landName,
+      landType: DEMO_LAND_TEMPLATE.landType,
+      deptId: '',
+      villageCode: '',
+      address: '',
+      landArea: DEMO_LAND_TEMPLATE.landArea,
+      boundary: DEMO_LAND_TEMPLATE.boundary,
+      centerPoint: DEMO_LAND_TEMPLATE.centerPoint,
+      measurementMethod: DEMO_LAND_TEMPLATE.measurementMethod,
+      ownerName: DEMO_LAND_TEMPLATE.ownerName,
+      ownerPhone: DEMO_LAND_TEMPLATE.ownerPhone
+    })
+    const demoRegion = regions.value.find((r) => String(r.deptId) === String(DEMO_LAND_TEMPLATE.deptId))
+    if (demoRegion) {
+      landForm.deptId = demoRegion.deptId
+    } else {
+      // 兜底：演示片区不存在时仍归到当前账号片区（若是有效片区）
+      const currentDeptId = String(store.deptId ?? '')
+      const match = regions.value.find((r) => String(r.deptId) === currentDeptId)
+      if (match) landForm.deptId = match.deptId
+    }
+    // 地址：先写入完整地址兜底；再尝试级联选中「河北省/石家庄市/裕华区/裕翔街道」
+    legacyAddress.value = DEMO_LAND_TEMPLATE.address
+    await nextTick()
+    try {
+      const depth = await addressCascadeRef.value?.selectCodes?.(DEMO_LAND_TEMPLATE.addressCodes)
+      if (depth >= 3) {
+        legacyAddress.value = ''
+      } else {
+        landForm.address = ''
+      }
+    } catch (e) {
+      landForm.address = ''
+    }
   }
 
   function switchToExcelImport() {
@@ -805,7 +852,6 @@ function validateLandForm() {
   if (!landForm.landName.trim()) return '请填写地块名称'
   if (!landForm.landType.trim()) return '请填写地块类型'
   if (!landForm.deptId) return '请选择所属片区'
-  if (!landForm.villageCode) return '请选择所属行政村'
   const cascadeAddress = landForm.address.trim()
   if (!cascadeAddress && !legacyAddress.value.trim()) return '请选择地块地址（至少选择省 / 市 / 区县）'
   if (cascadeAddress && (addressCascadeRef.value?.getDepth?.() || 0) < 3) return '地块地址至少需选择到区县一级'
