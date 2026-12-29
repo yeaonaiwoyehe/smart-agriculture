@@ -223,7 +223,7 @@ public class QueryRecordsTool implements AgentTool {
 
     @Override
     public boolean usesRawResult() {
-        return true;
+        return false;
     }
 
     /* ==================== 各实体查询 ==================== */
@@ -504,7 +504,11 @@ public class QueryRecordsTool implements AgentTool {
             m.put("noticeId", str(n.getNoticeId()));
             m.put("noticeTitle", n.getNoticeTitle());
             m.put("noticeType", n.getNoticeType());
+            m.put("noticeTypeText", "1".equals(n.getNoticeType()) ? "通知"
+                    : "2".equals(n.getNoticeType()) ? "公告" : n.getNoticeType());
             m.put("status", n.getStatus());
+            m.put("statusText", "0".equals(n.getStatus()) ? "正常"
+                    : "1".equals(n.getStatus()) ? "关闭" : n.getStatus());
             m.put("createBy", n.getCreateBy());
             m.put("createTime", str(n.getCreateTime()));
             rows.add(m);

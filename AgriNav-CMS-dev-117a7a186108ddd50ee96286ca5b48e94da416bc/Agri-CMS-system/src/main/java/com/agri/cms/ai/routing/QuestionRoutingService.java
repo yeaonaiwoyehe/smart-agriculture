@@ -720,6 +720,10 @@ public class QuestionRoutingService {
         if (m.matches(".*(怎么|如何|是什么|为什么|吗|？|\\?).*")) {
             return false;
         }
+        // 用户直接点名工具（调试或明确要求走工具）时，直接交给模型带工具处理
+        if (m.matches(".*(manage_records|query_records|dispatch_work|query_pricing_rule|get_dispatch_suggestion).*")) {
+            return true;
+        }
         String verbs = "(修改|改成|改名为|改名|更新|删除|删掉|移除|新增|添加|创建|新建|取消|确认|付款|标记|审核|通过|驳回|上架|下架|生成|调整|查询|查一下|查看|查|列出|有哪些|列表|显示)";
         String nouns = "(地块|农活|农机|单价|公告|机手|派单|结算|复核|异常|作业单|用户|记录)";
         return m.matches(".*" + verbs + ".*" + nouns + ".*") || m.matches(".*" + nouns + ".*" + verbs + ".*");
