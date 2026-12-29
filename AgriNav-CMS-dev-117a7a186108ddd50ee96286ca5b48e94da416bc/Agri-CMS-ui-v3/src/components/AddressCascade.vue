@@ -19,7 +19,7 @@
     </div>
     <div v-if="errorText" class="addr-error">{{ errorText }}</div>
     <div v-else class="addr-hint">
-      {{ composedText ? `已选地址：${composedText}` : '请依次选择省 / 市 / 区县（乡镇、村可选）' }}
+        {{ composedText ? `已选地址：${composedText}` : '请依次选择省 / 市 / 区县（乡镇、村可选）；当前已维护河北省全量行政区划' }}
     </div>
   </div>
 </template>
