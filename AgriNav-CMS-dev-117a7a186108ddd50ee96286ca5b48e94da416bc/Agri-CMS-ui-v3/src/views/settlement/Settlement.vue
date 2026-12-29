@@ -123,7 +123,23 @@
 
     <el-dialog v-model="genOpen" title="生成结算单" width="520px" :close-on-click-modal="false">
       <el-form label-width="96px">
-        <el-form-item label="机手手机号"><el-input v-model="genPhoneNumber" placeholder="如 13900001234" /></el-form-item>
+        <el-form-item label="机手">
+          <el-select
+            v-model="genPhoneNumber"
+            filterable
+            clearable
+            :loading="operatorLoading"
+            placeholder="选择机手（可输入姓名或手机号检索）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="o in operatorOptions"
+              :key="o.userName"
+              :label="`${o.nickName || '机手'} · ${o.phoneNumber || o.userName}`"
+              :value="o.phoneNumber || o.userName"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="结算周期类型">
           <el-select v-model="genPeriodType" style="width: 100%">
             <el-option v-for="t in periodTypeOptions" :key="t.value" :label="t.label" :value="t.value" />
@@ -215,7 +231,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Lock, MagicStick, Plus, Search, Warning } from '@element-plus/icons-vue'
-import { createPriceRule, confirmStatement, exportSettlementFile, generateStatements, generateSupplementStatement, getStatement, getStatementItems, listPriceRules, listStatements, removePriceRules, updatePriceRule } from '@/services/api'
+import { createPriceRule, confirmStatement, exportSettlementFile, generateStatements, generateSupplementStatement, getStatement, getStatementItems, listPriceRules, listStatements, listSettlementOperators, removePriceRules, updatePriceRule } from '@/services/api'
 import { isAdminRole, isSuperAdmin, isFinance, isAdminUser, isTeamLeader } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -241,6 +257,23 @@ const aiOpen = ref(false)
 const genOpen = ref(false)
 const genLoading = ref(false)
 const genPhoneNumber = ref('')
+// 机手下拉：全部机手（不按片区过滤），支持按姓名/手机号检索
+const operatorOptions = ref([])
+const operatorLoading = ref(false)
+let operatorOptionsLoaded = false
+async function loadOperatorOptions() {
+  if (operatorOptionsLoaded) return
+  operatorLoading.value = true
+  try {
+    const list = await listSettlementOperators()
+    operatorOptions.value = list
+    operatorOptionsLoaded = true
+  } catch (e) {
+    operatorOptions.value = []
+  } finally {
+    operatorLoading.value = false
+  }
+}
 const genPeriodType = ref(1)
 const genPeriodStart = ref('')
 const genPeriodEnd = ref('')
@@ -480,11 +513,12 @@ function openGenerate() {
   genPeriodStart.value = `${y}-${m}-01`
   genPeriodEnd.value = `${y}-${m}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`
   genOpen.value = true
+  loadOperatorOptions()
 }
 async function confirmGenerate() {
   if (!canWriteStatements.value) return ElMessage.warning('当前角色无权生成结算单（仅管理员与财务）')
   const phone = genPhoneNumber.value.trim()
-  if (!phone) return ElMessage.warning('请输入机手手机号')
+  if (!phone) return ElMessage.warning('请选择机手')
   if (!genPeriodStart.value || !genPeriodEnd.value) return ElMessage.warning('请填写结算周期')
   try {
     await ElMessageBox.confirm(`将为手机号 ${phone} 生成 ${genPeriodStart.value} ~ ${genPeriodEnd.value} 的结算单。只结算尚未开过结算单的已完成作业；如果没有未结清作业，不会生成结算单。`, '生成结算单', { type: 'warning', confirmButtonText: '确认生成' })

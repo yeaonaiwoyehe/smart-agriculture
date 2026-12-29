@@ -31,6 +31,13 @@ public class SettlementController extends BaseController {
         this.settlementService = settlementService;
     }
 
+    @Operation(summary = "查询机手下拉选项（全部机手，不按片区过滤）")
+    @GetMapping("/operators")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance')")
+    public AjaxResult operators() {
+        return success(settlementService.listOperatorOptions());
+    }
+
     @Operation(summary = "查询结算单列表")
     @GetMapping("/list")
     @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance,operator')")

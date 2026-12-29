@@ -1370,6 +1370,21 @@ export async function getOriginalTrajectory({ phone, startTime, endTime } = {}) 
  *   settlementNo LIKE、phoneNumber EQ、periodType EQ、status EQ。
  * 返回 TableDataInfo (List + total)；periodType=1 月 / 2 季；status 0 已生成 / 1 已确认 / 2 已付款。
  */
+/**
+ * 机手下拉选项（生成结算单用）：GET /settlement/operators，
+ * 返回全部机手（不按片区过滤），包含 userName（手机号）和 nickName。
+ */
+export async function listSettlementOperators() {
+  const payload = await remote.remoteSettlementOperators()
+  const rows = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload) ? payload : [])
+  return rows.map((r) => ({
+    userId: r.userId != null ? String(r.userId) : '',
+    userName: r.userName || '',
+    nickName: r.nickName || '',
+    phoneNumber: r.phoneNumber || r.userName || ''
+  }))
+}
+
 export async function listStatements(params = {}) {
   // S14.53C-8B（FE-1）：结算读取门禁（admin/TL/finance），未知角色 fail-closed
   assertSettlementReadAllowed('查询结算单列表')

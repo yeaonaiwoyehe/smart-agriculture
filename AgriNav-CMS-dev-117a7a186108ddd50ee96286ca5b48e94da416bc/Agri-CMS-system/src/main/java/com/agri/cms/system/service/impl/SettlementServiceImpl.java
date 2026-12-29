@@ -52,6 +52,37 @@ public class SettlementServiceImpl implements SettlementService {
     private WorkDispatchMapper workDispatchMapper;
     @Resource
     private DataScopeService dataScopeService;
+    @Resource
+    private com.agri.cms.system.mapper.SysUserMapper sysUserMapper;
+    @Resource
+    private com.agri.cms.system.mapper.SysRoleMapper sysRoleMapper;
+
+    @Override
+    public List<Map<String, Object>> listOperatorOptions() {
+        List<com.agri.cms.common.core.domain.entity.SysUser> users =
+                sysUserMapper.selectUserList(new com.agri.cms.common.core.domain.entity.SysUser());
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (com.agri.cms.common.core.domain.entity.SysUser user : users) {
+            try {
+                List<com.agri.cms.common.core.domain.entity.SysRole> roles =
+                        sysRoleMapper.selectRolePermissionByUserId(user.getUserId());
+                boolean operatorRole = roles != null && roles.stream()
+                        .anyMatch(r -> "operator".equals(r.getRoleKey()));
+                if (!operatorRole) {
+                    continue;
+                }
+                Map<String, Object> row = new HashMap<>();
+                row.put("userId", user.getUserId());
+                row.put("userName", user.getUserName());
+                row.put("nickName", user.getNickName());
+                row.put("phoneNumber", user.getPhonenumber());
+                rows.add(row);
+            } catch (RuntimeException ignored) {
+                // 单个账号角色读取失败不影响整个下拉
+            }
+        }
+        return rows;
+    }
 
     @Override
     public List<Settlement> selectList(Settlement query) {

@@ -18,6 +18,12 @@ public interface SettlementService {
     List<Settlement> selectList(Settlement query);
 
     /**
+     * 机手下拉选项：全部机手（不按片区过滤，财务/管理员需要管理所有机手的结算）。
+     * 返回 userId / userName（手机号）/ nickName / phoneNumber。
+     */
+    List<java.util.Map<String, Object>> listOperatorOptions();
+
+    /**
      * 根据ID查询结算单
      */
     Settlement selectById(Long id);

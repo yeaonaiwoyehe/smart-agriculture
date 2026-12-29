@@ -224,6 +224,7 @@ export const remoteTrajectoryByCoord = (params = {}) => api.getLandPlotByCoordin
 export const remoteTrajectoryInfo = (data = {}) => api.postEffectiveTrajectory(data)
 
 /* ---------- 结算 / 复核 / 单价 ---------- */
+export const remoteSettlementOperators = () => get('/settlement/operators')
 export const remoteSettlementList = (params = {}) => api.getSettlementList(params)
 export const remoteSettlementDetail = (id) => api.getSettlementById(String(id))
 export const remoteSettlementItems = (id) => api.getSettlementItemsById(String(id))
