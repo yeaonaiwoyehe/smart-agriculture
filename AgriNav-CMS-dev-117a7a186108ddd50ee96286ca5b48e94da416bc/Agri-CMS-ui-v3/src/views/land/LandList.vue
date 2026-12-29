@@ -347,7 +347,7 @@
               </el-select>
               <el-button :loading="villageCreating" @click="promptAddVillage">新增行政村</el-button>
             </div>
-            <div class="hint" style="margin-top: 4px">行政村用于台账按村筛选统计（一个村可跨多个片区）；选项来自行政村字典，没有目标村时可点「新增行政村」。</div>
+            <div class="hint" style="margin-top: 4px">行政村用于台账按村筛选统计/管理归属（一个村可跨多个片区）；与下方地址的「省市区乡镇」分开维护，地址不再选到村；没有目标村时可点「新增行政村」。</div>
           </div>
         </el-form-item>
         <el-form-item label="地块地址" required>
