@@ -359,8 +359,14 @@
           </div>
         </el-form-item>
         <el-form-item label="地块面积" required>
-          <el-input-number v-model="landForm.landArea" :min="0.01" :precision="2" :step="0.5" style="width: 160px" />
-          <span class="hint" style="margin-left: 8px">亩，必须大于 0</span>
+          <div style="width: 100%">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+              <el-input-number v-model="landForm.landArea" :min="0.01" :precision="2" :step="0.5" style="width: 160px" />
+              <span class="hint">亩，必须大于 0</span>
+              <el-button link type="primary" size="small" @click="calcAreaFromBoundary()">按边界算面积</el-button>
+            </div>
+            <div class="hint" style="margin-top: 4px">用「地图描边」或粘贴有效边界 WKT 后，会自动按边界计算并回填亩数；如你有实测面积，也可以手动修正。</div>
+          </div>
         </el-form-item>
         <el-collapse v-model="advancedOpen" class="land-advanced">
           <el-collapse-item name="advanced">
@@ -371,7 +377,7 @@
             <el-form-item label="边界 WKT" required>
               <div style="width: 100%">
                 <div class="wkt-row">
-                  <el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" style="flex: 1" />
+                  <el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" style="flex: 1" @blur="calcAreaFromBoundary(true)" />
                   <el-button :icon="MapLocation" @click="openDrawBoundary">地图描边</el-button>
                 </div>
                 <div class="hint" style="margin-top: 4px; line-height: 1.6">
@@ -404,7 +410,7 @@
     <el-dialog v-model="drawVisible" title="地图描边生成边界" width="900px" append-to-body destroy-on-close :close-on-click-modal="false">
       <div class="draw-hint">
         <el-icon :size="14"><InfoFilled /></el-icon>
-        <span>在卫星图上沿地块边界依次点击，双击结束，再点右侧「回填到表单」；边界 WKT 和中心点会自动写入表单。</span>
+        <span>在卫星图上沿地块边界依次点击，双击结束，再点右侧「回填到表单」；边界 WKT、中心点和按边界计算的亩数会自动写入表单。</span>
       </div>
       <iframe :src="drawUrl" class="draw-frame" title="地图描边工具" />
     </el-dialog>
@@ -531,6 +537,7 @@ import {
 } from '@/services/api'
 // S14.53C-6D：三角色数据范围收敛
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
+import { areaMuFromWkt } from '@/utils/plotArea'
 import { useUserStore } from '@/stores/user'
 
 import PageHeader from '@/components/PageHeader.vue'
@@ -746,12 +753,31 @@ function resetLandForm() {
     if (data.type !== 'agrinav-plot-wkt' || !data.boundary) return
     landForm.boundary = data.boundary
     if (data.center) landForm.centerPoint = data.center
+    // 地图描边回传的亩数优先；没有则按 WKT 现场计算，避免用户还要手填面积
+    let area = Number(data.areaMu)
+    if (!Number.isFinite(area) || area <= 0) {
+      const auto = areaMuFromWkt(data.boundary)
+      area = auto || 0
+    }
+    if (area > 0) landForm.landArea = Number(area.toFixed(2))
     if (!landForm.measurementMethod || landForm.measurementMethod === '人工录入') {
       landForm.measurementMethod = '地图描边'
     }
     advancedOpen.value = ['advanced']
     drawVisible.value = false
-    ElMessage.success('已回填边界和中心点，请继续完成其余信息')
+    ElMessage.success(`已回填边界、中心点，并按边界计算面积：${landForm.landArea || '—'} 亩`)
+  }
+
+  // 粘贴/修改边界 WKT 后，按边界重新计算亩数；silent=true 用于输入框失焦自动更新
+  function calcAreaFromBoundary(silent = false) {
+    const area = areaMuFromWkt(landForm.boundary)
+    if (area == null || area <= 0) {
+      if (!silent) ElMessage.warning('请先填写有效的边界 WKT（POLYGON((经度 纬度, ...))）')
+      return null
+    }
+    landForm.landArea = Number(area.toFixed(2))
+    if (!silent) ElMessage.success(`已按边界计算面积：${landForm.landArea} 亩`)
+    return landForm.landArea
   }
   async function openEdit(row) {
     formMode.value = 'edit'
