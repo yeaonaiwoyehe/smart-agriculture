@@ -29,6 +29,7 @@ export const getLandPlotHeatmap = (...args) => get('/landPlot/heatmap', ...args)
 export const getLandPlotHistory = (...args) => get('/landPlot/history', ...args)
 export const postLandPlotImportGeojson = (...args) => post('/landPlot/import/geojson', ...args)
 export const postLandPlotImportShapefile = (...args) => post('/landPlot/import/shapefile', ...args)
+export const postLandPlotImportExcel = (...args) => post('/landPlot/import/excel', ...args)
 export const getLandPlotQuery = (...args) => get('/landPlot/query', ...args)
 export const getLandPlotQueryByAddress = (...args) => get('/landPlot/queryByAddress', ...args)
 export const getLandPlotQueryByAddressAll = (...args) => get('/landPlot/queryByAddressAll', ...args)
@@ -63,6 +64,7 @@ export const landApi = {
   getLandPlotHistory,
   postLandPlotImportGeojson,
   postLandPlotImportShapefile,
+  postLandPlotImportExcel,
   getLandPlotQuery,
   getLandPlotQueryByAddress,
   getLandPlotQueryByAddressAll,

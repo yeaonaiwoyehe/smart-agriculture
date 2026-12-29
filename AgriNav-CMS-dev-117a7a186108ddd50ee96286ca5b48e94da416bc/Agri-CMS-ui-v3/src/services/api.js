@@ -578,6 +578,7 @@ export async function listAddressLevel(level, parentCode = '') {
  * 后端：
  *   POST /landPlot/import/geojson   multipart，file=.geojson/.json，dryRun 默认 true
  *   POST /landPlot/import/shapefile multipart，file=.zip，dryRun 默认 true，encoding 默认 UTF-8
+ *   POST /landPlot/import/excel multipart，file=.xlsx/.xls，dryRun 默认 true（Excel 一行一块地，推荐普通用户）
  * 权限：field:square:save；文件上限 10MB（GeoJsonPlotParser.MAX_BYTES）。
  * 响应：AjaxResult.data = { dryRun, databaseChecked, importedCount, totalCount, validCount,
  *        invalidCount, items[{index,plotCode,landName,status,message,plotId}], warnings[] }
@@ -588,8 +589,9 @@ export function importLands(file, options = {}) {
   const { dryRun = true, encoding = 'UTF-8' } = options
   const isZip = /\.zip$/i.test(file.name)
   const isGeoJson = /\.(geojson|json)$/i.test(file.name)
-  if (!isZip && !isGeoJson) {
-    return Promise.reject(new Error('仅支持 .geojson/.json 文件或 Shapefile ZIP 包；KML 后端未提供解析'))
+  const isExcel = /\.(xlsx|xls)$/i.test(file.name)
+  if (!isZip && !isGeoJson && !isExcel) {
+    return Promise.reject(new Error('仅支持 Excel(.xlsx/.xls)、GeoJSON(.geojson/.json) 或 Shapefile ZIP(.zip) 文件；KML 后端未提供解析'))
   }
   if (file.size > 10 * 1024 * 1024) {
     return Promise.reject(new Error('文件不能超过 10MB'))
@@ -597,7 +599,9 @@ export function importLands(file, options = {}) {
   const form = new FormData()
   form.append('file', file)
   const params = isZip ? { dryRun, encoding } : { dryRun }
-  const call = isZip ? remote.remoteLandImportShapefile(form, params) : remote.remoteLandImportGeoJson(form, params)
+  const call = isExcel
+    ? remote.remoteLandImportExcel(form, params)
+    : (isZip ? remote.remoteLandImportShapefile(form, params) : remote.remoteLandImportGeoJson(form, params))
   return call.then(
     (payload) => ({ message: payload.msg, result: payload.data }),
     (err) => {

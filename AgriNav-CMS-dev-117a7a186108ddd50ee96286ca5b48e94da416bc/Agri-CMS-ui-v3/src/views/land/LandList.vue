@@ -279,17 +279,20 @@
     <el-dialog v-model="importVisible" title="导入地块" width="520px">
       <div class="upload-zone">
         <el-icon :size="26"><UploadFilled /></el-icon>
-        <div class="upload-title">{{ fileName || '支持 GeoJSON(.geojson/.json) 或 Shapefile ZIP(.zip)' }}</div>
-        <div class="hint" style="font-size: 11px">单文件不超过 10MB；确认后先由后端预检（dryRun），预检通过才写入地块</div>
-        <input ref="fileInput" type="file" accept=".zip,.json,.geojson" hidden @change="onFilePicked" />
+        <div class="upload-title">{{ fileName || '支持 Excel(.xlsx/.xls) 批量导入（推荐）' }}</div>
+        <div class="hint" style="font-size: 11px">单文件不超过 10MB；Excel 一行一块地；确认后先由后端预检（dryRun），预检通过才写入地块</div>
+        <input ref="fileInput" type="file" accept=".xlsx,.xls,.zip,.json,.geojson" hidden @change="onFilePicked" />
         <el-button size="small" class="mt-2" @click="pickFile">选择文件</el-button>
       </div>
       <div class="import-sample">
         <el-icon :size="13"><Download /></el-icon>
-        <span class="hint">没有现成文件？可直接下载示例：</span>
-        <a :href="sampleGeoJsonUrl" download="地块导入示例.geojson">GeoJSON 示例</a>
+        <span class="hint">没有现成文件？下载示例：</span>
+        <a class="primary" :href="sampleExcelUrl" download="地块导入示例.xlsx">Excel 示例（推荐）</a>
+        <span class="sample-sep">|</span>
+        <span class="hint">进阶：</span>
+        <a :href="sampleGeoJsonUrl" download="地块导入示例.geojson">GeoJSON</a>
         <span class="sample-sep">/</span>
-        <a :href="sampleShapefileUrl" download="地块导入示例-Shapefile.zip">Shapefile ZIP 示例</a>
+        <a :href="sampleShapefileUrl" download="地块导入示例-Shapefile.zip">Shapefile ZIP</a>
       </div>
       <div v-if="importPreview" class="hint-line mt-2">
         <el-icon :size="13"><InfoFilled /></el-icon>
@@ -607,6 +610,7 @@ const fileInput = ref(null)
 const pickedFile = ref(null)
 const importPreview = ref(null)
 // 导入弹窗内的可下载示例文件（放在 public/，构建后随站点静态资源发布）
+const sampleExcelUrl = `${import.meta.env.BASE_URL || '/'}land-plots-example.xlsx`
 const sampleGeoJsonUrl = `${import.meta.env.BASE_URL || '/'}land-plots-example.geojson`
 const sampleShapefileUrl = `${import.meta.env.BASE_URL || '/'}land-plots-example.zip`
 const agentVisible = ref(false)
@@ -1402,6 +1406,19 @@ async function confirmImport() {
 }
 .import-sample a:hover {
   color: var(--brand-700, var(--brand-600));
+}
+.import-sample a.primary {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  background: var(--brand-600);
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+}
+.import-sample a.primary:hover {
+  color: #fff;
+  filter: brightness(0.95);
 }
 .import-sample .sample-sep {
   color: var(--border-strong);

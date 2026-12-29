@@ -71,6 +71,7 @@ export const remoteLandMergeSources = (id) => get(`/landPlot/merge/${id}/sources
 /* 地块导入（写）：multipart 字段名固定为 file；dryRun=true 仅预检不写库，默认 true */
 export const remoteLandImportGeoJson = (form, params) => api.postLandPlotImportGeojson(form, params)
 export const remoteLandImportShapefile = (form, params) => api.postLandPlotImportShapefile(form, params)
+export const remoteLandImportExcel = (form, params) => api.postLandPlotImportExcel(form, params)
 /* 地块边界与分组（S14.3A）：三个接口均为只读，分组写入接口 field:square:update 未落地，不封装 */
 export const remoteLandBoundaryCheck = (params) => api.getLandPlotBoundaryCheck(params)
 export const remoteLandGroups = (params) => api.getLandPlotGroups(params)
