@@ -121,8 +121,7 @@ import { getCodeImg } from '@/api/login'
 import { authErrorMessage, initializeAuthState } from '@/permission'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
-import { usePermissionStore } from '@/stores/permission'
-
+import { usePermissionStore, isFinance } from '@/stores/permission'
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
@@ -218,8 +217,10 @@ async function onSubmit() {
     await initializeAuthState({ force: true })
 
     ElMessage.success('登录成功，欢迎回来')
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
-    router.push(redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/dashboard')
+    // 财务只做核算，直接落到内部结算管理；其他角色回运营总览
+    const fallback = isFinance() ? '/settlement' : '/dashboard'
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : fallback
+    router.push(redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : fallback)
   } catch (err) {
     console.error('[login] 登录链路失败', err)
     ElMessage.error(authErrorMessage(err, '登录失败，请稍后重试'))
