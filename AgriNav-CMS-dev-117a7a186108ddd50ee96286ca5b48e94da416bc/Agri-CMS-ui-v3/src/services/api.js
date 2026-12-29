@@ -2564,6 +2564,22 @@ export async function searchKnowledge(question, topK = 4) {
 }
 
 /**
+ * 上传知识文档（管理员）：POST /knowledge/upload multipart。
+ * 后端支持 .txt/.md/.docx/.doc/.pdf，解析正文后写入 kb_document 并增量切片入索引；
+ * 返回 { docId,title,category,source,chars,format,fileName }。
+ */
+export async function uploadKnowledgeDocument({ file, title, category, source }) {
+  if (!file) throw new Error('请选择要上传的文档')
+  const form = new FormData()
+  form.append('file', file)
+  if (title) form.append('title', title)
+  if (category) form.append('category', category)
+  if (source) form.append('source', source)
+  const payload = await remote.remoteKnowledgeUpload(form)
+  return payload?.data || null
+}
+
+/**
  * 常见问题标准话术（只读）
  * 后端：GET /knowledge/faq/list -> AjaxResult.data = FaqDocument[]{id,faqId,category,question,keywords[],answer}
  * 契约限制（源码核对）：

@@ -6,9 +6,10 @@
     >
       <template #actions>
         <el-button :icon="Refresh" @click="refreshAll">刷新</el-button>
-        <el-tooltip content="后端未提供文档上传接口" placement="bottom">
+        <el-tooltip v-if="!canUploadKnowledge" content="仅管理员可上传文档" placement="bottom">
           <span><el-button type="primary" :icon="Upload" disabled>上传文档</el-button></span>
         </el-tooltip>
+        <el-button v-else type="primary" :icon="Upload" @click="openUpload">上传文档</el-button>
       </template>
     </PageHeader>
 
@@ -251,6 +252,35 @@
       </div>
     </PanelCard>
 
+    <el-dialog v-model="uploadVisible" title="上传知识文档" width="560px" :close-on-click-modal="false" destroy-on-close>
+      <el-form label-width="88px">
+        <el-form-item label="选择文件" required>
+          <div style="width: 100%">
+            <input ref="uploadInput" type="file" accept=".txt,.md,.markdown,.docx,.doc,.pdf" style="display: none" @change="onUploadFilePicked" />
+            <el-button :icon="Upload" @click="uploadInput?.click()">选择文件</el-button>
+            <span class="hint" style="margin-left: 8px">{{ uploadFileName || '支持 .txt / .md / .docx / .doc / .pdf，单文件不超过 10MB' }}</span>
+          </div>
+        </el-form-item>
+        <el-form-item label="文档标题" required>
+          <el-input v-model="uploadForm.title" maxlength="100" show-word-limit placeholder="默认取文件名，可修改" />
+        </el-form-item>
+        <el-form-item label="知识分类" required>
+          <el-select v-model="uploadForm.category" filterable allow-create default-first-option style="width: 100%" placeholder="选择或输入分类">
+            <el-option v-for="c in uploadCategoryOptions" :key="c" :label="c" :value="c" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="来源说明">
+          <el-input v-model="uploadForm.source" maxlength="120" placeholder="如：《田野通农机作业管理办法》第三章；默认“上传文档”" />
+        </el-form-item>
+      </el-form>
+      <el-alert type="info" :closable="false" show-icon
+        title="上传后自动解析正文、按约 400 字切片并加入知识检索；编号自动生成（KB-xxx），可在知识切片列表与检索中立即查看。" />
+      <template #footer>
+        <el-button @click="uploadVisible = false">取消</el-button>
+        <el-button type="primary" :loading="uploading" @click="submitUpload">上传并入库</el-button>
+      </template>
+    </el-dialog>
+
     <el-drawer v-model="faqOpen" :title="`常见问题话术 · ${currentFaq?.faqId || ''}`" size="520px">
       <div v-if="currentFaq">
         <div class="hint" style="font-size: 11px; margin-bottom: 8px">
@@ -319,10 +349,10 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { getKnowledge, searchKnowledge, getKnowledgeFaqs, getLearningQueue, generateLearningDrafts, approveLearningDraft, rejectLearningDraft } from '@/services/api'
+import { getKnowledge, searchKnowledge, uploadKnowledgeDocument, getKnowledgeFaqs, getLearningQueue, generateLearningDrafts, approveLearningDraft, rejectLearningDraft } from '@/services/api'
 import { isAdminUser, isSuperAdmin, isAdminRole, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -340,6 +370,16 @@ const searching = ref(false)
 const searched = ref(false)
 const chunkOpen = ref(false)
 const currentChunk = ref(null)
+
+// ===== 上传知识文档（管理员，POST /knowledge/upload） =====
+const uploadVisible = ref(false)
+const uploadInput = ref(null)
+const uploadFile = ref(null)
+const uploadFileName = ref('')
+const uploading = ref(false)
+const uploadForm = reactive({ title: '', category: '平台使用', source: '' })
+const UPLOAD_EXTS = ['.txt', '.md', '.markdown', '.docx', '.doc', '.pdf']
+const canUploadKnowledge = computed(() => isAdminUser() || isAdminRole())
 
 // 常见问题标准话术（GET /knowledge/faq/list，只读）
 const faqs = ref([])
@@ -753,6 +793,10 @@ const filteredFaqs = computed(() => {
 })
 
 const categories = computed(() => [...new Set(docs.value.map((d) => d.category).filter(Boolean))])
+const uploadCategoryOptions = computed(() => [...new Set([
+  ...categories.value,
+  '作业规范', '安全管理', '结算制度', '异常处理', '平台使用', '农技农艺', '平台操作', '政策补贴'
+])])
 const categoryOptions = computed(() => ['全部', ...categories.value])
 // 切片数优先使用后端 /knowledge/stats；统计接口不可用时退回列表实际条数（不伪造）
 const sliceCount = computed(() => (statsTotal.value === null ? docs.value.length : statsTotal.value))
@@ -816,6 +860,67 @@ async function loadFaqs() {
     faqError.value = err instanceof Error ? err : new Error('常见问题话术加载失败')
   } finally {
     faqLoading.value = false
+  }
+}
+
+function openUpload() {
+  if (!canUploadKnowledge.value) {
+    ElMessage.warning('仅管理员可上传文档')
+    return
+  }
+  uploadForm.title = ''
+  uploadForm.category = categories.value.includes('平台使用') ? '平台使用' : (categories.value[0] || '平台使用')
+  uploadForm.source = ''
+  uploadFile.value = null
+  uploadFileName.value = ''
+  uploadVisible.value = true
+}
+
+function onUploadFilePicked(event) {
+  const file = event?.target?.files?.[0] || null
+  if (!file) {
+    uploadFile.value = null
+    uploadFileName.value = ''
+    return
+  }
+  const ext = `.${String(file.name || '').split('.').pop().toLowerCase()}`
+  if (!UPLOAD_EXTS.includes(ext)) {
+    ElMessage.warning('仅支持 .txt / .md / .docx / .doc / .pdf 文档')
+    event.target.value = ''
+    return
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    ElMessage.warning('文档不能超过 10MB')
+    event.target.value = ''
+    return
+  }
+  uploadFile.value = file
+  uploadFileName.value = file.name
+  if (!uploadForm.title.trim()) {
+    uploadForm.title = file.name.replace(/\.[^.]+$/, '').slice(0, 100)
+  }
+}
+
+async function submitUpload() {
+  if (uploading.value) return
+  if (!uploadFile.value) return ElMessage.warning('请选择要上传的文档')
+  if (!uploadForm.title.trim()) return ElMessage.warning('请填写文档标题')
+  if (!String(uploadForm.category || '').trim()) return ElMessage.warning('请选择知识分类')
+  uploading.value = true
+  try {
+    const result = await uploadKnowledgeDocument({
+      file: uploadFile.value,
+      title: uploadForm.title.trim(),
+      category: String(uploadForm.category).trim(),
+      source: uploadForm.source.trim() || '上传文档'
+    })
+    ElMessage.success(`已上传并加入知识库：${result?.docId || ''} ${result?.title || ''}`.trim())
+    uploadVisible.value = false
+    await load()
+  } catch (err) {
+    ElMessage.error(err?.message || '文档上传失败')
+  } finally {
+    uploading.value = false
   }
 }
 

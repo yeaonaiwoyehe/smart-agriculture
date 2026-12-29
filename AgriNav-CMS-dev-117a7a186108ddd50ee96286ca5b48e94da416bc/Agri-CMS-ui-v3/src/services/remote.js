@@ -267,6 +267,8 @@ export const remoteKnowledgeStats = () => get('/knowledge/stats')
 export const remoteKnowledgeList = () => get('/knowledge/list')
 export const remoteKnowledgeSearch = (question, topK = 4) => get('/knowledge/search', { question, topK })
 export const remoteKnowledgeAsk = (question) => get('/knowledge/ask', { question })
+/** 管理员上传知识文档：multipart(file, title, category, source)，解析后增量入 ES/pgvector */
+export const remoteKnowledgeUpload = (form) => post('/knowledge/upload', form)
 export const remoteKnowledgeFaqList = () => get('/knowledge/faq/list')
 /* ---------- RAG 自学习（S14.28D 读，S14.28G 写入口） ----------
  * GET /learning/list?status=PENDING|DRAFTED|APPROVED|REJECTED
