@@ -70,7 +70,7 @@
         </PanelCard>
       </el-tab-pane>
 
-      <el-tab-pane label="单价规则" name="price">
+      <el-tab-pane v-if="!financeUser" label="单价规则" name="price">
         <el-alert v-if="rulesError" :type="rulesError.kind === 'forbidden' ? 'warning' : 'error'"
           :closable="false" show-icon :title="rulesError.message" style="margin-bottom: 10px">
           <el-button v-if="rulesError.kind !== 'forbidden'" size="small" @click="loadRules">重新加载</el-button>
@@ -96,7 +96,7 @@
         </PanelCard>
       </el-tab-pane>
 
-      <el-tab-pane label="结算周期" name="cycle">
+      <el-tab-pane v-if="!financeUser" label="结算周期" name="cycle">
         <PanelCard title="结算周期配置" sub="配置项变更需二次确认；Agent 仅解释制度口径">
           <el-form label-width="96px" style="max-width: 620px" disabled>
             <el-form-item label="结算周期">
@@ -329,6 +329,8 @@ const canExportStatements = computed(() => isSuperAdmin() || isAdminRole() || is
 // 也不把“无数据”渲染成空态（与拒绝态严格区分，见模板 roleBlocked 提示）。
 // 与 api.js assertSettlementReadAllowed 同口径，双层防御。
 const canReadStatements = computed(() => isAdminUser() || isTeamLeader() || isFinance())
+// 财务只保留核算（结算单）相关页签，单价规则 / 结算周期属于配置，不对财务开放
+const financeUser = computed(() => isFinance())
 const roleBlocked = computed(() => !canReadStatements.value)
 
 const summary = computed(() => {
