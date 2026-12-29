@@ -195,13 +195,6 @@
         />
 
         <el-tabs v-model="detailTab" class="mt-3">
-          <el-tab-pane label="基础信息" name="base">
-            <div class="grid cols-2">
-              <div class="mini-metric"><div class="v num">{{ detail.workCount === null ? '—' : detail.workCount }}</div><div class="l">累计作业次数</div></div>
-              <div class="mini-metric"><div class="v num">{{ detail.lastWork || '—' }}</div><div class="l">最近作业日期</div></div>
-              <div class="mini-metric"><div class="v num">{{ detail.version || '—' }}</div><div class="l">当前版本</div></div>
-            </div>
-          </el-tab-pane>
           <el-tab-pane v-if="adminUser" label="历史版本" name="history">
             <div v-if="boundaryHistoryLoading && !boundaryHistory.length" class="empty" role="status">边界版本加载中…</div>
             <el-alert v-if="boundaryHistoryError" :title="boundaryHistoryError" type="error" :closable="false" />
@@ -645,7 +638,8 @@ let mergeHistoryRequest = 0
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
-const detailTab = ref('base')
+// 「基础信息」页签已删除（累计作业次数/最近作业日期/当前版本 三个空指标），默认展示作业记录
+const detailTab = ref('orders')
 const landOrders = ref([])
 const landOrdersTotal = ref(0)
 const landOrdersPage = ref(1)
@@ -1239,7 +1233,7 @@ async function openDetail(row) {
   mergeHistoryLoading.value = false
   mergeHistoryError.value = ''
   selectedLandId.value = row.id
-  detailTab.value = 'base'
+  detailTab.value = 'orders'
   detail.value = row
   detailVisible.value = true
   detailLoading.value = true
