@@ -232,6 +232,19 @@ public class QuestionRoutingService {
                 return dispatchGuide;
             }
 
+            // 管理端的数据/操作指令（查/增/删/改各类业务记录）先交给模型带工具处理，
+            // 避免像「公告」「用户」这类后台数据被农业范围判定直接拒绝
+            if (AiSideContext.ADMIN.equals(AiSideContext.get()) && looksLikeDataCommand(message)) {
+                try {
+                    ToolConversation conv = toolCallingService.handle(agentPrompt, message, history);
+                    if (conv != null && ((conv.reply() != null && !conv.reply().isBlank())
+                            || "NEED_CONFIRM".equals(conv.status()) || "NEED_PARAMS".equals(conv.status()))) {
+                        return RoutedAnswer.fromTool(conv);
+                    }
+                } catch (Exception e) {
+                    log.warn("管理端数据指令工具调用失败：{}", e.getMessage());
+                }
+            }
             // 1. 服务范围判定放在意图识别之前：越界问题不再消耗意图识别与路由的模型调用
             if (!isInServiceScope(message, history)) {
                 return RoutedAnswer.refused(scopeGuard.outOfScopeReply(message));
@@ -251,13 +264,44 @@ public class QuestionRoutingService {
                         RoutedAnswer.knowledge(knowledgeQaService.answer(message));
                 case CHITCHAT -> {
                     RoutedAnswer followUp = answerContextualFollowUp(message, history, agentPrompt);
-                    yield followUp != null ? followUp : RoutedAnswer.chitchat(llmClient.chat(
+                    if (followUp != null) {
+                        yield followUp;
+                    }
+                    // 管理端操作类指令（改/删/新增某条记录等）若被误判为闲聊，也要给模型工具再试一次
+                    if (AiSideContext.ADMIN.equals(AiSideContext.get()) && looksLikeDataCommand(message)) {
+                        try {
+                            ToolConversation conv = toolCallingService.handle(agentPrompt, message, history);
+                            if (conv != null && ((conv.reply() != null && !conv.reply().isBlank())
+                                    || "NEED_CONFIRM".equals(conv.status()) || "NEED_PARAMS".equals(conv.status()))) {
+                                yield RoutedAnswer.fromTool(conv);
+                            }
+                        } catch (Exception e) {
+                            log.warn("管理端 CRUD 指令工具调用失败：{}", e.getMessage());
+                        }
+                    }
+                    yield RoutedAnswer.chitchat(llmClient.chat(
                             agentPrompt != null ? agentPrompt : CHITCHAT_SYSTEM_PROMPT, message, 0.3));
                 }
                 case UNKNOWN -> {
                     RoutedAnswer followUp = answerContextualFollowUp(message, history, agentPrompt);
-                    yield followUp != null ? followUp
-                            : RoutedAnswer.unknown("抱歉，我暂时无法理解这个问题，你可以换个说法，或联系人工客服。");
+                    if (followUp != null) {
+                        yield followUp;
+                    }
+                    RoutedAnswer fallback = RoutedAnswer.unknown("抱歉，我暂时无法理解这个问题，你可以换个说法，或联系人工客服。");
+                    // 管理端兜底：意图识别没认出来的话（改/删/新增某条记录、确认/取消等操作类指令）
+                    // 仍带全部管理端工具再问一次模型，避免 agent 只会回复「无法理解」
+                    if (AiSideContext.ADMIN.equals(AiSideContext.get())) {
+                        try {
+                            ToolConversation conv = toolCallingService.handle(agentPrompt, message, history);
+                            if (conv != null && ((conv.reply() != null && !conv.reply().isBlank())
+                                    || "NEED_CONFIRM".equals(conv.status()) || "NEED_PARAMS".equals(conv.status()))) {
+                                fallback = RoutedAnswer.fromTool(conv);
+                            }
+                        } catch (Exception e) {
+                            log.warn("管理端兜底工具调用失败：{}", e.getMessage());
+                        }
+                    }
+                    yield fallback;
                 }
             };
         } finally {
@@ -667,6 +711,19 @@ public class QuestionRoutingService {
     }
 
     /** 会话历史中是否已有助手回答（用于判断当前句是否为指代上一轮内容的追问）。 */
+    /** 管理端明显的增删改指令（用于闲聊/未识别兜底时仍尝试工具调用） */
+    private static boolean looksLikeDataCommand(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        String m = message.trim();
+        if (m.matches(".*(怎么|如何|是什么|为什么|吗|？|\\?).*")) {
+            return false;
+        }
+        String verbs = "(修改|改成|改名为|改名|更新|删除|删掉|移除|新增|添加|创建|新建|取消|确认|付款|标记|审核|通过|驳回|上架|下架|生成|调整|查询|查一下|查看|查|列出|有哪些|列表|显示)";
+        String nouns = "(地块|农活|农机|单价|公告|机手|派单|结算|复核|异常|作业单|用户|记录)";
+        return m.matches(".*" + verbs + ".*" + nouns + ".*") || m.matches(".*" + nouns + ".*" + verbs + ".*");
+    }
     private boolean hasAssistantHistory(List<AgentConversationMessage> history) {
         return history != null && history.stream().anyMatch(m ->
                 "assistant".equalsIgnoreCase(m.getRole()) && m.getContent() != null && !m.getContent().isBlank());
