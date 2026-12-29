@@ -277,7 +277,7 @@
       <div class="upload-zone">
         <el-icon :size="26"><UploadFilled /></el-icon>
         <div class="upload-title">{{ fileName || '支持 Excel(.xlsx/.xls) 批量导入（推荐）' }}</div>
-        <div class="hint" style="font-size: 11px">单文件不超过 10MB；Excel 一行一块地；确认后先由后端预检（dryRun），预检通过才写入地块</div>
+        <div class="hint" style="font-size: 11px">单文件不超过 10MB；Excel 一行一块地：规则地块填中心点+面积，不规则地块填边界坐标（可粘贴 WKT）；确认后先预检（dryRun），预检通过才写入地块</div>
         <input ref="fileInput" type="file" accept=".xlsx,.xls,.zip,.json,.geojson" hidden @change="onFilePicked" />
         <el-button size="small" class="mt-2" @click="pickFile">选择文件</el-button>
       </div>

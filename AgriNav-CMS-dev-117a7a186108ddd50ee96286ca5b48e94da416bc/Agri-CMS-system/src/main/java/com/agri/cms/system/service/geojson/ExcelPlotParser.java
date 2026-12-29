@@ -223,7 +223,12 @@ public class ExcelPlotParser {
     }
 
     private Polygon parseBoundary(String raw) {
-        String[] chunks = raw.trim().split("[;；\\n\\r]+");
+        String trimmed = raw.trim();
+        // 兼容直接粘贴 WKT（可由「地图描边」生成），不规则地块也走这里
+        if (trimmed.regionMatches(true, 0, "POLYGON", 0, 7)) {
+            return parseWktBoundary(trimmed);
+        }
+        String[] chunks = trimmed.split("[;；\\n\\r]+");
         List<Coordinate> coords = new ArrayList<>();
         for (String chunk : chunks) {
             if (chunk == null || chunk.isBlank()) continue;
@@ -244,6 +249,42 @@ public class ExcelPlotParser {
             }
             coords.add(new Coordinate(lon, lat));
         }
+        return buildPolygon(coords);
+    }
+
+    /** 支持无内环的 POLYGON((lng lat, lng lat, ...))，拐点坐标与分号格式同样按 WGS84 校验。 */
+    private Polygon parseWktBoundary(String raw) {
+        String inner = raw
+                .replaceFirst("(?is)^POLYGON\\s*\\(\\s*\\(", "")
+                .replaceFirst("(?is)\\)\\s*\\)\\s*$", "")
+                .trim();
+        if (inner.contains("(") || inner.contains(")")) {
+            throw new IllegalArgumentException("边界 WKT 仅支持无内环的单一多边形；多面或带空洞请拆分后分行导入");
+        }
+        List<Coordinate> coords = new ArrayList<>();
+        for (String chunk : inner.split(",")) {
+            if (chunk == null || chunk.isBlank()) continue;
+            String[] pair = chunk.trim().split("\\s+");
+            if (pair.length < 2) {
+                throw new IllegalArgumentException("边界 WKT 格式应为 POLYGON((经度 纬度, 经度 纬度, ...))");
+            }
+            double lon;
+            double lat;
+            try {
+                lon = Double.parseDouble(pair[0]);
+                lat = Double.parseDouble(pair[1]);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("边界 WKT 中存在非数字：" + chunk.trim());
+            }
+            if (!Double.isFinite(lon) || !Double.isFinite(lat) || lon < -180 || lon > 180 || lat < -90 || lat > 90) {
+                throw new IllegalArgumentException("边界 WKT 经纬度越界，必须使用 WGS84（经度 纬度）");
+            }
+            coords.add(new Coordinate(lon, lat));
+        }
+        return buildPolygon(coords);
+    }
+
+    private Polygon buildPolygon(List<Coordinate> coords) {
         if (coords.size() < 3) {
             throw new IllegalArgumentException("边界坐标至少需要 3 个拐点");
         }
