@@ -1117,7 +1117,7 @@ onMounted(async () => {
   }
 })
 
-watch([keyword, village, district], () => {
+  watch([keyword, district], () => {
   clearTimeout(filterTimer)
   pageRequest++
   loading.value = true
