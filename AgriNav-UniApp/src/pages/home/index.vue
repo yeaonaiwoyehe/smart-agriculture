@@ -65,7 +65,7 @@ const heroStatus = computed(() => {
 })
 const currentPlot = computed<Plot | null>(() => {
   const id = work.current?.plotId || currentTask.value?.plot.plotId
-  return plots.value.find((p) => p.plotId === id) || null
+  return plots.value.find((p) => String(p.plotId) === String(id)) || null
 })
 // 待结算：只统计未付款结算单；已付款的不能再算进「待结算」
 const pendingSettlements = computed(() => settlements.value.filter((s) => s.status === 'pending'))
@@ -137,10 +137,12 @@ async function load() {
     ]
     await Promise.all(jobs)
     // 补拉：收集所有可能用到但不在列表里的地块 ID
-    const needIds = new Set<number>()
+    const needIds = new Set<string | number>()
     if (work.current?.plotId) needIds.add(work.current.plotId)
     tasks.value.forEach((t) => needIds.add(t.plot.plotId))
-    const missingIds = [...needIds].filter((id) => id > 0 && !plots.value.some((p) => p.plotId === id))
+    const missingIds = [...needIds].filter(
+      (id) => id !== '' && id !== 0 && !plots.value.some((p) => String(p.plotId) === String(id))
+    )
     if (missingIds.length) {
       const fetched = await Promise.all(missingIds.map((id) => fetchPlotById(id).catch(() => null)))
       fetched.forEach((p) => {
@@ -199,7 +201,7 @@ function selectTask(t: Task) {
 
 /** 优先用地块列表里补拉到的真实地块名 */
 function plotNameOf(t: Task) {
-  return plots.value.find((p) => p.plotId === t.plot.plotId)?.plotName || t.plot.plotName
+  return plots.value.find((p) => String(p.plotId) === String(t.plot.plotId))?.plotName || t.plot.plotName
 }
 
 async function handleStart() {

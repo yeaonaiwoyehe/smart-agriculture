@@ -49,7 +49,7 @@ onLoad((options: any) => {
 
 const plots = ref<Plot[]>([])
 const plotLoading = ref(false)
-const donePlotIds = ref<number[]>([])
+const donePlotIds = ref<Array<string | number>>([])
 
 const todayKey = computed(() => {
   const d = new Date()

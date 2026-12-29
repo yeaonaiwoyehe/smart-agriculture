@@ -68,7 +68,7 @@ async function load() {
     ])
     order.value = detail
     // 地块可能不在地块列表首页（前 50 条），按 ID 单独补拉，保证地图能画出边界
-    let hit = plots.find((p) => p.plotId === detail.plotId) || null
+    let hit = plots.find((p) => String(p.plotId) === String(detail.plotId)) || null
     if (!hit && detail.plotId) {
       hit = await fetchPlotById(detail.plotId).catch(() => null)
     }

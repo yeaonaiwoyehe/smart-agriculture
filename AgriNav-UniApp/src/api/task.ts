@@ -142,7 +142,7 @@ function buildPlot(
   // fallback 兜底：别显示"未知地块"，尽量带上 ID 让用户能识别
   const fbName = fallback?.name || (key ? `地块#${key}` : '未命名地块')
   return {
-    plotId: Number(key) || 0,
+    plotId: key,
     plotName: fbName,
     plotNo: key || '--',
     address: fallback?.address || '',

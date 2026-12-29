@@ -35,7 +35,7 @@ const lengthKm = computed(() => {
 })
 
 onLoad(async (query) => {
-  const plotId = Number(query?.plotId || 0)
+  const plotId = query?.plotId != null ? String(query.plotId) : ''
   const orderId = String(query?.orderId || '')
   try {
     plots.value = await fetchPlots()
@@ -46,7 +46,7 @@ onLoad(async (query) => {
       order.value = null
     }
     const targetId = plotId || order.value?.plotId || plots.value[0]?.plotId
-    plot.value = plots.value.find((p) => p.plotId === targetId) || null
+    plot.value = plots.value.find((p) => String(p.plotId) === String(targetId)) || null
     // 地块可能不在地块列表首页（前 50 条），按 ID 单独补拉
     if (!plot.value && targetId) {
       plot.value = await fetchPlotById(targetId).catch(() => null)

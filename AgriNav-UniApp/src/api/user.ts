@@ -154,7 +154,8 @@ export async function fetchPlots(): Promise<Plot[]> {
   })
   const rows = asRows(res)
   return rows.map((p) => ({
-    plotId: Number(p.id ?? 0),
+    // 19 位雪花 ID 不能转 Number（会丢精度，后续按 id 查地块查不到）
+    plotId: String(p.id ?? ''),
     plotName: p.landName || '未命名地块',
     // 后端 land_plot 没有独立地块编号字段，用主键 id 作为地块编号展示（不再固定 '--'）
     plotNo: String(p.id ?? '--'),
@@ -169,7 +170,7 @@ export async function fetchPlots(): Promise<Plot[]> {
 
 /** 按 ID 查单个地块：GET /landPlot/{id}（任务关联地块不在列表首页时按需补拉） */
 export async function fetchPlotById(id: number | string): Promise<Plot | null> {
-  if (isMockEnabled()) return mockUser.fetchPlots().find((p) => p.plotId === Number(id)) || null
+  if (isMockEnabled()) return mockUser.fetchPlots().find((p) => String(p.plotId) === String(id)) || null
   const res = await request<AjaxResult>({
     url: `/landPlot/${id}`,
     method: 'GET'
@@ -177,7 +178,7 @@ export async function fetchPlotById(id: number | string): Promise<Plot | null> {
   const p = (res as any)?.data
   if (!p || !p.id) return null
   return {
-    plotId: Number(p.id ?? 0),
+    plotId: String(p.id ?? ''),
     plotName: p.landName || '未命名地块',
     plotNo: String(p.id ?? '--'),
     address: p.address || '--',

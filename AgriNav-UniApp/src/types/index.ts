@@ -28,9 +28,10 @@ export interface UserProfile {
   totalIncome?: number
 }
 
-/** 地块（对齐 land_plot） */
+/** 地块（对齐 land_plot）
+ * plotId 用字符串保存：后端是 19 位雪花 ID，转 Number 会丢精度导致按 id 查不到地块 */
 export interface Plot {
-  plotId: number
+  plotId: string | number
   plotName: string
   plotNo: string
   address: string
@@ -74,7 +75,7 @@ export type WorkStatus = 0 | 1 | 2 | 3
 export interface WorkOrder {
   trajectoryInfoId: string
   taskId: string
-  plotId: number
+  plotId: string | number
   plotName: string
   address: string
   workType: string
@@ -106,7 +107,7 @@ export interface SettlementItem {
   /** 后端为雪花 ID 字符串，数值化会丢精度 */
   itemId: string | number
   trajectoryInfoId: string
-  plotId: number
+  plotId: string | number
   plotName: string
   workTypeName: string
   area: number

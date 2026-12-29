@@ -171,7 +171,7 @@ export async function fetchTrajectoryPlayback(
   pointCount: number
   startTime: string
   endTime: string
-  plotId: number
+  plotId: string | number
 }> {
   const res = await request<any>({
     url: '/trajectory/playback',
@@ -199,7 +199,7 @@ export async function fetchTrajectoryPlayback(
     pointCount: Number(data.pointCount ?? allRawPoints.length),
     startTime: fmtTime(data.startTime),
     endTime: fmtTime(data.endTime),
-    plotId: Number(tracks[0]?.plotId ?? 0)
+    plotId: tracks[0]?.plotId != null ? String(tracks[0].plotId) : ''
   }
 }
 
@@ -303,7 +303,7 @@ function mapTrajectoryRow(
   return {
     trajectoryInfoId: String(r.trajectoryInfoId ?? ''),
     taskId: String(r.farmWorkId ?? ''), // 农活 ID，用于从任务详情直达作业单
-    plotId: Number(r.plotId ?? 0),
+    plotId: String(r.plotId ?? ''),
     plotName: plotInfo.plotName,
     address: plotInfo.address,
     workType: workTypeCode,
@@ -355,9 +355,9 @@ export async function fetchCurrentWork(strict = false): Promise<WorkOrder | null
       rows.find((r) => hasNoEnd(r) && mapRealStatus(r.status) !== 3)
     if (!active) return null
 
-    const plotId = Number(active.plotId ?? 0)
+    const plotId = String(active.plotId ?? '')
     const [plotMap, workTypeMap] = await Promise.all([
-      plotId > 0 ? resolvePlotNames([plotId]) : Promise.resolve({} as PlotNameMap),
+      plotId ? resolvePlotNames([plotId]) : Promise.resolve({} as PlotNameMap),
       resolveWorkTypeNames()
     ])
     return mapTrajectoryRow(active, plotMap, workTypeMap)
@@ -389,9 +389,9 @@ export async function fetchWorkHistory(): Promise<WorkOrder[]> {
   if (!rows.length) return []
 
   // 收集 plotId / workTypeId
-  const plotIds: number[] = rows
-    .map((r) => Number(r.plotId ?? 0))
-    .filter((id) => id > 0)
+  const plotIds: string[] = rows
+    .map((r) => (r.plotId != null ? String(r.plotId) : ''))
+    .filter((id) => !!id)
   const workTypeIds = rows
     .map((r) => String(r.workType ?? '').trim())
     .filter(Boolean)
@@ -480,7 +480,7 @@ export async function fetchWorkDetail(
     if (!isPendingAccounting(error)) throw error
   }
 
-  const plotId = playback.plotId || Number(orderRow?.plotId ?? 0)
+  const plotId = playback.plotId || (orderRow?.plotId != null ? String(orderRow.plotId) : '')
   let plotName = '--'
   let address = String(orderRow?.location || '--')
   if (plotId) {
@@ -552,7 +552,7 @@ export interface StartWorkInput {
   farmWorkId?: string
   /** 任务/农活编号（可选，仅用于页面上下文） */
   taskId?: string
-  plotId: number
+  plotId: string | number
   plotName?: string
   /** 作业类型编号 4001-4006 */
   workTypeId?: string
