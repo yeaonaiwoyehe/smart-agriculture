@@ -6,11 +6,11 @@
     >
       <template #actions>
         <!-- S14.53C-6D：写操作后端依赖 field:square:*（sys_menu 未落地，非管理员必 403），按钮仅管理员可见 -->
+        <el-button v-if="adminUser" type="primary" :icon="Upload" @click="importVisible = true">Excel 导入（推荐）</el-button>
+        <el-button v-if="adminUser" :icon="Plus" @click="openCreate">精确新增（高级）</el-button>
         <el-button v-if="adminUser" :icon="OfficeBuilding" @click="openRegionManager">片区管理</el-button>
-        <el-button v-if="adminUser" :icon="Plus" @click="openCreate">新增地块</el-button>
-        <el-button v-if="adminUser" :icon="Upload" @click="importVisible = true">导入地块</el-button>
         <!-- 地块 AI 助手：finance/未识别角色整页不加载地块数据，入口一并关闭 -->
-        <el-button v-if="!blocked" type="primary" :icon="MagicStick" @click="agentVisible = true">地块 AI 助手</el-button>
+        <el-button v-if="!blocked" :icon="MagicStick" @click="agentVisible = true">地块 AI 助手</el-button>
       </template>
     </PageHeader>
 
@@ -318,8 +318,15 @@
       </template>
     </el-dialog>
 
-    <!-- 新增 / 编辑地块：字段与后端 LandPlotVO 校验注解一致，file 为后端必填参数 -->
-    <el-dialog v-model="formVisible" :title="formMode === 'create' ? '新增地块' : '编辑地块'" width="580px" :close-on-click-modal="false">
+    <!-- 精确新增/编辑地块：普通新增请优先用 Excel 导入；本表单面向 WKT 边界/影像/权属等专业信息 -->
+    <el-dialog v-model="formVisible" :title="formMode === 'create' ? '精确新增地块（高级）' : '编辑地块'" width="620px" :close-on-click-modal="false">
+      <el-alert v-if="formMode === 'create'" type="info" :closable="false" show-icon class="land-form-tip">
+        <template #title>普通新增/批量录入，推荐用 Excel 导入（更简单）</template>
+        <template #default>
+          一行一块地：填地块编号、名称、地址、中心点+面积即可；本表单用于精确边界 WKT、影像、权属等专业数据。
+          <el-button link type="primary" size="small" @click="switchToExcelImport">改用 Excel 导入 →</el-button>
+        </template>
+      </el-alert>
       <el-alert v-if="formError" type="error" :closable="false" show-icon :title="formError" style="margin-bottom: 10px" />
       <el-form label-width="92px">
         <el-form-item label="地块名称" required><el-input v-model="landForm.landName" maxlength="50" placeholder="如：示范田-13 规则矩形" /></el-form-item>
@@ -355,33 +362,51 @@
           <el-input-number v-model="landForm.landArea" :min="0.01" :precision="2" :step="0.5" style="width: 160px" />
           <span class="hint" style="margin-left: 8px">亩，必须大于 0</span>
         </el-form-item>
-        <el-form-item label="边界 WKT" required>
-          <div style="width: 100%">
-            <el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" />
-            <div class="hint" style="margin-top: 4px; line-height: 1.6">
-              边界只圈耕种地块本身：沿田埂或路肩内侧走线，机耕道、生产路、沟渠、树带以及相邻地块都不要圈进来；
-              地块有缺角、被道路切开的，就按实际形状多点描边，不要为了好画直接框成矩形。
-            </div>
-          </div>
-        </el-form-item>
-        <el-form-item label="中心点 WKT" required><el-input v-model="landForm.centerPoint" placeholder="POINT(lng lat)" /></el-form-item>
-        <el-form-item label="测量方法" required><el-input v-model="landForm.measurementMethod" placeholder="如：无人机测绘 / RTK 打点" /></el-form-item>
-        <el-form-item label="所属者" required><el-input v-model="landForm.ownerName" placeholder="权属人姓名" /></el-form-item>
-        <el-form-item label="所属者电话" required><el-input v-model="landForm.ownerPhone" maxlength="20" placeholder="联系电话" /></el-form-item>
-        <el-form-item label="地块影像" :required="formMode === 'create'">
-          <input ref="formFileInput" type="file" accept="image/*" style="display: none" @change="onPickFormFile" />
-          <el-button :icon="Picture" @click="formFileInput?.click()">选择图片</el-button>
-          <span class="hint" style="margin-left: 8px">{{ formFileName || (formMode === 'create' ? '新增需上传地块影像' : '不选则保留原图') }}</span>
-        </el-form-item>
+        <el-collapse v-model="advancedOpen" class="land-advanced">
+          <el-collapse-item name="advanced">
+            <template #title>
+              <span class="adv-title">高级信息：边界 WKT / 中心点 / 测量方法 / 权属 / 影像</span>
+              <span class="adv-sub">（可点「地图描边」自动生成，不用手写 WKT）</span>
+            </template>
+            <el-form-item label="边界 WKT" required>
+              <div style="width: 100%">
+                <div class="wkt-row">
+                  <el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" style="flex: 1" />
+                  <el-button :icon="MapLocation" @click="openDrawBoundary">地图描边</el-button>
+                </div>
+                <div class="hint" style="margin-top: 4px; line-height: 1.6">
+                  推荐点「地图描边」：在卫星图上沿田块边界依次点选，自动回填 WKT 与中心点；也可粘贴已有测绘 WKT。
+                </div>
+              </div>
+            </el-form-item>
+            <el-form-item label="中心点 WKT" required><el-input v-model="landForm.centerPoint" placeholder="POINT(lng lat)" /></el-form-item>
+            <el-form-item label="测量方法" required><el-input v-model="landForm.measurementMethod" placeholder="默认：人工录入；可改为地图描边 / 无人机测绘 / RTK 打点" /></el-form-item>
+            <el-form-item label="所属者" required><el-input v-model="landForm.ownerName" placeholder="权属人姓名" /></el-form-item>
+            <el-form-item label="所属者电话" required><el-input v-model="landForm.ownerPhone" maxlength="20" placeholder="联系电话" /></el-form-item>
+            <el-form-item label="地块影像" :required="formMode === 'create'">
+              <input ref="formFileInput" type="file" accept="image/*" style="display: none" @change="onPickFormFile" />
+              <el-button :icon="Picture" @click="formFileInput?.click()">选择图片</el-button>
+              <span class="hint" style="margin-left: 8px">{{ formFileName || (formMode === 'create' ? '新增需上传地块影像（普通演示建议用 Excel 导入，无需影像）' : '不选则保留原图') }}</span>
+            </el-form-item>
+          </el-collapse-item>
+        </el-collapse>
       </el-form>
       <div class="hint-line">
         <el-icon :size="13"><InfoFilled /></el-icon>
-        <span>校验规则与后端 LandPlotVO 一致；后端新增/修改均要求 multipart 的 landPlot(JSON) 与 file 两个参数。</span>
+        <span>带 * 为必填；边界/中心点等高级信息在折叠区。日常/演示建议直接点「Excel 导入（推荐）」。</span>
       </div>
       <template #footer>
         <el-button @click="formVisible = false">取消</el-button>
         <el-button type="primary" :loading="formSaving" @click="submitLandForm">{{ formMode === 'create' ? '确认新增' : '保存修改' }}</el-button>
       </template>
+    </el-dialog>
+
+    <el-dialog v-model="drawVisible" title="地图描边生成边界" width="900px" append-to-body destroy-on-close :close-on-click-modal="false">
+      <div class="draw-hint">
+        <el-icon :size="14"><InfoFilled /></el-icon>
+        <span>在卫星图上沿地块边界依次点击，双击结束，再点右侧「回填到表单」；边界 WKT 和中心点会自动写入表单。</span>
+      </div>
+      <iframe :src="drawUrl" class="draw-frame" title="地图描边工具" />
     </el-dialog>
 
     <el-drawer v-model="agentVisible" :size="520" :with-header="false">
@@ -481,7 +506,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, Download, InfoFilled, MagicStick, OfficeBuilding, Picture, Plus, Upload } from '@element-plus/icons-vue'
+import { CopyDocument, Download, InfoFilled, MagicStick, MapLocation, OfficeBuilding, Picture, Plus, Upload } from '@element-plus/icons-vue'
 import AddressCascade from '@/components/AddressCascade.vue'
 import {
   getLandLedgerPage,
@@ -667,21 +692,25 @@ const formError = ref('')
 const formFileInput = ref(null)
 const formFile = ref(null)
 const formFileName = ref('')
+const advancedOpen = ref([])
+const drawVisible = ref(false)
+const drawUrl = `${import.meta.env.BASE_URL || '/'}plot_draw.html`
 const editingId = ref('')
 const addressCascadeRef = ref(null)
 // 后端 LandPlotVO 只保存 address 文本，不含行政区划编码；旧地址无法反解，编辑时原样保留
 const legacyAddress = ref('')
 const store = useUserStore()
-const landForm = reactive({
-  landName: '', landType: '', deptId: '', villageCode: '', address: '', landArea: null,
-  boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
+  const landForm = reactive({
+    landName: '', landType: '', deptId: '', villageCode: '', address: '', landArea: null,
+    boundary: '', centerPoint: '', measurementMethod: '人工录入', ownerName: '', ownerPhone: ''
 })
 
 function resetLandForm() {
   Object.assign(landForm, {
     landName: '', landType: '', deptId: '', villageCode: '', address: '', landArea: null,
-    boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
+    boundary: '', centerPoint: '', measurementMethod: '人工录入', ownerName: '', ownerPhone: ''
   })
+  advancedOpen.value = []
   formFile.value = null
   formFileName.value = ''
   formError.value = ''
@@ -689,19 +718,45 @@ function resetLandForm() {
   legacyAddress.value = ''
   addressCascadeRef.value?.reset()
 }
-async function openCreate() {
-  formMode.value = 'create'
-  resetLandForm()
+  async function openCreate() {
+    formMode.value = 'create'
+    resetLandForm()
+    advancedOpen.value = []
   formVisible.value = true
   await Promise.all([loadRegions(), loadVillages()])
   // 默认归到当前账号所属片区（若是有效片区）；用户可自行改选
   const currentDeptId = String(store.deptId ?? '')
   const match = regions.value.find((r) => String(r.deptId) === currentDeptId)
-  if (match) landForm.deptId = match.deptId
-}
-async function openEdit(row) {
-  formMode.value = 'edit'
-  resetLandForm()
+    if (match) landForm.deptId = match.deptId
+  }
+
+  function switchToExcelImport() {
+    formVisible.value = false
+    importVisible.value = true
+  }
+
+  function openDrawBoundary() {
+    drawVisible.value = true
+  }
+
+  // 地图描边子页面回填：plot_draw.html 通过 postMessage 回传边界 WKT 与中心点
+  function onPlotWktMessage(event) {
+    if (event.origin !== window.location.origin) return
+    const data = event.data || {}
+    if (data.type !== 'agrinav-plot-wkt' || !data.boundary) return
+    landForm.boundary = data.boundary
+    if (data.center) landForm.centerPoint = data.center
+    if (!landForm.measurementMethod || landForm.measurementMethod === '人工录入') {
+      landForm.measurementMethod = '地图描边'
+    }
+    advancedOpen.value = ['advanced']
+    drawVisible.value = false
+    ElMessage.success('已回填边界和中心点，请继续完成其余信息')
+  }
+  async function openEdit(row) {
+    formMode.value = 'edit'
+    resetLandForm()
+    advancedOpen.value = ['advanced']
   editingId.value = row.id
   formVisible.value = true
   await Promise.all([loadRegions(), loadVillages()])
@@ -722,7 +777,7 @@ async function openEdit(row) {
       // 后端详情返回 WKT 原文，编辑时原样回填，避免重新构造几何
       boundary: d?.boundaryWkt || '',
       centerPoint: raw.centerPoint || '',
-      measurementMethod: raw.measurementMethod || '',
+        measurementMethod: raw.measurementMethod || '人工录入',
       // 详情接口有值时回填所属者与电话；为空时字段不会返回，由用户重新填写
       ownerName: raw.ownerName || '',
       ownerPhone: raw.ownerPhone || ''
@@ -756,10 +811,14 @@ function validateLandForm() {
   if (formMode.value === 'create' && !formFile.value) return '新增地块需要上传地块影像（后端 file 必填）'
   return ''
 }
-async function submitLandForm() {
-  if (formSaving.value) return
-  const err = validateLandForm()
-  if (err) { formError.value = err; return }
+  async function submitLandForm() {
+    if (formSaving.value) return
+    const err = validateLandForm()
+    if (err) {
+      if (/边界|中心点|测量方法|所属者|影像/.test(err)) advancedOpen.value = ['advanced']
+      formError.value = err
+      return
+    }
   formSaving.value = true
   formError.value = ''
   const payload = {
@@ -1038,6 +1097,7 @@ async function submitAssignRegion() {
 const route = useRoute()
 
 onMounted(async () => {
+  window.addEventListener('message', onPlotWktMessage)
   if (blocked.value) return // S14.53C-6D：finance/未识别角色不发起任何地块请求
   await loadLands()
   // 从地图点进来时带 ?focus=<地块id>：自动打开该地块详情
@@ -1075,6 +1135,7 @@ watch(page, () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('message', onPlotWktMessage)
   clearTimeout(filterTimer)
   pageRequest++
   summaryRequest++
@@ -1422,6 +1483,57 @@ async function confirmImport() {
 }
 .import-sample .sample-sep {
   color: var(--border-strong);
+}
+.land-form-tip {
+  margin-bottom: 10px;
+}
+.land-advanced {
+  margin-top: 4px;
+  border-top: 1px dashed var(--border);
+  border-bottom: 0;
+}
+.land-advanced :deep(.el-collapse-item__header) {
+  height: auto;
+  min-height: 42px;
+  line-height: 1.5;
+  padding: 6px 0;
+  background: transparent;
+}
+.land-advanced :deep(.el-collapse-item__wrap) {
+  border-bottom: 0;
+}
+.adv-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.adv-sub {
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-weight: 400;
+}
+.wkt-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  width: 100%;
+}
+.draw-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.draw-frame {
+  width: 100%;
+  height: 62vh;
+  min-height: 440px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: block;
 }
 .detail-photo {
   position: relative;
