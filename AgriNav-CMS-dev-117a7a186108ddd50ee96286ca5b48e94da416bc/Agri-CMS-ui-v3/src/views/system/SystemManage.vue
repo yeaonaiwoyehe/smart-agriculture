@@ -24,8 +24,9 @@
             <el-option label="停用" value="1" />
           </el-select>
           <!-- 部门筛选来自后端 /system/user/deptTree，按 deptId 过滤（含下级部门，由后端 SQL 决定） -->
+          <!-- default-expand-all：一下拉就能看到子公司/片区，不用先点开"田野通" -->
           <el-tree-select v-model="userFilters.deptId" :data="userDeptTree" node-key="id"
-            :props="{ label: 'label', children: 'children' }" check-strictly clearable
+            :props="{ label: 'label', children: 'children' }" default-expand-all check-strictly clearable
             placeholder="所属部门" style="width: 190px" :loading="userDeptLoading" @change="apply('users')" />
           <el-button type="primary" @click="apply('users')">查询</el-button>
           <el-button @click="resetUsers">重置</el-button>
@@ -155,7 +156,7 @@
               </el-form-item>
               <el-form-item label="所属部门" prop="deptId">
                 <el-tree-select v-model="userEdit.form.deptId" :data="userDeptTree" node-key="id"
-                  :props="{ label: 'label', children: 'children' }" check-strictly clearable
+                  :props="{ label: 'label', children: 'children' }" default-expand-all check-strictly clearable
                   placeholder="请选择部门" style="width: 100%" :loading="userDeptLoading" />
               </el-form-item>
               <el-form-item label="角色" prop="roleIds">
