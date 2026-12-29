@@ -17,7 +17,6 @@
             <span class="brand-name">田野通</span>
           </div>
           <h1 class="title">农机作业管控智能管理平台</h1>
-          <p class="subtitle">AgriNav · 基于轨迹数据与 AI 智能体的作业全流程管理</p>
         </div>
 
         <el-form ref="formRef" :model="form" :rules="rules" class="login-form" @keyup.enter="onSubmit">

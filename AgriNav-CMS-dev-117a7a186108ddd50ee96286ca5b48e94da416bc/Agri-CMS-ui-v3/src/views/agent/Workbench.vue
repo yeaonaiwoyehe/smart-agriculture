@@ -14,10 +14,6 @@
       title="当前账号没有可用的 CMS 角色权限"
       description="Agent 工作台仅对管理员、片区负责人、财务人员开放；请确认账号角色配置后重新登录。" />
 
-    <div v-if="canUseWorkbench" class="grid cols-4">
-      <StatCard label="Agent 配置" :value="agents.length" unit="个" icon="Cpu" foot="前端内置注册表，共 5 个智能体" />
-    </div>
-
     <div v-if="canUseWorkbench" class="workbench mt-3">
       <aside class="card agent-rail">
         <div class="rail-title">智能体</div>

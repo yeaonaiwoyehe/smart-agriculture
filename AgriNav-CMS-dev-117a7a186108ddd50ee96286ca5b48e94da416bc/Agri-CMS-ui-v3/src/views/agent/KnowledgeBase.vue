@@ -71,7 +71,6 @@
           <el-input v-model="query" type="textarea" :rows="3" placeholder="例如：质量不达标如何扣减？" />
           <div class="kb-actions">
             <el-button type="primary" size="small" :loading="searching" @click="doSearch">检索切片</el-button>
-            <el-button size="small" disabled>生成回答（暂不可用）</el-button>
           </div>
 
           <div v-if="hits.length" class="kb-hits">

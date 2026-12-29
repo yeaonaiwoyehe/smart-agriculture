@@ -79,10 +79,6 @@
           <span class="filter-hint">后端已有 {{ existingImages.length }} 张图片，保存时原样提交保留；新选图片会追加。</span>
         </el-form-item>
       </el-form>
-      <div class="filter-hint" style="line-height: 1.6">
-        字段与后端 AgriculturalMachineryDTO 一致；后端 PUT 会用提交的适配作物、作业区域与图片列表重建关联记录，
-        因此编辑时已按列表接口返回的 cropId / location / image 自动回填。
-      </div>
       <template #footer>
         <el-button @click="formVisible = false">取消</el-button>
         <el-button type="primary" :loading="formSaving" @click="submitMachineForm">{{ formMode === 'create' ? '确认新增' : '保存修改' }}</el-button>

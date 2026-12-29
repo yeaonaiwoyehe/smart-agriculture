@@ -14,11 +14,9 @@
     </PageHeader>
 
     <!-- 角色数据范围提示 -->
-    <el-alert v-if="financeUser" title="财务视角：已按全平台数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
-      description="数据范围与结算、单价口径一致（全平台）。" />
-    <el-alert v-else-if="!canLoadReport" title="当前角色数据范围受限，统计报表暂不可用" type="info" :closable="false" show-icon class="mt-3"
+    <el-alert v-if="!canLoadReport" title="当前角色数据范围受限，统计报表暂不可用" type="info" :closable="false" show-icon class="mt-3"
       description="统计报表仅面向管理员、片区负责人与财务开放。" />
-    <el-alert v-else-if="!adminAll" title="已按片区数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
+    <el-alert v-else-if="tlUser" title="已按片区数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
       description="报表仅统计所属片区的作业、派单与结算数据。" />
 
     <el-alert v-if="canLoadReport && reportError" :title="reportError" type="error" :closable="false" show-icon class="mt-3">
