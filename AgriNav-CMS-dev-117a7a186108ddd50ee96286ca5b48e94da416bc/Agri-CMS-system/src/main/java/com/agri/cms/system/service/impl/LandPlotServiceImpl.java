@@ -227,7 +227,7 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
         }
         landPlot.setUpdateBy(SecurityUtils.getUserId().toString());
             landPlot.setUpdateTime(LocalDateTime.now());
-            if (file != null) {
+            if (file != null && !file.isEmpty()) {
                 String image = FileUploadUtils.uploadMinio(file);
                 landPlot.setImage(image);
                 params.put("url", image);
@@ -276,8 +276,12 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
             landPlot.setUpdateBy(SecurityUtils.getUserId().toString());
             landPlot.setUpdateTime(LocalDateTime.now());
             landPlot.setCreateTime(LocalDateTime.now());
-            String image = FileUploadUtils.uploadMinio(file);
-            landPlot.setImage(image);
+            // 地块影像改为可选：没有上传时 image 留空，不再强制新增必须带图
+            if (file != null && !file.isEmpty()) {
+                String image = FileUploadUtils.uploadMinio(file);
+                landPlot.setImage(image);
+                params.put("url", image);
+            }
 
             // 判断地名和地址名称，除去本身的重复
             handleRepeat(landPlot);

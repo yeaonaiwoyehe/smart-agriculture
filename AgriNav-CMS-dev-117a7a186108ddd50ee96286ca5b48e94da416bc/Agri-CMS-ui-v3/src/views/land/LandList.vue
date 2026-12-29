@@ -323,7 +323,7 @@
       <el-alert v-if="formMode === 'create'" type="info" :closable="false" show-icon class="land-form-tip">
         <template #title>普通新增/批量录入，推荐用 Excel 导入（更简单）</template>
         <template #default>
-          一行一块地：填地块编号、名称、地址、中心点+面积即可；本表单用于精确边界 WKT、影像、权属等专业数据。
+          一行一块地：填地块编号、名称、地址、中心点+面积即可；本表单用于精确边界 WKT、权属等专业数据。
           <el-button link type="primary" size="small" @click="switchToExcelImport">改用 Excel 导入 →</el-button>
         </template>
       </el-alert>
@@ -371,7 +371,7 @@
         <el-collapse v-model="advancedOpen" class="land-advanced">
           <el-collapse-item name="advanced">
             <template #title>
-              <span class="adv-title">高级信息：边界 WKT / 中心点 / 测量方法 / 权属 / 影像</span>
+              <span class="adv-title">高级信息：边界 WKT / 中心点 / 测量方法 / 权属</span>
               <span class="adv-sub">（可点「地图描边」自动生成，不用手写 WKT）</span>
             </template>
             <el-form-item label="边界 WKT" required>
@@ -389,11 +389,6 @@
             <el-form-item label="测量方法" required><el-input v-model="landForm.measurementMethod" placeholder="默认：人工录入；可改为地图描边 / 无人机测绘 / RTK 打点" /></el-form-item>
             <el-form-item label="所属者" required><el-input v-model="landForm.ownerName" placeholder="权属人姓名" /></el-form-item>
             <el-form-item label="所属者电话" required><el-input v-model="landForm.ownerPhone" maxlength="20" placeholder="联系电话" /></el-form-item>
-            <el-form-item label="地块影像" :required="formMode === 'create'">
-              <input ref="formFileInput" type="file" accept="image/*" style="display: none" @change="onPickFormFile" />
-              <el-button :icon="Picture" @click="formFileInput?.click()">选择图片</el-button>
-              <span class="hint" style="margin-left: 8px">{{ formFileName || (formMode === 'create' ? '新增需上传地块影像（普通演示建议用 Excel 导入，无需影像）' : '不选则保留原图') }}</span>
-            </el-form-item>
           </el-collapse-item>
         </el-collapse>
       </el-form>
@@ -687,7 +682,7 @@ async function submitBoundary() {
 }
 
 /* ---------- 新增 / 编辑 / 删除（S13.4）----------
- * 契约：POST/PUT /landPlot 均为 multipart：landPlot(JSON 字符串) + file(必填)
+ * 契约：POST/PUT /landPlot 均为 multipart：landPlot(JSON 字符串) + file(可选；地块影像不再强制)
  * 字段来自 LandPlotVO：landName/landType/address/boundary/landArea/centerPoint/measurementMethod/ownerName/ownerPhone
  * 详情接口 GET /landPlot/{id} 返回 LandPlot 实体；实体 @JsonInclude(NON_NULL)，所属者等字段为空时不会出现在响应中，
  * 有值时原样回填，无值时需用户重新填写。
@@ -696,9 +691,6 @@ const formVisible = ref(false)
 const formMode = ref('create')
 const formSaving = ref(false)
 const formError = ref('')
-const formFileInput = ref(null)
-const formFile = ref(null)
-const formFileName = ref('')
 const advancedOpen = ref([])
 const drawVisible = ref(false)
 const drawUrl = `${import.meta.env.BASE_URL || '/'}plot_draw.html`
@@ -718,8 +710,6 @@ function resetLandForm() {
     boundary: '', centerPoint: '', measurementMethod: '人工录入', ownerName: '', ownerPhone: ''
   })
   advancedOpen.value = []
-  formFile.value = null
-  formFileName.value = ''
   formError.value = ''
   editingId.value = ''
   legacyAddress.value = ''
@@ -814,11 +804,6 @@ function resetLandForm() {
     formError.value = '地块详情加载失败：' + (error?.payload?.msg || error?.message || '未知错误')
   }
 }
-function onPickFormFile(e) {
-  const file = e?.target?.files?.[0] || null
-  formFile.value = file
-  formFileName.value = file ? file.name : ''
-}
 function validateLandForm() {
   if (!landForm.landName.trim()) return '请填写地块名称'
   if (!landForm.landType.trim()) return '请填写地块类型'
@@ -833,15 +818,13 @@ function validateLandForm() {
   if (!landForm.measurementMethod.trim()) return '请填写测量方法'
   if (!landForm.ownerName.trim()) return '请填写所属者'
   if (!landForm.ownerPhone.trim()) return '请填写所属者联系电话'
-  // 新增必须带影像；编辑可以不带——只改名称/面积/边界时不必重新上传（后端 file 已改为可选）
-  if (formMode.value === 'create' && !formFile.value) return '新增地块需要上传地块影像（后端 file 必填）'
   return ''
 }
   async function submitLandForm() {
     if (formSaving.value) return
     const err = validateLandForm()
     if (err) {
-      if (/边界|中心点|测量方法|所属者|影像/.test(err)) advancedOpen.value = ['advanced']
+      if (/边界|中心点|测量方法|所属者/.test(err)) advancedOpen.value = ['advanced']
       formError.value = err
       return
     }
@@ -864,8 +847,8 @@ function validateLandForm() {
   if (formMode.value === 'edit') payload.id = editingId.value
   try {
     const msg = formMode.value === 'create'
-      ? await createLand(payload, formFile.value)
-      : await updateLand(payload, formFile.value)
+      ? await createLand(payload)
+      : await updateLand(payload)
     ElMessage.success(msg || (formMode.value === 'create' ? '地块已新增' : '地块已更新'))
     formVisible.value = false
     await loadLands()

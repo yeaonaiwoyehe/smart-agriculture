@@ -185,8 +185,9 @@ public class LandPlotController extends BaseController {
     @PostMapping
     public AjaxResult addField(
             @RequestParam("landPlot") @NotNull String json,
-            @RequestParam("file") MultipartFile file
-    ) {
+            // 地块影像改为可选：手工新增不再强制上传，Excel/GeoJSON 导入同样无影像
+            @RequestParam(value = "file", required = false) MultipartFile file
+            ) {
         LandPlotVO landPlotVO = JSON.to(LandPlotVO.class, json);
 
         validate(landPlotVO);
@@ -377,4 +378,3 @@ public class LandPlotController extends BaseController {
         }
     }
 }
-
