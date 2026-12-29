@@ -44,9 +44,11 @@ function parseKeepingLongIds(text: string): any {
   return JSON.parse(out)
 }
 
-/** 非字符串片段里的 15 位以上整数（JSON 数值）加引号 */
+/** 非字符串片段里的 15 位以上整数（JSON 数值）加引号。
+ * 注意不能匹配小数的小数部分：经纬度如 37.992235507723684 小数位就有 15 位，
+ * 误当成 ID 加引号会把数字截断导致 JSON.parse 失败。 */
 function quoteLongNumbers(segment: string): string {
-  return segment.replace(/(\d{15,})(?=\s*[,\]}])/g, '"$1"')
+  return segment.replace(/(?<![\d.])(\d{15,})(?=\s*[,\]}])/g, '"$1"')
 }
 
 let redirecting = false
