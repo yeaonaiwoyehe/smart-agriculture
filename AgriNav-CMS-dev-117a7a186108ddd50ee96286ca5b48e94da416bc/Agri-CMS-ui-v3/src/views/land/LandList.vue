@@ -145,7 +145,7 @@
         <div class="detail-head">
           <div style="min-width: 0">
             <div class="detail-title">{{ detail.name }}</div>
-      <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.address || '地址未填写' }} · {{ detail.district || '未分片区' }} · 当前版本 {{ detail.version || '—' }}</div>
+      <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.address || '地址未填写' }} · {{ detail.district || '未分片区' }}</div>
             <div v-if="detailLoading" class="hint" role="status">补充信息加载中…</div>
           </div>
           <StatusTag v-if="detail.status" :status="detail.status" />
@@ -153,7 +153,7 @@
           <el-button size="small" :icon="CopyDocument" class="copy-btn" @click="copyCode">复制一地一码</el-button>
         </div>
 
-        <div class="detail-grid">
+        <div class="detail-grid land-detail-card">
           <div v-if="detail.raw.address" class="detail-field"><div class="detail-label">地址</div><div class="detail-value">{{ detail.raw.address }}</div></div>
           <div v-if="detail.owner" class="detail-field"><div class="detail-label">权属</div><div class="detail-value">{{ detail.owner }}</div></div>
           <div v-if="detail.soil" class="detail-field"><div class="detail-label">土壤类型</div><div class="detail-value">{{ detail.soil }}</div></div>
@@ -193,66 +193,6 @@
           :show-legend="false"
           class="mt-3"
         />
-
-        <el-tabs v-model="detailTab" class="mt-3">
-          <el-tab-pane v-if="adminUser" label="历史版本" name="history">
-            <div v-if="boundaryHistoryLoading && !boundaryHistory.length" class="empty" role="status">边界版本加载中…</div>
-            <el-alert v-if="boundaryHistoryError" :title="boundaryHistoryError" type="error" :closable="false" />
-            <el-table v-if="boundaryHistory.length" :data="boundaryHistory" size="small">
-              <el-table-column prop="id" label="边界版本" min-width="86" />
-              <el-table-column prop="areaMu" label="面积（亩）" min-width="90" />
-              <el-table-column prop="changedBy" label="操作人" min-width="86" />
-              <el-table-column prop="changedAt" label="变更时间" min-width="160" />
-              <el-table-column label="操作" width="100">
-                <template #default="{ row }">
-                  <el-button link type="primary" @click="adjustBoundary(row)">查看对比</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-            <el-button v-if="hasMoreBoundaryVersions" text size="small" :loading="boundaryHistoryLoading" @click="loadBoundaryVersions(true)">加载更多</el-button>
-            <div v-if="mergeHistoryLoading" class="empty" role="status">合并来源加载中…</div>
-            <el-alert v-else-if="mergeHistoryError" :title="mergeHistoryError" type="error" :closable="false" />
-            <el-table v-else-if="mergeHistory.length" :data="mergeHistory" size="small">
-              <el-table-column label="合并前地块" min-width="130">
-                <template #default="{ row }">{{ row.snapshot.land_name }}</template>
-              </el-table-column>
-              <el-table-column label="原编码" min-width="150">
-                <template #default="{ row }">{{ row.snapshot.plot_code || row.sourceId }}</template>
-              </el-table-column>
-              <el-table-column prop="createdAt" label="合并时间" min-width="150" />
-            </el-table>
-            <el-timeline>
-              <el-timeline-item v-for="h in detail.history" :key="h.version" :timestamp="h.at" placement="top">
-                <div class="strong" style="font-size: 12.5px">{{ h.version }} · {{ h.user }}</div>
-                <div class="hint" style="font-size: 11.5px">{{ h.note }}</div>
-              </el-timeline-item>
-            </el-timeline>
-            <div v-if="!boundaryHistoryLoading && !boundaryHistoryError && !boundaryHistory.length && !mergeHistoryLoading && !mergeHistoryError && !mergeHistory.length && !detail.history.length" class="empty">
-              暂无历史记录
-            </div>
-          </el-tab-pane>
-          <el-tab-pane label="作业记录" name="orders" lazy>
-            <!-- S14.53C-6D：作业记录数据源无片区数据范围，仅管理员加载；team_leader 显示明确暂不可用 -->
-            <template v-if="adminUser">
-              <el-alert v-if="landOrdersError" :title="landOrdersError" :closable="false" type="error" show-icon />
-              <div v-else-if="landOrdersLoading" class="empty" role="status">作业记录加载中…</div>
-              <el-table v-else-if="landOrders.length" :data="landOrders" size="small">
-                <el-table-column prop="id" label="作业单号" width="132" />
-                <el-table-column label="作业面积" width="86">
-                  <template #default="{ row }"><span class="num">{{ row.effectiveArea == null ? '—' : row.effectiveArea + ' 亩' }}</span></template>
-                </el-table-column>
-                <el-table-column prop="operatorName" label="农机手" min-width="76" />
-                <el-table-column label="状态" width="76">
-                  <template #default="{ row }"><StatusTag :status="row.status" /></template>
-                </el-table-column>
-              </el-table>
-              <div v-else class="empty">该地块暂无作业记录</div>
-              <el-pagination v-if="landOrdersTotal > landOrdersPageSize" v-model:current-page="landOrdersPage"
-                :page-size="landOrdersPageSize" :total="landOrdersTotal" layout="prev, pager, next" small />
-            </template>
-            <div v-else class="empty">作业记录暂不可用：数据源接口未提供片区数据范围，无法确认记录归属，不加载展示。</div>
-          </el-tab-pane>
-        </el-tabs>
       </div>
       <template #footer>
         <el-button @click="defaultsTarget = detail">作业配置</el-button>
@@ -1652,5 +1592,24 @@ async function confirmImport() {
   font-size: 12px;
   line-height: 1.6;
   word-break: break-all;
+}
+
+/* 地块详情信息卡：让基础字段成组呈现，避免"表格感"散落 */
+.land-detail-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-2, #f7faf8);
+  border: 1px solid var(--border, #e4ece7);
+}
+.land-detail-card .detail-field {
+  padding: 6px 0;
+}
+.land-detail-card .detail-label {
+  font-size: 11px;
+  letter-spacing: 0.2px;
+}
+.land-detail-card .detail-value {
+  font-size: 13px;
+  line-height: 1.5;
 }
 </style>
