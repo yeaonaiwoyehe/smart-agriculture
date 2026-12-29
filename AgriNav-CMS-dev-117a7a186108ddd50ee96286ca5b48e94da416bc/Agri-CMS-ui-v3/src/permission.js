@@ -5,12 +5,14 @@ import { setUnauthorizedHandler } from '@/utils/request'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permission'
 import { useAppStore } from '@/stores/app'
-import { isFinance } from '@/stores/permission'
+import { isFinance, isTeamLeader } from '@/stores/permission'
 import { authTrace } from '@/utils/authTrace'
 
-// 默认落地页：财务只做核算，落到内部结算管理；其他角色回运营总览
+// 默认落地页：财务落到内部结算管理、队长落到作业调度管理；其余角色回运营总览
 function landingPath() {
-  return isFinance() ? '/settlement' : '/dashboard'
+  if (isFinance()) return '/settlement'
+  if (isTeamLeader()) return '/dispatch'
+  return '/dashboard'
 }
 
 // 无权限提示节流：同一路径 5 秒内只提示一次，避免重复弹窗

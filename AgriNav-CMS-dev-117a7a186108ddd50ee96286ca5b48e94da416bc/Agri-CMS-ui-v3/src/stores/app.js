@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import Cookies from 'js-cookie' // 保留同事的 Cookies 引入
 
-import { usePermissionStore, isAdminUser, isFinance } from '@/stores/permission'
+import { usePermissionStore, isAdminUser, isFinance, isTeamLeader } from '@/stores/permission'
 
 /* 展示层角色元数据（S14.53C-4A）：仅用于界面名称/头像/数据范围文案，不参与任何权限放行。
  * 三角色模型：admin（公司管理员+技术超管，全量）、team_leader（生产队长，授权片区）、
@@ -126,8 +126,8 @@ export const useAppStore = defineStore('app', {
       if (ROLE_META[role]) this.role = role
     },
     canAccess(key) {
-      // 财务只做核算：不显示运营总览（登录后默认落到内部结算管理）
-      if (key === 'dashboard') return !isFinance()
+      // 财务只做核算、队长只做片区调度：都不显示运营总览
+      if (key === 'dashboard') return !isFinance() && !isTeamLeader()
       // S14.53C-5E：finance 对派单零权限（PRD 正式角色口径）。路由级硬拒绝，
       // 不依赖后端 /getRouters 是否下发 dispatch 菜单，也不依赖页面内按钮显隐。
       // admin / team_leader 不受影响，仍走下方既有 canAccess 规则。
