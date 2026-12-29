@@ -24,10 +24,29 @@ export interface RequestOptions {
   raw?: boolean
 }
 
-/** 把超过 JS 安全整数范围的长数字文本化为字符串，避免雪花 ID 精度丢失 */
+/**
+ * 把超过 JS 安全整数范围的长数字文本化为字符串，避免雪花 ID 精度丢失。
+ * 只处理 JSON 字符串字面量之外的数字：像 toolArguments 这种「字段值本身是一段 JSON 字符串」
+ * 的情况，字符串内部是转义后的文本，再插引号会破坏转义导致整段 JSON.parse 失败
+ * （表现为开工时提示「服务端返回数据解析失败」）。
+ */
 function parseKeepingLongIds(text: string): any {
-  const safe = text.replace(/([:[,]\s*)(\d{15,})(?=\s*[,\]}])/g, '$1"$2"')
-  return JSON.parse(safe)
+  let out = ''
+  let last = 0
+  const strRe = /"(?:\\.|[^"\\])*"/g
+  let m: RegExpExecArray | null
+  while ((m = strRe.exec(text))) {
+    out += quoteLongNumbers(text.slice(last, m.index))
+    out += m[0]
+    last = m.index + m[0].length
+  }
+  out += quoteLongNumbers(text.slice(last))
+  return JSON.parse(out)
+}
+
+/** 非字符串片段里的 15 位以上整数（JSON 数值）加引号 */
+function quoteLongNumbers(segment: string): string {
+  return segment.replace(/(\d{15,})(?=\s*[,\]}])/g, '"$1"')
 }
 
 let redirecting = false
