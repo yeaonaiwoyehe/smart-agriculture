@@ -397,6 +397,18 @@ export async function listLandRegions() {
     userCount: Number(r?.userCount ?? r?.user_count ?? 0)
   }))
 }
+
+/** 片区负责人下拉：仅队长角色账号，联系电话由账号带出 */
+export async function listLandTeamLeaders() {
+  const data = unwrapData(await remote.remoteLandTeamLeaders())
+  const rows = Array.isArray(data) ? data : []
+  return rows.map((u) => ({
+    userId: String(u?.userId ?? ''),
+    name: String(u?.name ?? ''),
+    phone: String(u?.phone ?? ''),
+    deptName: String(u?.deptName ?? '')
+  }))
+}
 export async function createLandRegion(payload) {
   await remote.remoteLandRegionCreate(payload)
 }

@@ -2,6 +2,7 @@ package com.agri.cms.system.service.region;
 
 import com.agri.cms.common.exception.ServiceException;
 import com.agri.cms.system.domain.vo.LandRegionRow;
+import com.agri.cms.system.domain.vo.TeamLeaderOption;
 import com.agri.cms.system.mapper.RegionManageMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,17 +25,23 @@ public class RegionManageService {
         this.mapper = mapper;
     }
 
-    public List<LandRegionRow> list() {
-        return mapper.listRegions();
-    }
+      public List<LandRegionRow> list() {
+          return mapper.listRegions();
+      }
+
+      /** 负责人下拉：仅队长角色账号；电话随账号带出。 */
+      public List<TeamLeaderOption> listTeamLeaders() {
+          return mapper.listTeamLeaders();
+      }
 
     @Transactional(rollbackFor = Exception.class)
     public void create(String deptName, String leader, String phone, Integer orderNum, String status, Long operatorId) {
         String name = normalizeName(deptName);
         String leaderText = trimToEmpty(leader);
         String phoneText = trimToEmpty(phone);
-        validateText(leaderText, 30, "负责人");
-        validateText(phoneText, 20, "联系电话");
+          validateText(leaderText, 30, "负责人");
+          validateText(phoneText, 20, "联系电话");
+          validateLeader(leaderText, phoneText, null, null);
         String statusValue = normalizeStatus(status);
         if (mapper.countRegionName(name, null) > 0) {
             throw new ServiceException("片区名称已存在：" + name);
@@ -45,15 +52,17 @@ public class RegionManageService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void update(Long deptId, String deptName, String leader, String phone, Integer orderNum, String status, Long operatorId) {
-        if (deptId == null || mapper.selectRegion(deptId) == null) {
-            throw new ServiceException("片区不存在或已删除");
-        }
+      public void update(Long deptId, String deptName, String leader, String phone, Integer orderNum, String status, Long operatorId) {
+          LandRegionRow current = deptId == null ? null : mapper.selectRegion(deptId);
+          if (current == null) {
+              throw new ServiceException("片区不存在或已删除");
+          }
         String name = normalizeName(deptName);
         String leaderText = trimToEmpty(leader);
         String phoneText = trimToEmpty(phone);
-        validateText(leaderText, 30, "负责人");
-        validateText(phoneText, 20, "联系电话");
+          validateText(leaderText, 30, "负责人");
+          validateText(phoneText, 20, "联系电话");
+          validateLeader(leaderText, phoneText, current.getLeader(), current.getPhone());
         String statusValue = normalizeStatus(status);
         if (mapper.countRegionName(name, deptId) > 0) {
             throw new ServiceException("片区名称已存在：" + name);
@@ -102,6 +111,30 @@ public class RegionManageService {
         }
         validateText(name, 30, "片区名称");
         return name;
+    }
+
+    /**
+     * 负责人/电话只能来自 team_leader 角色账号（电话随账号自动带出）；
+     * 兼容历史数据：编辑时若原负责人/电话未改动，允许保留旧值以便平滑迁移。
+     */
+    private void validateLeader(String leader, String phone, String currentLeader, String currentPhone) {
+        if (leader == null || leader.isEmpty()) {
+            if (phone != null && !phone.isEmpty()) {
+                throw new ServiceException("请先选择负责人，联系电话会随队长账号自动带出");
+            }
+            return;
+        }
+        if (phone == null || phone.isEmpty()) {
+            throw new ServiceException("所选队长账号未填写手机号，请先在账号管理中补充联系电话");
+        }
+        if (mapper.countTeamLeader(leader, phone) > 0) {
+            return;
+        }
+        boolean legacyUnchanged = currentLeader != null && leader.equals(currentLeader)
+                && phone.equals(currentPhone == null ? "" : currentPhone);
+        if (!legacyUnchanged) {
+            throw new ServiceException("负责人必须从队长角色账号中选择，联系电话由账号自动带出");
+        }
     }
 
     private static String normalizeStatus(String value) {

@@ -38,12 +38,19 @@ public class LandRegionController extends BaseController {
     public record AssignBody(Long deptId, List<String> plotIds) {
     }
 
-    @GetMapping
-    @Operation(summary = "片区列表（含地块数/面积/账号数）")
-    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
-    public AjaxResult list() {
-        return success(service.list());
-    }
+      @GetMapping
+      @Operation(summary = "片区列表（含地块数/面积/账号数）")
+      @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
+      public AjaxResult list() {
+          return success(service.list());
+      }
+
+      @GetMapping("/team-leaders")
+      @Operation(summary = "片区负责人可选项（队长角色账号，联系电话随账号带出）")
+      @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
+      public AjaxResult teamLeaders() {
+          return success(service.listTeamLeaders());
+      }
 
     @PostMapping
     @Operation(summary = "新增片区")

@@ -22,6 +22,7 @@ export const remoteLandLedgerOverview = ({ keyword, district, village } = {}) =>
   get('/landPlot/ledger/overview', { keyword, district, village })
 export const remoteLandLedgerSummary = () => get('/landPlot/ledger/summary')
 export const remoteLandRegions = () => get('/landPlot/regions')
+export const remoteLandTeamLeaders = () => get('/landPlot/regions/team-leaders')
 export const remoteLandRegionCreate = (body) => post('/landPlot/regions', body)
 export const remoteLandRegionUpdate = (deptId, body) => put(`/landPlot/regions/${encodeURIComponent(deptId)}`, body)
 export const remoteLandRegionDelete = (deptId) => del(`/landPlot/regions/${encodeURIComponent(deptId)}`)

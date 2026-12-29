@@ -1,6 +1,7 @@
 package com.agri.cms.system.mapper;
 
 import com.agri.cms.system.domain.vo.LandRegionRow;
+import com.agri.cms.system.domain.vo.TeamLeaderOption;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -34,7 +35,32 @@ public interface RegionManageMapper {
             WHERE d.parent_id = 200 AND COALESCE(d.del_flag, '0') = '0'
             ORDER BY d.order_num NULLS LAST, d.dept_id
             """)
-    List<LandRegionRow> listRegions();
+      List<LandRegionRow> listRegions();
+
+      /** 片区负责人可选项：仅 team_leader 角色的在岗账号，电话取账号手机号。 */
+      @Select("""
+              SELECT u.user_id AS "userId", u.nick_name AS "name", COALESCE(u.phonenumber, '') AS "phone",
+                     COALESCE(d.dept_name, '') AS "deptName"
+              FROM public.sys_user u
+              JOIN public.sys_user_role ur ON ur.user_id = u.user_id
+              JOIN public.sys_role r ON r.role_id = ur.role_id
+              LEFT JOIN public.sys_dept d ON d.dept_id = u.dept_id
+              WHERE COALESCE(u.del_flag, '0') = '0' AND COALESCE(u.status, '0') = '0'
+                AND r.role_key = 'team_leader'
+              ORDER BY u.dept_id NULLS LAST, u.user_id
+              """)
+      List<TeamLeaderOption> listTeamLeaders();
+
+      @Select("""
+              SELECT COUNT(*)
+              FROM public.sys_user u
+              JOIN public.sys_user_role ur ON ur.user_id = u.user_id
+              JOIN public.sys_role r ON r.role_id = ur.role_id
+              WHERE COALESCE(u.del_flag, '0') = '0' AND COALESCE(u.status, '0') = '0'
+                AND r.role_key = 'team_leader'
+                AND u.nick_name = #{leader} AND u.phonenumber = #{phone}
+              """)
+      long countTeamLeader(@Param("leader") String leader, @Param("phone") String phone);
 
     @Select("SELECT " + REGION_COLUMNS + """
             FROM public.sys_dept d

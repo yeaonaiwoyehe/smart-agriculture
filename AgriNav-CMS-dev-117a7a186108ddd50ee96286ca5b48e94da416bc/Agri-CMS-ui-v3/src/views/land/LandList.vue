@@ -456,10 +456,15 @@
           <el-input v-model="regionForm.deptName" maxlength="30" show-word-limit placeholder="如：城东片区" />
         </el-form-item>
         <el-form-item label="负责人">
-          <el-input v-model="regionForm.leader" maxlength="30" placeholder="片区负责人姓名" />
+          <div style="width: 100%">
+            <el-select v-model="regionForm.leader" filterable clearable placeholder="请选择队长角色账号" :loading="teamLeaderLoading" style="width: 100%" @change="onLeaderChange">
+              <el-option v-for="l in leaderOptions" :key="l.userId" :label="l.legacy ? `${l.name}（历史填写，建议改选队长账号）` : `${l.name}（${l.phone || '未填手机号'}${l.deptName ? ' · ' + l.deptName : ''}）`" :value="l.name" />
+            </el-select>
+            <div class="hint" style="margin-top: 4px">只能从队长角色账号中选择；选中后联系电话自动带出，不需要手填。</div>
+          </div>
         </el-form-item>
         <el-form-item label="联系电话">
-          <el-input v-model="regionForm.phone" maxlength="20" placeholder="联系电话" />
+          <el-input v-model="regionForm.phone" maxlength="20" disabled placeholder="选择负责人后自动带出" />
         </el-form-item>
         <el-form-item label="排序">
           <el-input-number v-model="regionForm.orderNum" :min="0" :max="999" />
@@ -505,8 +510,9 @@ import AddressCascade from '@/components/AddressCascade.vue'
 import {
   getLandLedgerPage,
   getLandLedgerOverview,
-  listLandRegions,
-  createLandRegion,
+    listLandRegions,
+    listLandTeamLeaders,
+    createLandRegion,
   updateLandRegion,
   deleteLandRegion,
   assignLandRegion,
@@ -566,6 +572,29 @@ const regionLoading = ref(false)
 const regionFormVisible = ref(false)
 const regionSaving = ref(false)
 const regionForm = reactive({ deptId: '', deptName: '', leader: '', phone: '', orderNum: 0, status: '0' })
+const teamLeaders = ref([])
+const teamLeaderLoading = ref(false)
+const regionOriginal = ref({ leader: '', phone: '' })
+const leaderOptions = computed(() => {
+  const list = teamLeaders.value.map((u) => ({
+    userId: u.userId || `leader-${u.name}-${u.phone}`,
+    name: u.name,
+    phone: u.phone,
+    deptName: u.deptName,
+    legacy: false
+  }))
+  // 兼容旧数据：当前负责人不是队长账号时，保留为历史选项，允许不修改直接保存；改选则必须选真实队长账号
+  if (regionForm.leader && !list.some((l) => l.name === regionForm.leader && l.phone === regionForm.phone)) {
+    list.unshift({
+      userId: '__legacy_leader__',
+      name: regionForm.leader,
+      phone: regionForm.phone,
+      deptName: '',
+      legacy: true
+    })
+  }
+  return list
+})
 const assignVisible = ref(false)
 const assigning = ref(false)
 const assignDeptId = ref('')
@@ -968,6 +997,18 @@ async function loadRegions() {
   }
 }
 
+async function loadTeamLeaders(force = false) {
+  if (!force && teamLeaders.value.length) return
+  teamLeaderLoading.value = true
+  try {
+    teamLeaders.value = await listLandTeamLeaders()
+  } catch (e) {
+    ElMessage.error(`队长账号加载失败：${e?.message || '未知错误'}`)
+  } finally {
+    teamLeaderLoading.value = false
+  }
+}
+
 async function loadVillages() {
   villageLoading.value = true
   try {
@@ -1009,6 +1050,7 @@ async function promptAddVillage() {
 function openRegionManager() {
   regionManagerVisible.value = true
   loadRegions()
+  loadTeamLeaders(true)
 }
 
 function openRegionForm(row) {
@@ -1019,12 +1061,37 @@ function openRegionForm(row) {
   regionForm.phone = target.phone || ''
   regionForm.orderNum = Number(target.orderNum ?? 0) || 0
   regionForm.status = target.status || '0'
+  regionOriginal.value = { leader: regionForm.leader, phone: regionForm.phone }
+  loadTeamLeaders()
   regionFormVisible.value = true
+}
+
+function onLeaderChange(name) {
+  const picked = leaderOptions.value.find((l) => l.name === name)
+  regionForm.phone = picked ? (picked.phone || '') : ''
 }
 
 async function submitRegionForm() {
   if (!String(regionForm.deptName || '').trim()) {
     ElMessage.warning('请填写片区名称')
+    return
+  }
+  const leaderText = String(regionForm.leader || '').trim()
+  const phoneText = String(regionForm.phone || '').trim()
+  if (leaderText) {
+    const matched = teamLeaders.value.some((l) => l.name === leaderText && l.phone === phoneText)
+    const legacyUnchanged = Boolean(regionForm.deptId)
+      && regionOriginal.value.leader === leaderText && regionOriginal.value.phone === phoneText
+    if (!matched && !legacyUnchanged) {
+      ElMessage.warning('负责人请从队长角色账号中选择')
+      return
+    }
+    if (!phoneText) {
+      ElMessage.warning('所选队长账号未填写手机号，请先在账号管理中补充')
+      return
+    }
+  } else if (phoneText) {
+    ElMessage.warning('请先选择负责人，联系电话会自动带出')
     return
   }
   regionSaving.value = true
