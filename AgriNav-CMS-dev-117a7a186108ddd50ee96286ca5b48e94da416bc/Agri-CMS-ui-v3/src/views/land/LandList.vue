@@ -583,8 +583,12 @@ const leaderOptions = computed(() => {
     deptName: u.deptName,
     legacy: false
   }))
-  // 兼容旧数据：当前负责人不是队长账号时，保留为历史选项，允许不修改直接保存；改选则必须选真实队长账号
-  if (regionForm.leader && !list.some((l) => l.name === regionForm.leader && l.phone === regionForm.phone)) {
+  // 兼容旧数据：仅当表单仍是打开时的历史负责人/电话（且不是队长账号）时，保留历史选项；
+  // 避免改选队长账号的过渡瞬间把新选值误判成历史值。
+  const isOriginalLegacy = Boolean(regionForm.leader)
+    && regionOriginal.value.leader === regionForm.leader
+    && regionOriginal.value.phone === regionForm.phone
+  if (isOriginalLegacy && !list.some((l) => l.name === regionForm.leader && l.phone === regionForm.phone)) {
     list.unshift({
       userId: '__legacy_leader__',
       name: regionForm.leader,
@@ -1067,7 +1071,9 @@ function openRegionForm(row) {
 }
 
 function onLeaderChange(name) {
-  const picked = leaderOptions.value.find((l) => l.name === name)
+  // 优先匹配真实队长账号，其次才是历史值，确保选中后电话立即自动带出
+  const picked = leaderOptions.value.find((l) => !l.legacy && l.name === name)
+    || leaderOptions.value.find((l) => l.name === name)
   regionForm.phone = picked ? (picked.phone || '') : ''
 }
 
