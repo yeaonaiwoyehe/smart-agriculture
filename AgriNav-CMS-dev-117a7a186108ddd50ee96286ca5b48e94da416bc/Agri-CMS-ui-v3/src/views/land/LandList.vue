@@ -284,6 +284,13 @@
         <input ref="fileInput" type="file" accept=".zip,.json,.geojson" hidden @change="onFilePicked" />
         <el-button size="small" class="mt-2" @click="pickFile">选择文件</el-button>
       </div>
+      <div class="import-sample">
+        <el-icon :size="13"><Download /></el-icon>
+        <span class="hint">没有现成文件？可直接下载示例：</span>
+        <a :href="sampleGeoJsonUrl" download="地块导入示例.geojson">GeoJSON 示例</a>
+        <span class="sample-sep">/</span>
+        <a :href="sampleShapefileUrl" download="地块导入示例-Shapefile.zip">Shapefile ZIP 示例</a>
+      </div>
       <div v-if="importPreview" class="hint-line mt-2">
         <el-icon :size="13"><InfoFilled /></el-icon>
         <span>
@@ -471,7 +478,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, InfoFilled, MagicStick, OfficeBuilding, Picture, Plus, Upload } from '@element-plus/icons-vue'
+import { CopyDocument, Download, InfoFilled, MagicStick, OfficeBuilding, Picture, Plus, Upload } from '@element-plus/icons-vue'
 import AddressCascade from '@/components/AddressCascade.vue'
 import {
   getLandLedgerPage,
@@ -599,6 +606,9 @@ const fileName = ref('')
 const fileInput = ref(null)
 const pickedFile = ref(null)
 const importPreview = ref(null)
+// 导入弹窗内的可下载示例文件（放在 public/，构建后随站点静态资源发布）
+const sampleGeoJsonUrl = `${import.meta.env.BASE_URL || '/'}land-plots-example.geojson`
+const sampleShapefileUrl = `${import.meta.env.BASE_URL || '/'}land-plots-example.zip`
 const agentVisible = ref(false)
 
 /* ---------- 地块分组归属与边界检查（S14.3A，只读） ----------
@@ -1368,6 +1378,33 @@ async function confirmImport() {
   font-size: 12.5px;
   color: var(--text-1);
   font-weight: 550;
+}
+.import-sample {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--brand-600);
+}
+.import-sample .hint {
+  font-size: 11px;
+}
+.import-sample a {
+  color: var(--brand-600);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.import-sample a:hover {
+  color: var(--brand-700, var(--brand-600));
+}
+.import-sample .sample-sep {
+  color: var(--border-strong);
 }
 .detail-photo {
   position: relative;
