@@ -295,6 +295,11 @@ public class ToolCallingService {
         }
 
         if (tool.isWriteOperation()) {
+            // 写操作预校验：目标对象/参数语义不成立时直接回失败，不登记确认令牌
+            String invalid = tool.validateForWrite(arguments);
+            if (invalid != null && !invalid.isBlank()) {
+                return ToolConversation.failed(invalid).withTool(tool.name(), rawArguments);
+            }
             // 写操作：登记待确认，等待用户二次确认；摘要优先用工具提供的口语化文案
             String summary = tool.buildSummary(arguments);
             if (summary == null || summary.isBlank()) {

@@ -1749,7 +1749,7 @@ export async function getProvinceDetailed(provinceCode) {
  * 注意：
  * 1. side 取值 ag / ma（QuestionRoutingService 注释），CMS 传 ma；
  * 2. 后端每轮都会新建/续写会话记录，属写副作用，未确认鉴权与会话归属前不得在共享/生产环境启用；
- * 3. confirmToken 一律不消费（不调用 /llm/tool/confirm），写操作回到业务页面处理。
+ * 3. NEED_CONFIRM 时由聊天里的「确认执行」按钮调用 confirmLlmTool 消费确认令牌；未确认不写入。
  */
 export async function routeQuestion({ message, side = 'ma', conversationId, agentId } = {}) {
   // agentId：告诉后端本次由哪个智能体处理（MA-01/MA-02…），后端据此加载对应提示词
@@ -1772,6 +1772,22 @@ export async function routeQuestion({ message, side = 'ma', conversationId, agen
     // 会话 ID 为雪花 ID：后端已按字符串下发，这里再兜底转字符串，禁止 Number 化丢精度
     conversationId: d.conversationId === null || d.conversationId === undefined || d.conversationId === ''
       ? null : String(d.conversationId)
+  }
+}
+
+/**
+ * 消费写操作的确认令牌（GET /llm/tool/confirm?token=）。
+ * 智能体对话里「确认执行」按钮调用：后端执行派单等写工具并返回回执。
+ */
+export async function confirmLlmTool(token) {
+  if (!token) throw new Error('缺少确认令牌')
+  const payload = await remote.remoteLlmToolConfirm({ token }, { timeout: 60000 })
+  const d = payload?.data || {}
+  return {
+    status: d.status || '',
+    reply: typeof d.reply === 'string' ? d.reply : '',
+    receiptNo: d.receiptNo || null,
+    toolName: d.toolName || null
   }
 }
 

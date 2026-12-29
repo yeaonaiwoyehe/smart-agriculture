@@ -84,6 +84,7 @@ export const remoteLandGroupAssignments = (params) => api.getLandPlotGroupsAssig
  * 未确认鉴权与会话归属前不要在共享/生产环境启用。
  */
 export const remoteLlmRoute = (params, config) => api.getLlmRoute(params, config)
+export const remoteLlmToolConfirm = (params, config) => api.getLlmToolConfirm(params, config)
 
 /* ---------- Agent 会话留存（只读） ----------
  * GET /agent/conversation/list  分页列表（userName/nickName/side/beginTime/endTime）

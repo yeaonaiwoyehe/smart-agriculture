@@ -335,7 +335,7 @@ public class AiFarmWorkCreateService {
         sb.append("- 截止时间：").append(d.deadline.format(DT_FMT)).append("\n");
         sb.append("- 联系电话：").append(d.phone).append("\n");
         sb.append("- 状态：待派/可认领（已保存到「农田作业管理」）\n\n");
-        sb.append("现在可以去「作业调度管理」给它派单；需要我继续按调度建议帮你选机手吗？");
+        sb.append("现在可以直接说「继续派单」，我会按调度建议选好机手和农机，确认后写入；也可以到「作业调度管理」手工派单。");
         return sb.toString();
     }
 

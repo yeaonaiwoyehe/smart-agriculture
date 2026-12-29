@@ -73,6 +73,10 @@
             </div>
 
             <div v-if="m.sourceText" class="source-line">{{ m.sourceText }}</div>
+            <div v-if="m.confirmToken && !m.confirmDone" class="confirm-row">
+              <el-button type="primary" size="small" :loading="m.confirming" @click="confirmTool(m)">确认执行</el-button>
+              <el-button size="small" :disabled="m.confirming" @click="cancelConfirm(m)">取消</el-button>
+            </div>
             <div v-if="m.notice" class="llm-notice">{{ m.notice }}</div>
 
             <div v-if="m.artifacts?.table" class="art-block">
@@ -177,7 +181,7 @@ import { useAppStore } from '@/stores/app'
 import { isFinance } from '@/stores/permission'
 import { runAgent, QUICK_ASKS, agentGreeting } from '@/services/agentEngine'
 import { runAssistant } from '@/services/assistantEngine'
-import { classifyApiError, routeQuestion } from '@/services/api'
+import { classifyApiError, confirmLlmTool, routeQuestion } from '@/services/api'
 import ChartPanel from '@/components/ChartPanel.vue'
 
 const props = defineProps({
@@ -343,7 +347,9 @@ async function send(text, skipUser = false) {
       msg.plainText = false
       msg.streaming = false
       if (res.status === 'NEED_CONFIRM') {
-        msg.notice = '后端返回待确认的写操作：CMS 不执行确认令牌，请前往对应业务页面处理。'
+        msg.confirmToken = res.confirmToken || ''
+        msg.confirmDone = false
+        msg.notice = '这是写操作，确认后才会真正写入。点「确认执行」继续，或点「取消」放弃。'
       } else if (res.status === 'NEED_PARAMS') {
         msg.notice = '后端需要补充参数，请按回答中的提示完善后重新提问。'
       } else if (res.status === 'FAILED') {
@@ -413,6 +419,41 @@ function retry(m) {
   const i = messages.value.indexOf(m)
   if (i >= 0) messages.value.splice(i, 1)
   if (m.lastText) send(m.lastText, true)
+}
+
+/** 确认执行智能体发起的写操作（如派单）：调用 /llm/tool/confirm 消费确认令牌 */
+async function confirmTool(m) {
+  if (!m?.confirmToken || m.confirming) return
+  m.confirming = true
+  try {
+    const res = await confirmLlmTool(m.confirmToken)
+    m.confirmToken = ''
+    m.confirmDone = true
+    m.notice = ''
+    messages.value.push({
+      role: 'assistant',
+      agent: agentShort.value,
+      text: res.reply || '操作已完成',
+      plainText: true,
+      time: now(),
+      origin: 'llm',
+      routeName: '工具执行结果',
+      sourceText: res.receiptNo ? `回执编号：${res.receiptNo}` : '',
+      streaming: false
+    })
+    scrollToEnd()
+    notifySession('answered', conversationId.value ? String(conversationId.value) : null)
+  } catch (e) {
+    m.notice = `执行失败：${e?.message || '请稍后重试'}`
+  } finally {
+    m.confirming = false
+  }
+}
+
+function cancelConfirm(m) {
+  m.confirmToken = ''
+  m.confirmDone = true
+  m.notice = '已取消，本次未写入任何数据。'
 }
 
 // 新会话：清空会话 ID 与消息，下一轮 /llm/route 不传 conversationId 即由后端新建
@@ -658,6 +699,12 @@ defineExpose({ send, reset, newSession, loadConversation })
   margin-top: 6px;
   font-size: 11px;
   color: var(--danger, #d93f3f);
+}
+.confirm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
 }
 .retry-row button {
   border: 1px solid var(--border);
