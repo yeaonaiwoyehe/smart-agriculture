@@ -109,8 +109,14 @@ export default function request<T = any>(opt: RequestOptions): Promise<T> {
           try {
             body = parseKeepingLongIds(body)
           } catch (e) {
-            reject(new Error('服务端返回数据解析失败'))
-            return
+            // 兜底：极少数响应结构无法做长数字文本化时，退回普通 JSON 解析（宁可个别 ID 丢精度，
+            // 也不能让整条开工/确认流程因为解析失败而中断）
+            try {
+              body = JSON.parse(body)
+            } catch (e2) {
+              reject(new Error('服务端返回数据解析失败'))
+              return
+            }
           }
         } else if (!body) {
           body = {}
