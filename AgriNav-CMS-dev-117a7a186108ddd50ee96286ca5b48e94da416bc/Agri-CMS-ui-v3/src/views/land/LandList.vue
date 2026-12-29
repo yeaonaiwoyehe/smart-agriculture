@@ -90,12 +90,9 @@
           <el-table-column label="名称" min-width="108" show-overflow-tooltip>
             <template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template>
           </el-table-column>
-          <el-table-column label="村/片区" min-width="98">
-            <template #default="{ row }">
-              <div v-if="row.village" class="name-cell">{{ row.village }}</div>
-              <div class="sub-cell">{{ row.district }}</div>
-            </template>
-          </el-table-column>
+      <el-table-column label="片区" min-width="98">
+        <template #default="{ row }"><span class="cell-main">{{ row.district || '未分片区' }}</span></template>
+      </el-table-column>
           <el-table-column label="面积（亩）" width="77" align="right">
             <template #default="{ row }"><span class="num ledger-number">{{ row.area === null ? '—' : row.area.toFixed(3) }}</span></template>
           </el-table-column>
