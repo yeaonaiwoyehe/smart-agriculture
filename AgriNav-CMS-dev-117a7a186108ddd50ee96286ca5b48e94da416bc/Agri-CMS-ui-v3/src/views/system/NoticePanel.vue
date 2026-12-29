@@ -1,8 +1,5 @@
 <template>
   <div class="notice-panel">
-      <el-alert class="mb-2" type="info" :closable="false" show-icon title="通知公告"
-        description="数据来源：GET /system/notice/list（权限 system:notice:list，后端分页）。支持新增、编辑、删除；正文以纯文本展示，不注入 HTML。" />
-
     <div class="filter-bar">
       <el-input v-model="filters.noticeTitle" placeholder="公告标题" clearable style="width: 200px"
         :prefix-icon="Search" @keyup.enter="apply" />

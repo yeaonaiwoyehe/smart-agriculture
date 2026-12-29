@@ -26,9 +26,6 @@
     </el-alert>
     <el-alert v-else-if="canLoadReport && report.source === 'demo'" title="当前显示演示数据" type="info" :closable="false" show-icon class="mt-3" />
     <el-alert v-else-if="canLoadReport && report.scope && !report.hasData" title="所选区间暂无可见作业、派单或结算记录" type="info" :closable="false" show-icon class="mt-3" />
-    <template v-if="canLoadReport">
-      <el-alert v-for="warning in report.warnings" :key="warning" :title="warning" type="warning" :closable="false" show-icon class="mt-3" />
-    </template>
 
     <div class="grid cols-6" v-if="canLoadReport">
       <StatCard label="累计作业面积" :value="kpi.totalArea == null ? '—' : num(kpi.totalArea)" unit="亩" icon="MapLocation" foot="核算后有效面积" />

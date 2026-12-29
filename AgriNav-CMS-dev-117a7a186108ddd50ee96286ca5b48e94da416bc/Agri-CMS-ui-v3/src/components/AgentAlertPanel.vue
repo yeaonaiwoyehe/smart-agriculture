@@ -1,5 +1,5 @@
 <template>
-  <PanelCard class="mt-3" title="异常工单（只读）" sub="GET /agent/alert/list · 管理员看全部，其他账号仅本人上报">
+  <PanelCard class="mt-3" title="异常工单（只读）">
     <template #extra>
       <div class="alert-tools">
         <el-select v-model="status" size="small" style="width: 128px" @change="apply">
@@ -9,12 +9,6 @@
         <el-button size="small" :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
       </div>
     </template>
-
-    <div class="hint-line">
-      后端该接口未加 @PreAuthorize（登录即可访问），并以 userId=1 判定管理员，CMS 菜单权限无法限制其可见范围。
-      本面板只读：不提供「处理」与「异常研判」入口——处理是写操作（PUT /agent/alert/{id}/handle，仅 role=admin），
-      研判接口（GET /agent/alert/insight）内部会先执行派单超时标记并写库。
-    </div>
 
     <el-alert v-if="error" class="mt-2" :type="error.kind === 'forbidden' ? 'warning' : 'error'"
       :closable="false" show-icon :title="error.message">

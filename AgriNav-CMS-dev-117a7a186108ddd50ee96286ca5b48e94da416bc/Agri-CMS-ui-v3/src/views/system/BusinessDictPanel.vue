@@ -1,10 +1,7 @@
 <template>
   <div class="dict-panel">
-    <el-alert class="mb-2" type="info" :closable="false" show-icon title="业务字典 · 属于 field 模块"
-      description="本页签维护作物（/crop/getCrop）与作业项（/fieldWork/list）两类业务字典，与「系统字典」页签的 /system/dict/type、/system/dict/data 不是同一数据源，两者互不替代。支持新增、编辑、删除。" />
-
     <!-- ==================== 作物字典 ==================== -->
-    <PanelCard title="作物字典" sub="GET /crop/getCrop · POST /crop/addCrop · POST /crop/updateCrop · DELETE /crop/deleteCrop">
+    <PanelCard title="作物字典">
       <template #extra>
         <el-button type="primary" plain size="small" :icon="Plus" @click="openCropCreate">新增作物</el-button>
         <el-button size="small" :icon="Refresh" :loading="crop.loading" @click="loadCrops">刷新</el-button>
@@ -26,13 +23,10 @@
         </el-table>
         <el-empty v-else-if="!crop.loading" description="暂无作物，点击「新增作物」添加" />
       </div>
-      <p class="dict-hint">
-        删除为逻辑删除（is_deleted = true）：作物不再出现在作物字典与任务创建下拉中，同时停用该作物在 crop_work 的作业项关联；已删除作物不占用名称。
-      </p>
     </PanelCard>
 
     <!-- ==================== 作业项字典 ==================== -->
-    <PanelCard class="mt-3" title="作业项字典" sub="GET /fieldWork/list · POST /fieldWork/addWork · POST /fieldWork/updateWork · DELETE /fieldWork/deleteWork">
+    <PanelCard class="mt-3" title="作业项字典">
       <template #extra>
         <el-button type="primary" plain size="small" :icon="Plus" @click="openWorkCreate">新增作业项</el-button>
         <el-button size="small" :icon="Refresh" :loading="work.loading" @click="loadWorks">刷新</el-button>
@@ -54,10 +48,6 @@
         </el-table>
         <el-empty v-else-if="!work.loading" description="暂无作业项，点击「新增作业项」添加" />
       </div>
-      <p class="dict-hint">
-        新增作业项会自动关联当前全部可用作物，任务创建时即可选择；编辑仅修改名称，不影响已有作物关联；删除为逻辑删除并停用 crop_work 关联。
-        派单/监控使用的作业类型清单来自独立接口 /fieldWork/listUnique（work_type 表），本页不修改。
-      </p>
     </PanelCard>
 
     <!-- 作物新增/编辑 -->

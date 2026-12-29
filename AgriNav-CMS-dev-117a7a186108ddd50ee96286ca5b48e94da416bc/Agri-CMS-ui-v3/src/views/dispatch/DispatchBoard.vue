@@ -400,11 +400,6 @@
 
     <!-- 派单 -->
     <el-dialog v-model="assignVisible" :title="assignMode === 'batch' ? '批量派单' : '新建派单'" width="560px" :close-on-click-modal="false">
-      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px">
-        <template #title>
-          候选人员可能包含非机手账号，请核实身份后再派单。
-        </template>
-      </el-alert>
       <el-form label-width="92px">
         <el-form-item v-if="assignMode === 'single'" label="作业需求" required>
           <el-select v-model="assignForm.farmWorkId" filterable placeholder="选择待派作业需求" no-data-text="暂无可派作业（已认领/已派单/进行中的任务不会出现在这里）" style="width: 100%">

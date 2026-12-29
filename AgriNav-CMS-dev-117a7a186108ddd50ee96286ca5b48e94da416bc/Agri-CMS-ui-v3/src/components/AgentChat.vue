@@ -12,11 +12,6 @@
               <div class="hello-cap-desc">{{ c.desc }}</div>
             </div>
           </div>
-          <div class="hello-note">
-            <el-icon :size="13"><Lock /></el-icon>
-            <span v-if="llmEnabled">回答由后端 /llm/route 生成；接口不可用时降级为本地规则并明确标注</span>
-            <span v-else>当前未开启真实模型接入，回答来自本地规则引擎，非模型输出</span>
-          </div>
         </div>
       </div>
 

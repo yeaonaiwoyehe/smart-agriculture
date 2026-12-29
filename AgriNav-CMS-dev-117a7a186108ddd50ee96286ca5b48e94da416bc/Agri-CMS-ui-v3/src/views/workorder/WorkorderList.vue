@@ -244,7 +244,6 @@
                       <span v-if="!anomalyRuleList.length" class="hint">后端未下发规则阈值</span>
                     </div>
                   </div>
-                  <div v-for="(w, i) in anomalyData.warnings" :key="i" class="hint">· {{ w }}</div>
                 </template>
                 <div v-else class="empty">尚未识别，点击「开始识别」按后端规则校验本单有效轨迹</div>
               </el-tab-pane>
@@ -252,7 +251,6 @@
               <el-tab-pane label="轨迹修正" name="correction">
                 <div class="acct-actions" style="margin-bottom: 8px">
                   <el-button size="small" :loading="corrLoading" @click="retryCorrectionStatus">{{ corrData ? '刷新修正状态' : '查询修正状态' }}</el-button>
-                  <span class="hint">GET /trajectory/playback/corrections · 只读，不修改任何归档数据</span>
                 </div>
                 <el-alert v-if="corrError" :type="corrError.kind === 'forbidden' ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 8px"
                   :title="corrError.kind === 'forbidden' ? '无权限：轨迹点级修正查询需 agri:reviewRequest:review 权限' : corrError.message" />
@@ -278,14 +276,12 @@
                     <el-table-column label="经度(原始)" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.longitude ?? '—' }}</span></template></el-table-column>
                     <el-table-column label="纬度(原始)" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.latitude ?? '—' }}</span></template></el-table-column>
                   </el-table>
-                  <div v-else class="empty">{{ corrShowAllPoints ? '后端未返回归档轨迹点' : '该作业单归档点当前均无修正记录（可切换查看全部原始点）' }}</div>
-                  <div class="hint" style="font-size: 11px; margin-top: 4px">表中坐标/时间为后端原值、仅作展示；点级修正提交只取 archivePoints[].point 原对象，不使用地图展示点。</div>
+                  <div v-else class="empty">{{ corrShowAllPoints ? '暂无归档轨迹点' : '该作业单归档点当前均无修正记录（可切换查看全部原始点）' }}</div>
                 </template>
-                <div v-else class="empty">尚未查询。修正状态由后端按归档轨迹实时计算，点击上方按钮读取。</div>
+                <div v-else class="empty">尚未查询。点击上方按钮读取修正状态。</div>
 
                 <div class="acct-actions" style="margin: 12px 0 8px">
                   <el-button size="small" :loading="corrHistoryLoading" :disabled="!detail?.id" @click="retryCorrectionHistory(true)">{{ corrHistory.length ? '刷新修正日志' : '查询修正日志' }}</el-button>
-                  <span class="hint">GET /history · 后端游标分页（每页最多 100 条）<template v-if="corrHistoryLoaded"> · 已加载 {{ corrHistory.length }} 条 · {{ corrHistoryComplete ? '完整历史' : '分页未完成，仍有更早记录' }}</template></span>
                 </div>
                 <el-alert v-if="corrHistoryError" :type="corrHistoryError.kind === 'forbidden' ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 8px"
                   :title="corrHistoryError.kind === 'forbidden' ? '无权限：修正日志查询需 agri:reviewRequest:review 权限' : corrHistoryError.message" />
@@ -297,9 +293,9 @@
                   <el-table-column label="操作人ID" width="76"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.actorId || '—' }}</span></template></el-table-column>
                   <el-table-column label="点位时间" width="130"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.pointTime || '—' }}</span></template></el-table-column>
                 </el-table>
-                <div v-if="corrHistoryLoaded && !corrHistory.length && !corrHistoryError" class="empty">后端暂无该作业单的修正日志（日志表未初始化时会在此提示错误）</div>
+                <div v-if="corrHistoryLoaded && !corrHistory.length && !corrHistoryError" class="empty">暂无修正日志</div>
                 <div v-if="corrHistoryNextBefore" class="acct-actions" style="margin-top: 6px">
-                  <el-button size="small" :loading="corrHistoryLoading" @click="retryCorrectionHistory(false)">加载更早记录（游标 {{ corrHistoryNextBefore }}）</el-button>
+                  <el-button size="small" :loading="corrHistoryLoading" @click="retryCorrectionHistory(false)">加载更早记录</el-button>
                 </div>
               </el-tab-pane>
 
@@ -374,18 +370,6 @@
             标记(MARK) / 剔除(EXCLUDE) / 恢复(RESTORE)，不会改写已归档面积或面积核算结果。<br />
             面积异议请通过「驳回复核」退回片区重新核算。本弹窗仅准备点级修正的数据结构与交互，
             <b>本轮不接入提交，任何按钮都不会发送写请求</b>。
-          </div>
-        </template>
-      </el-alert>
-      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px" title="权限与业务锁单（以后端为准）">
-        <template #default>
-          <div style="font-size: 12px; line-height: 1.7">
-            · 权限：后端类级 @PreAuthorize('agri:reviewRequest:review') 强制校验；前端禁用/展示仅为交互保护，
-            <b>不作为安全判断依据，不绕过后端</b>。<br />
-            · 业务锁单：现有 reviewLocked（复核单非待初核）保护保留；但后端源码目前仅排除 status=2 逻辑删除，
-            <b>终审 / 结算后是否允许修正尚未由后端确认</b>，接入提交前必须确认。<br />
-            · 点位来源：仅用 GET /trajectory/playback/corrections 返回的 archiveSegments 原始归档点，
-            <b>不使用地图展示点 / 抽稀点 / 格式化坐标</b>。
           </div>
         </template>
       </el-alert>

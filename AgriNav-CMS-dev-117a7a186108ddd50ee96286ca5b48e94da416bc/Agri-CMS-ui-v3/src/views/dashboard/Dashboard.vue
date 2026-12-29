@@ -42,9 +42,6 @@
 
     <!-- S15.4 队长工作台：全部数据来自后端已按片区过滤的真实接口，逐模块错误隔离 -->
     <template v-if="tlUser">
-      <el-alert class="mt-3" type="info" :closable="false" show-icon
-        title="片区生产工作台"
-        :description="`当前展示所属片区（${districtScope}）的真实业务数据；统计范围由后端按当前账号片区过滤，全局指标与实时位置暂不可用。`" />
       <div class="grid stat-grid mt-3">
         <StatCard label="本片区地块" :value="leaderLandCount" unit="块" icon="MapLocation"
           :foot="leaderFoot('lands')" />
@@ -230,15 +227,7 @@ function leaderFoot(key) {
     report: leaderData.value?.report?.error
   }
   if (errors[key]) return '接口不可用'
-  const notes = {
-    lands: '后端按片区 deptId 过滤',
-    machines: '后端按片区成员过滤',
-    tasks: '后端按片区成员过滤',
-    dispatch: '本片区机手派单统计',
-    review: '后端按片区手机号过滤',
-    report: '后端按片区手机号过滤'
-  }
-  return notes[key] || ''
+  return ''
 }
 
 const lands = computed(() => data.value?.lands?.list || [])
@@ -341,7 +330,7 @@ const mapSub = computed(() => {
   const total = data.value?.lands?.total
   const totalText = (total === null || total === undefined) ? '未知' : String(total)
   // S14.53C-6B：team_leader 农机按角色门禁不加载，副标题只声明地块范围，避免“0 台”误导
-  if (tlUser.value) return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块（片区数据范围，农机暂不展示）`
+  if (tlUser.value) return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块`
   return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机`
 })
 

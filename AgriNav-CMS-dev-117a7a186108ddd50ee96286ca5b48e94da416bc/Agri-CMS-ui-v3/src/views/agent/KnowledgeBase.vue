@@ -64,17 +64,13 @@
         <div class="panel-head">
           <div>
             <div class="panel-title"><span class="dot" />知识检索与问答</div>
-            <div class="panel-sub">检索：GET /knowledge/search · 回答：GET /knowledge/ask</div>
           </div>
         </div>
         <div class="kb-test-body">
           <el-input v-model="query" type="textarea" :rows="3" placeholder="例如：质量不达标如何扣减？" />
           <div class="kb-actions">
             <el-button type="primary" size="small" :loading="searching" @click="doSearch">检索切片</el-button>
-            <el-button size="small" disabled title="权限、计费和限流契约尚未确认">生成回答（暂不可用）</el-button>
-          </div>
-          <div class="hint" style="font-size: 10.5px; margin-top: 6px">
-            命中切片由后端返回；后端不提供相似度分数，本页不展示评分。「生成回答」的权限、计费与限流契约尚未确认，当前不发起模型请求。
+            <el-button size="small" disabled>生成回答（暂不可用）</el-button>
           </div>
 
           <div v-if="hits.length" class="kb-hits">
@@ -97,9 +93,7 @@
 
     <PanelCard
       title="常见问题标准话术"
-      :sub="faqError
-        ? 'GET /knowledge/faq/list 加载失败'
-        : `共 ${faqs.length} 条 · 来源 GET /knowledge/faq/list · 后端最多返回 500 条 · 只读`"
+      :sub="faqError ? '加载失败' : `共 ${faqs.length} 条`"
       flush
       class="mt-3"
     >
@@ -148,9 +142,7 @@
 
     <PanelCard
       title="自学习管理（RAG 闭环）"
-      :sub="learningError
-        ? 'GET /learning/list 加载失败'
-        : `共 ${learning.length} 条 · GET /learning/list 全量非分页 · 按提问频次排序 · 学习处理统计（非问答正确率）`"
+      :sub="learningError ? '加载失败' : `共 ${learning.length} 条`"
       flush
       class="mt-3"
     >
@@ -212,9 +204,6 @@
           style="margin: 0 0 10px"
           @close="reviewNotice = null"
         />
-        <el-alert type="info" :closable="false" show-icon
-          title="自学习审核通过的知识写入知识切片索引（上方「知识切片」区可见），不进入「常见问题标准话术」（静态话术库）。两条链路独立，本页分开展示。"
-          style="margin: 0 0 10px" />
         <el-table
           v-if="!learningError"
           :data="displayedLearning"

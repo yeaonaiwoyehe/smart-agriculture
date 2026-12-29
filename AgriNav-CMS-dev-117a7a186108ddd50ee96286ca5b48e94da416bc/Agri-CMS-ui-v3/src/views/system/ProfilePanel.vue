@@ -1,8 +1,5 @@
 <template>
   <div class="profile-panel">
-      <el-alert class="mb-2" type="info" :closable="false" show-icon title="个人资料"
-        description="数据来源：GET /system/user/profile（仅要求登录，userId 取自当前登录态）。支持编辑昵称、手机号、邮箱、性别与修改密码；账号、部门与角色由管理员在用户管理中维护。" />
-
     <div v-if="error" class="state-block">
       <el-alert :type="alertType(error)" :closable="false" show-icon :title="error.message" />
       <el-button v-if="error.kind !== 'forbidden'" size="small" @click="load">重新加载</el-button>
@@ -74,7 +71,6 @@
             </el-radio-group>
           </el-form-item>
         </el-form>
-        <p class="fallback-tip">保存调用 PUT /system/user/profile；昵称、邮箱、手机号、性别会同步到当前登录态。</p>
         <template #footer>
           <el-button @click="editDialog.visible = false">取消</el-button>
           <el-button type="primary" :loading="editDialog.saving" @click="submitEdit">保存</el-button>
@@ -121,7 +117,7 @@ const profile = reactive({
 
 const displayName = computed(() => profile.nickName || store.nickName || store.userName || '—')
 const cardTitle = computed(() => (loading.value ? '个人资料 · 加载中' : '个人资料'))
-const cardSub = computed(() => (error.value ? '接口异常，仅展示本地登录态字段' : '来源 GET /system/user/profile'))
+const cardSub = computed(() => (error.value ? '接口异常，仅展示本地登录态字段' : ''))
 
 function alertType(value) {
   return value?.kind === 'forbidden' ? 'warning' : 'error'

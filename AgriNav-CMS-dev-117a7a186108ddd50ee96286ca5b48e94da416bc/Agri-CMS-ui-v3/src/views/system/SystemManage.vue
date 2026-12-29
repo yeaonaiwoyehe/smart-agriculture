@@ -125,10 +125,6 @@
                 <span v-else>后端未返回已分配岗位</span>
               </el-descriptions-item>
             </el-descriptions>
-            <p class="drawer-tip">
-              角色/岗位取自 GET /system/user/{userId} 的 roleIds/postIds 与同响应中的角色、岗位列表精确匹配；
-              本页不推断关联关系，也不展示 password、delFlag 等内部字段。
-            </p>
           </div>
         </el-drawer>
 
@@ -180,9 +176,6 @@
                 </el-radio-group>
               </el-form-item>
             </el-form>
-            <p class="drawer-tip">
-              {{ userEdit.mode === 'create' ? '新增调用 POST /system/user；初始密码仅在此设置，保存后可在列表使用「重置密码」。' : '保存调用 PUT /system/user；后端会按 roleIds 重建角色关联，因此角色为必填项；密码请在列表使用「重置密码」。' }}
-            </p>
           </div>
           <template #footer>
             <el-button @click="userEdit.visible = false">取消</el-button>
@@ -272,11 +265,6 @@
               </el-descriptions-item>
               <el-descriptions-item label="备注">{{ roleDetail.data.remark || '—' }}</el-descriptions-item>
             </el-descriptions>
-            <p class="drawer-tip">
-              菜单授权明细以「查看权限」矩阵为准（来源 /system/menu/roleMenuTreeselect）。
-              /system/role/{roleId} 的 menuIds、deptIds 在本环境恒为空，不作为授权数量展示；
-              超级管理员（admin）不受菜单限制。
-            </p>
 
             <div class="drawer-sub-title">已分配用户（{{ roleDetail.users.total ?? 0 }}）</div>
             <div v-if="roleDetail.users.error" class="state-block">
@@ -520,7 +508,7 @@
                 <div class="card stat"><div class="stat-label">越权告警数</div><div class="stat-value">{{ numText(state.audit.snapshot.summary?.violationCount) }}</div></div>
               </div>
 
-              <PanelCard class="mt-3" title="用户权限分配" sub="只读 · 来自 /permission/audit" flush>
+              <PanelCard class="mt-3" title="用户权限分配" flush>
                 <el-table v-if="state.audit.snapshot.userPermissions.length" :data="state.audit.snapshot.userPermissions" size="small" style="width: 100%">
                   <el-table-column prop="userName" label="用户账号" min-width="110" />
                   <el-table-column prop="nickName" label="昵称" min-width="100" />
@@ -539,7 +527,7 @@
                 <el-empty v-else description="暂无数据" />
               </PanelCard>
 
-              <PanelCard class="mt-3" title="角色概况" sub="只读 · 角色与实际用户数" flush>
+              <PanelCard class="mt-3" title="角色概况" flush>
                 <el-table v-if="state.audit.snapshot.roles.length" :data="state.audit.snapshot.roles" size="small" style="width: 100%">
                   <el-table-column prop="roleName" label="角色名称" min-width="140" />
                   <el-table-column prop="roleKey" label="权限字符" min-width="140">
@@ -553,7 +541,7 @@
                 <el-empty v-else description="暂无数据" />
               </PanelCard>
 
-              <PanelCard class="mt-3" title="越权告警" sub="只读 · 来自智能体审计记录中的权限拒绝" flush>
+              <PanelCard class="mt-3" title="越权告警" flush>
                 <el-table v-if="state.audit.snapshot.violations.length" :data="state.audit.snapshot.violations" size="small" style="width: 100%">
                   <el-table-column label="时间" min-width="140">
                     <template #default="{ row }"><span class="mono">{{ row.createTime || '—' }}</span></template>
@@ -597,7 +585,6 @@
         <div class="detail-row"><span class="detail-label">耗时</span><span class="mono">{{ msText(operDetail.costTime) }}</span></div>
         <div class="detail-row"><span class="detail-label">请求地址</span><span class="mono break">{{ operDetail.operUrl || '—' }}</span></div>
         <div class="detail-row"><span class="detail-label">错误信息</span><span class="break">{{ operDetail.errorMsg || '—' }}</span></div>
-        <div class="hint-line mt-3">请求参数可能含敏感信息，本页不展示 operParam。</div>
       </template>
       <el-empty v-else description="暂无数据" />
     </el-drawer>

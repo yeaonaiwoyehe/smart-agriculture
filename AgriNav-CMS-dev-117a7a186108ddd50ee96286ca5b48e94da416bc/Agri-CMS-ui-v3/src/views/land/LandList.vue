@@ -126,9 +126,6 @@
         :description="boundaryResult.inBounds === null
           ? '后端未返回是否可作业判定'
           : boundaryResult.inBounds ? '该点可用于作业核算' : '该点不在可作业范围内'" />
-      <p class="hint" style="font-size: 11.5px; margin: 8px 0 0">
-        只读接口 GET /landPlot/boundary/check，后端按当前账号校验地块归属，不写入任何核算结果。
-      </p>
       <template #footer>
         <el-button @click="boundaryVisible = false">关闭</el-button>
         <el-button type="primary" :loading="boundaryLoading" @click="submitBoundary">开始检查</el-button>
@@ -261,7 +258,6 @@
             <el-select v-model="landForm.deptId" placeholder="请选择所属片区" style="width: 100%" :loading="regionLoading">
               <el-option v-for="r in regions" :key="r.deptId" :label="r.deptName" :value="r.deptId" />
             </el-select>
-            <div class="hint" style="margin-top: 4px">片区由你直接选择，保存后即按该片区统计，并影响队长数据权限范围；也可在台账勾选后批量「调整片区」。</div>
           </div>
         </el-form-item>
         <el-form-item label="地块地址" required>
@@ -269,7 +265,7 @@
             <AddressCascade ref="addressCascadeRef" v-model="landForm.address" />
             <el-input v-model="landForm.villageName" maxlength="30" placeholder="村名，如：张家庄村" style="margin-top: 8px" />
             <div v-if="legacyAddress && !landForm.address" class="hint" style="margin-top: 4px">
-              历史地址：{{ legacyAddress }}（后端未保存行政区划编码，重新选择将覆盖原地址）
+              历史地址：{{ legacyAddress }}
             </div>
           </div>
         </el-form-item>
@@ -280,7 +276,6 @@
               <span class="hint">亩，必须大于 0</span>
               <el-button link type="primary" size="small" @click="calcAreaFromBoundary()">按边界算面积</el-button>
             </div>
-            <div class="hint" style="margin-top: 4px">用「地图描边」或粘贴有效边界 WKT 后，会自动按边界计算并回填亩数；如你有实测面积，也可以手动修正。</div>
           </div>
         </el-form-item>
         <el-collapse v-model="advancedOpen" class="land-advanced">
@@ -307,10 +302,6 @@
           </el-collapse-item>
         </el-collapse>
       </el-form>
-      <div class="hint-line">
-        <el-icon :size="13"><InfoFilled /></el-icon>
-        <span>带 * 为必填；边界/中心点等高级信息在折叠区。日常/演示建议直接点「Excel 导入（推荐）」。</span>
-      </div>
       <template #footer>
         <el-button @click="formVisible = false">取消</el-button>
         <el-button type="primary" :loading="formSaving" @click="submitLandForm">{{ formMode === 'create' ? '确认新增' : '保存修改' }}</el-button>
@@ -332,8 +323,6 @@
     <!-- 片区管理：统一为组织部门（田野通下二级部门），和地块/账号的片区数据权限同一口径 -->
     <el-drawer v-model="regionManagerVisible" title="片区管理" :size="860" destroy-on-close>
       <div class="region-toolbar">
-        <el-alert type="info" :closable="false" show-icon
-          title="片区统一为组织部门中的片区（田野通下的二级部门），与地块归属、账号所属片区及队长数据权限共用同一套数据。" />
         <el-button type="primary" :icon="Plus" @click="openRegionForm()">新增片区</el-button>
       </div>
       <el-table :data="regions" v-loading="regionLoading" size="small" style="width: 100%">
@@ -366,10 +355,6 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="hint-line" style="margin-top: 12px">
-        <el-icon :size="13"><InfoFilled /></el-icon>
-        <span>删除片区前，需先把该片区下的地块（在地块台账勾选后「调整片区」）和账号（在权限与审计中调整所属部门）转移到其他片区。</span>
-      </div>
     </el-drawer>
 
     <el-dialog v-model="regionFormVisible" :title="regionForm.deptId ? '编辑片区' : '新增片区'" width="460px" destroy-on-close>
