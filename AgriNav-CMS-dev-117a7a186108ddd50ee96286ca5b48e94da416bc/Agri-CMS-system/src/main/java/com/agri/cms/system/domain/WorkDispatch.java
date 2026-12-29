@@ -39,6 +39,8 @@ public class WorkDispatch {
 
     private String farmWorkName;
 
+    /** 19 位雪花 ID 必须按字符串下发，否则前端 JS 转 Number 会丢精度导致查不到地块 */
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long plotId;
 
     private String workType;

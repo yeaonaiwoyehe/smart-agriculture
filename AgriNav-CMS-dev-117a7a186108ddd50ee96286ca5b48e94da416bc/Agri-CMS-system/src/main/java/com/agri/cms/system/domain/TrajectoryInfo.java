@@ -2,6 +2,8 @@ package com.agri.cms.system.domain;
 
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import jakarta.validation.constraints.NotBlank;
 
 import java.math.BigDecimal;
@@ -25,6 +27,7 @@ public class TrajectoryInfo {
     private LocalDateTime startTime;
     private LocalDateTime endTime;
     private String trajectoryImg;
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long plotId;
     /** 关联的农活任务 ID：开工时按工单号或机手认领记录绑定，完工时据此把任务置为已完成 */
     private String farmWorkId;

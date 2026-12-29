@@ -1,6 +1,8 @@
 package com.agri.cms.system.domain.vo;
 
 import java.time.LocalDateTime;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 
 /**
  * 实时作业监控行：一台正在作业的终端（机手）+ 该作业单当前最新的暂存点。
@@ -13,6 +15,7 @@ public class LiveMonitorRow {
     private String phoneNumber;
     private String operatorName;
     private String workType;
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long plotId;
     private String plotName;
     private Integer width;

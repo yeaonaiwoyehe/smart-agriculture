@@ -94,8 +94,8 @@ async function fillTaskPrice() {
     const tasks = await fetchTaskList()
     const plotId = order.value.plotId
     const hit =
-      tasks.find((t) => t.plot?.plotId === plotId && t.workTypeName === order.value!.workTypeName) ||
-      tasks.find((t) => t.plot?.plotId === plotId)
+      tasks.find((t) => String(t.plot?.plotId) === String(plotId) && t.workTypeName === order.value!.workTypeName) ||
+      tasks.find((t) => String(t.plot?.plotId) === String(plotId))
     taskPrice.value = hit?.unitPrice || 0
   } catch {
     // 价格只是展示，取不到保持 —
@@ -104,7 +104,7 @@ async function fillTaskPrice() {
 
 const currentPlot = computed<Plot | null>(() => {
   if (!order.value) return null
-  return plots.value.find((p) => p.plotId === order.value!.plotId) || null
+  return plots.value.find((p) => String(p.plotId) === String(order.value!.plotId)) || null
 })
 
 const elapsedSeconds = computed(() => {
@@ -155,7 +155,7 @@ watch(liveOrderId, async (id, _, onCleanup) => {
   // 无终端模式下需要地块边界生成作业路径，先确保地块已加载（列表首页可能没有这一条）
   if (!currentPlot.value && order.value) {
     if (!plots.value.length) plots.value = await fetchPlots().catch(() => [])
-    if (!plots.value.some((p) => p.plotId === order.value!.plotId)) {
+    if (!plots.value.some((p) => String(p.plotId) === String(order.value!.plotId))) {
       const hit = await fetchPlotById(order.value.plotId).catch(() => null)
       if (hit) plots.value.push(hit)
     }
@@ -214,7 +214,7 @@ async function load() {
     if (!plots.value.length) plots.value = await fetchPlots()
     await store.refresh()
     // 当前作业的地块可能不在列表首页（前 50 条），按 ID 单独补拉
-    if (order.value && !plots.value.some((p) => p.plotId === order.value!.plotId)) {
+    if (order.value && !plots.value.some((p) => String(p.plotId) === String(order.value!.plotId))) {
       const hit = await fetchPlotById(order.value.plotId).catch(() => null)
       if (hit) plots.value.push(hit)
     }

@@ -1,6 +1,8 @@
 package com.agri.cms.system.domain.vo;
 
 import com.agri.cms.system.domain.TrajectoryExclude;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import jakarta.validation.constraints.NotNull;
 
 import java.math.BigDecimal;
@@ -37,8 +39,9 @@ public class Trajectory {
      */
     private int width;
     /**
-     * 地块id
+     * 地块id（19 位雪花 ID 按字符串下发，避免前端精度丢失）
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private long plotId;
     /**
      * 点集
