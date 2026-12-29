@@ -506,7 +506,7 @@ import {
   revokeTask, updateTask
 } from '@/services/api'
 import { useUserStore } from '@/stores/user'
-import { hasAnyRole, isAdminUser, isSuperAdmin, isFinance } from '@/stores/permission'
+import { hasAnyRole, isAdminUser, isSuperAdmin, isFinance, isTeamLeader } from '@/stores/permission'
 // S14.59B：作业需求写操作按后端权限标识门禁（与 FarmWorkController 的 @ss.hasPermi 对应）
 import { checkPermi } from '@/utils/permission'
 import { listCrops } from '@/api/crop'
