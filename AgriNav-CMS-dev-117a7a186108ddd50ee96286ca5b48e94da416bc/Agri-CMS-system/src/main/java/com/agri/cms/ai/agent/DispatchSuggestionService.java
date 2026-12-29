@@ -3,6 +3,7 @@ package com.agri.cms.ai.agent;
 import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.system.domain.AgriculturalMachinery;
 import com.agri.cms.system.domain.AgriculturalMachineryLocation;
+import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.ai.agent.mapper.AgentTaskClaimMapper;
 import com.agri.cms.system.domain.FarmWork;
 import com.agri.cms.system.domain.FarmWorkLandPlot;
@@ -141,6 +142,12 @@ public class DispatchSuggestionService {
                 plotId = rel.getLandPlotId();
                 LandPlot plot = landPlotMapper.selectById(plotId);
                 if (plot != null) {
+                    // 片区意识：队长只能派本片区地块上的任务（管理员可见全部）
+                    LoginScope pendingScope = LoginScope.current();
+                    if (pendingScope.isTeamLeader() && plot.getDeptId() != null
+                            && !plot.getDeptId().equals(pendingScope.getDeptId())) {
+                        continue;
+                    }
                     plotName = plot.getLandName();
                     if (plot.getCenterPoint() != null) {
                         lng = plot.getCenterPoint().getX();
@@ -185,6 +192,12 @@ public class DispatchSuggestionService {
         for (SysUser user : users) {
             // 只保留机手角色：之前把管理员/队长/财务一并列进候选人，能把活派给非机手账号
             if (!isOperator(user.getUserId())) {
+                continue;
+            }
+            // 片区意识：队长只看到本片区机手（管理员可见全部）
+            LoginScope candidateScope = LoginScope.current();
+            if (candidateScope.isTeamLeader() && user.getDeptId() != null
+                    && !user.getDeptId().equals(candidateScope.getDeptId())) {
                 continue;
             }
             List<WorkDispatch> history = dispatchMapper.selectList(

@@ -71,6 +71,16 @@ public class AgriculturalMachineryDTO {
      * 省市前缀
      */
     private String addressPrefix;
+    /** 所属片区（sys_dept.dept_id）：一个片区的机手只能使用同一片区的农机 */
+    private Long deptId;
+
+    public Long getDeptId() {
+        return deptId;
+    }
+
+    public void setDeptId(Long deptId) {
+        this.deptId = deptId;
+    }
     /** 适用作业类型（work 表 ID 多选）：派单时按任务类型筛选可用农机 */
     private List<Long> workTypeIds;
 
@@ -333,6 +343,7 @@ public class AgriculturalMachineryDTO {
                     .map(String::valueOf)
                     .collect(java.util.stream.Collectors.joining(",")));
         }
+        agriculturalMachinery.setDeptId(this.getDeptId());
         return agriculturalMachinery;
     }
 
@@ -362,6 +373,7 @@ public class AgriculturalMachineryDTO {
                     .map(String::valueOf)
                     .collect(java.util.stream.Collectors.joining(",")));
         }
+        agriculturalMachinery.setDeptId(this.getDeptId());
         return agriculturalMachinery;
     }
 

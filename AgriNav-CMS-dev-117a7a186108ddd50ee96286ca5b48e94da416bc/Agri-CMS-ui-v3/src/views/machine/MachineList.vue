@@ -43,6 +43,11 @@
             <el-option v-for="t in machineTypes" :key="t.id" :label="t.name" :value="t.id" />
           </el-select>
         </el-form-item>
+        <el-form-item label="所属片区" required>
+          <el-select v-model="machineForm.deptId" filterable placeholder="选择所属片区" style="width: 100%">
+            <el-option v-for="d in deptOptions" :key="d.id" :label="d.label" :value="d.id" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="适用作业类型">
           <el-select v-model="machineForm.workTypeIds" multiple filterable placeholder="这台车能干的活（可多选）" style="width: 100%">
             <el-option v-for="w in workTypeOptions" :key="w.id" :label="w.name" :value="String(w.id)" />
@@ -112,6 +117,15 @@
           <el-table :data="pagedMachines" size="small" row-key="id" style="width: 100%" @row-click="openDetail">
             <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
             <el-table-column prop="type" label="类型" width="112" show-overflow-tooltip />
+            <el-table-column label="片区" width="96" show-overflow-tooltip>
+              <template #default="{ row }"><span>{{ row.deptName || '—' }}</span></template>
+            </el-table-column>
+            <el-table-column label="机手" width="104" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="row.operatorName">{{ row.operatorName }}</span>
+                <span v-else class="hint" style="font-size: 11px">—</span>
+              </template>
+            </el-table-column>
             <el-table-column label="适用作业" min-width="120" show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="workTypeLabel(row)" style="font-size: 11px">{{ workTypeLabel(row) }}</span>
@@ -299,7 +313,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Picture, Plus, Refresh, Setting } from '@element-plus/icons-vue'
-import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, listWorkTypes, createMachine, updateMachine, takeDownMachine, relistMachine, removeMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
+import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, listWorkTypes, listSysUserDeptTree, createMachine, updateMachine, takeDownMachine, relistMachine, removeMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
 import { listCrops } from '@/api/crop'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
@@ -415,8 +429,27 @@ const existingImages = ref([])
 const editingId = ref('')
 const machineForm = reactive({
   name: '', typeId: null, cropId: [], location: [], havingGrainCarrier: false,
-  phoneNumber: '', endTime: '', workTypeIds: []
+  phoneNumber: '', endTime: '', workTypeIds: [], deptId: ''
 })
+// 片区选项（田野通下的二级部门；管理员新增农机时选择所属片区）
+const deptOptions = ref([])
+let deptOptionsLoaded = false
+async function loadDeptOptions() {
+  if (deptOptionsLoaded) return
+  try {
+    const tree = await listSysUserDeptTree()
+    const flat = []
+    const walk = (list) => (list || []).forEach((n) => {
+      if (n.children && n.children.length) walk(n.children)
+      else flat.push({ id: String(n.id), label: n.label })
+    })
+    walk(tree)
+    deptOptions.value = flat
+    deptOptionsLoaded = true
+  } catch (e) {
+    deptOptions.value = []
+  }
+}
 // 适用作业类型候选（后端 work 表 4001-4006）
 const workTypeOptions = ref([])
 // 适用作业类型显示：优先用后端回传名称，否则按候选字典把 ID 映射成名称
@@ -439,7 +472,7 @@ async function loadWorkTypeOptions() {
 function resetMachineForm() {
   Object.assign(machineForm, {
     name: '', typeId: null, cropId: [], location: [], havingGrainCarrier: false,
-    phoneNumber: '', endTime: '', workTypeIds: []
+    phoneNumber: '', endTime: '', workTypeIds: [], deptId: ''
   })
   formImages.value = []
   imageNames.value = ''
@@ -604,6 +637,7 @@ function openCreate() {
   if (!crops.value.length) loadCrops()
   if (!machineTypes.value.length) loadTypes()
   loadWorkTypeOptions()
+  loadDeptOptions()
 }
 function openEdit(row) {
   if (!canWriteMachines.value) return ElMessage.warning('当前角色只能查看农机，不能编辑')
@@ -614,6 +648,7 @@ function openEdit(row) {
   if (!crops.value.length) loadCrops()
   if (!machineTypes.value.length) loadTypes()
   loadWorkTypeOptions()
+  loadDeptOptions()
   const raw = row?.raw || row || {}
   existingImages.value = Array.isArray(raw.image) ? raw.image.filter(Boolean) : []
   const toLocal = (v) => (typeof v === 'string' && v.includes('T') ? v.replace('T', ' ').slice(0, 19) : (v || ''))
@@ -625,7 +660,8 @@ function openEdit(row) {
     havingGrainCarrier: raw.havingGrainCarrier === true || raw.havingGrainCarrier === 1,
     phoneNumber: raw.phoneNumber || '',
     endTime: toLocal(raw.endTime),
-    workTypeIds: String(raw.workTypeIds || '').split(',').map((s) => s.trim()).filter(Boolean)
+    workTypeIds: String(raw.workTypeIds || '').split(',').map((s) => s.trim()).filter(Boolean),
+    deptId: raw.deptId != null && raw.deptId !== '' ? String(raw.deptId) : ''
   })
 }
 function onPickImages(e) {
@@ -661,7 +697,8 @@ async function submitMachineForm() {
     phoneNumber: machineForm.phoneNumber.trim(),
     endTime: machineForm.endTime,
     // 适用作业类型：work 表 ID 多选
-    workTypeIds: machineForm.workTypeIds.map((v) => Number(v))
+    workTypeIds: machineForm.workTypeIds.map((v) => Number(v)),
+    deptId: machineForm.deptId ? Number(machineForm.deptId) : null
   }
   if (formMode.value === 'edit') {
     dto.id = editingId.value

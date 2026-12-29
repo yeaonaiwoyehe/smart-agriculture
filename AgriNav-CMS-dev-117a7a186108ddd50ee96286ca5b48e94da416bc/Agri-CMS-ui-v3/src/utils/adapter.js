@@ -260,6 +260,10 @@ export function machineFromBackend(row = {}, index = 0) {
     // 适用作业类型（work 表 ID，逗号分隔）与作业量统计：后端有值才展示，缺省为 null/空，不造假
     workTypeIds: row.workTypeIds || '',
     workTypeNames: row.workTypeNames || '',
+    // 农机所属片区 / 机手（后端按联系方式匹配机手账号）
+    deptId: row.deptId != null ? String(row.deptId) : '',
+    deptName: row.deptName || '',
+    operatorName: row.operatorName || '',
     workStatus: row.workStatus || '',
     todayArea: row.todayArea ?? null,
     efficiency: row.efficiency ?? null,

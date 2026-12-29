@@ -417,7 +417,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="机手" required>
-          <el-select v-model="assignForm.assigneeId" filterable placeholder="选择机手" style="width: 100%">
+          <el-select v-model="assignForm.assigneeId" filterable placeholder="选择机手" style="width: 100%" @change="onAssigneeChange">
             <el-option v-for="o in operatorCandidates" :key="o.userId" :label="candidateLabel(o)" :value="o.userId" />
           </el-select>
         </el-form-item>
@@ -1248,10 +1248,15 @@ const assignForm = reactive({ farmWorkId: '', farmWorkIds: [], assigneeId: '', m
 const machineOptions = ref([])
 async function loadMachineOptions() {
   try {
-    machineOptions.value = await listDispatchMachineOptions()
+    machineOptions.value = await listDispatchMachineOptions(assignForm.assigneeId || undefined)
   } catch (e) {
     machineOptions.value = []
   }
+}
+// 片区规则：换了机手，只能选该机手所在片区的农机，旧选择作废
+function onAssigneeChange() {
+  assignForm.machineId = ''
+  loadMachineOptions()
 }
 function machineOptionLabel(m) {
   if (!m) return ''

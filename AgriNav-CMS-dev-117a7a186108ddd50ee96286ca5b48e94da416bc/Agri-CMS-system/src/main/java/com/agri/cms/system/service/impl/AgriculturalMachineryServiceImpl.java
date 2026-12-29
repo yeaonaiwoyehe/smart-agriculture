@@ -67,6 +67,10 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
     private TrajectoryInfoService trajectoryInfoService;
     @Autowired
     private IFieldWorkService fieldWorkService;
+    @Autowired
+    private com.agri.cms.system.mapper.SysDeptMapper sysDeptMapper;
+    @Autowired
+    private com.agri.cms.system.mapper.SysUserMapper sysUserMapper;
     private static final Logger log = LoggerFactory.getLogger(AgriculturalMachineryServiceImpl.class);
     private final int DELETE = 2;
     private static final String BUCKET_NAME = "agricultural-machinery";
@@ -79,6 +83,10 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
         List<AgriculturalMachineryImage> agriculturalMachineryImage = agriculturalMachineryDTO.toAgriculturalMachineryImage(uuid);
         List<AgriculturalMachineryLocation> agriculturalMachineryLocation = agriculturalMachineryDTO.toAgriculturalMachineryLocation(uuid);
         AgriculturalMachinery agriculturalMachinery = agriculturalMachineryDTO.toAgriculturalMachinery(uuid);
+        // 片区：未显式指定时默认归到当前账号所属片区（管理员可在表单选择）
+        if (agriculturalMachinery.getDeptId() == null) {
+            agriculturalMachinery.setDeptId(LoginScope.current().getDeptId());
+        }
         //设置状态
         agriculturalMachinery.setStatus(Constants.AVAILABLE);
         //设置创建人
@@ -326,12 +334,12 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
             return;
         }
         if (scope.isTeamLeader()) {
+            // 按农机所属片区过滤（一个片区的机手只能使用同一片区的农机）；
+            // 历史上未回填 dept_id 的旧数据再用「创建人在本片区」兜底
             List<String> userIds = dataScopeService.listUserIdsByDept(scope.getDeptId());
-            if (userIds.isEmpty()) {
-                wrapper.eq(AgriculturalMachinery::getCreateBy, "-1");
-            } else {
-                wrapper.in(AgriculturalMachinery::getCreateBy, userIds);
-            }
+            wrapper.and(w -> w.eq(AgriculturalMachinery::getDeptId, scope.getDeptId())
+                    .or(o -> o.isNull(AgriculturalMachinery::getDeptId).in(AgriculturalMachinery::getCreateBy,
+                            userIds.isEmpty() ? List.of("-1") : userIds)));
             return;
         }
         wrapper.eq(AgriculturalMachinery::getCreateBy, userId);
@@ -350,8 +358,11 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
             return;
         }
         if (scope.isTeamLeader()) {
+            if (scope.getDeptId() != null && scope.getDeptId().equals(target.getDeptId())) {
+                return;
+            }
             List<String> userIds = dataScopeService.listUserIdsByDept(scope.getDeptId());
-            if (userIds.contains(target.getCreateBy())) {
+            if (target.getDeptId() == null && userIds.contains(target.getCreateBy())) {
                 return;
             }
             throw new ServiceException("无权操作其他片区的农机", 403);
@@ -532,6 +543,26 @@ public class AgriculturalMachineryServiceImpl implements AgriculturalMachinerySe
 
         AgriculturalMachineryVO vo = new AgriculturalMachineryVO();
         BeanUtils.copyProperties(machinery, vo);
+        // 片区名称 + 机手（按联系方式匹配机手账号）
+        if (machinery.getDeptId() != null) {
+            try {
+                var dept = sysDeptMapper.selectDeptById(machinery.getDeptId());
+                if (dept != null) {
+                    vo.setDeptName(dept.getDeptName());
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        if (machinery.getPhoneNumber() != null && !machinery.getPhoneNumber().isBlank()) {
+            try {
+                var operator = sysUserMapper.selectUserByPhoneNumber(machinery.getPhoneNumber());
+                if (operator != null) {
+                    vo.setOperatorName(operator.getNickName() != null && !operator.getNickName().isBlank()
+                            ? operator.getNickName() : operator.getUserName());
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
         //根据用户id查找用户名
         String userName = userService.selectUserById(Long.parseLong(machinery.getCreateBy())).getUserName();
         vo.setCreateBy(userName);

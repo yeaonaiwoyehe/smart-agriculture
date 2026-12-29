@@ -267,6 +267,12 @@ public class DispatchService {
         }
           // 指定农机：同一机手可能有多台车，必须落到具体设备，结算/统计才有依据
           AgriculturalMachinery machine = requireUsableMachine(machineId, skipMachineOccupancyCheck);
+          // 片区规则：机手只能使用其所在片区的农机（管理员可以看全部，但选择时同样受此约束）
+          if (machine.getDeptId() != null && assignee.getDeptId() != null
+                  && !machine.getDeptId().equals(assignee.getDeptId())) {
+              throw new ServiceException("农机「" + machine.getName() + "」属于其他片区，"
+                      + "机手「" + assignee.getNickName() + "」只能使用本片区农机");
+          }
           dispatch.setMachineId(machine.getId());
           dispatch.setMachineName(machine.getName());
           dispatchMapper.insert(dispatch);
@@ -316,13 +322,26 @@ public class DispatchService {
       /**
        * 派单可选农机：仅上架农机，并标记当前是否被未结束派单占用（前端禁用占用项）。
        */
-      public List<Map<String, Object>> machineOptions() {
+      public List<Map<String, Object>> machineOptions(Long assigneeId) {
           // 先刷新超时：避免超期派单继续把农机标成“占用”
           markTimeout();
-          List<AgriculturalMachinery> machines = machineInfoService.list(
-                  new LambdaQueryWrapper<AgriculturalMachinery>()
-                          .eq(AgriculturalMachinery::getStatus, 0)
-                          .orderByAsc(AgriculturalMachinery::getName));
+          // 片区规则：指定了机手时，只能选该机手所在片区的农机
+          Long assigneeDeptId = null;
+          if (assigneeId != null) {
+              SysUser assignee = sysUserMapper.selectUserById(assigneeId);
+              if (assignee != null) {
+                  assigneeDeptId = assignee.getDeptId();
+              }
+          }
+          LambdaQueryWrapper<AgriculturalMachinery> wrapper = new LambdaQueryWrapper<AgriculturalMachinery>()
+                  .eq(AgriculturalMachinery::getStatus, 0);
+          if (assigneeDeptId != null) {
+              wrapper.eq(AgriculturalMachinery::getDeptId, assigneeDeptId);
+          } else if (LoginScope.current().isTeamLeader()) {
+              wrapper.eq(AgriculturalMachinery::getDeptId, LoginScope.current().getDeptId());
+          }
+          wrapper.orderByAsc(AgriculturalMachinery::getName);
+          List<AgriculturalMachinery> machines = machineInfoService.list(wrapper);
           List<WorkDispatch> open = dispatchMapper.selectList(new LambdaQueryWrapper<WorkDispatch>()
                   .in(WorkDispatch::getStatus, OPEN_STATUSES)
                   .and(w -> w.isNull(WorkDispatch::getDeadline).or().gt(WorkDispatch::getDeadline, LocalDateTime.now()))

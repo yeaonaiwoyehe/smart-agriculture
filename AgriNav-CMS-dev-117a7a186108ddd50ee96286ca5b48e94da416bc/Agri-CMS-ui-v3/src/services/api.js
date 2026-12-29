@@ -1127,9 +1127,10 @@ export async function getDispatchSuggestions() {
  * 派单可选农机：GET /dispatch/machine-options
  * 仅返回上架农机，并带 occupied/dispatchNo/assigneeNick；占用项前端禁用。
  */
-export async function listDispatchMachineOptions() {
+export async function listDispatchMachineOptions(assigneeId) {
   assertDispatchNotFinance('查询派单可选农机')
-  const data = unwrapData(await dispatchApi.getDispatchMachineOptions())
+  // 片区规则：传了机手就只返回该机手所在片区的农机
+  const data = unwrapData(await dispatchApi.getDispatchMachineOptions(assigneeId ? { assigneeId } : undefined))
   const rows = Array.isArray(data) ? data : (Array.isArray(data?.rows) ? data.rows : [])
   return rows.map((m) => ({
     id: toStringId(m.id),
