@@ -12,6 +12,7 @@ export const menuGroups = [
     items: [
       { key: 'lands', title: '地块管理', path: '/lands', icon: 'MapLocation' },
       { key: 'machines', title: '农机与农机手', path: '/machines', icon: 'Van' },
+      { key: 'operators', title: '机手管理', path: '/operators', icon: 'User' },
       { key: 'farmwork', title: '农田作业管理', path: '/farmwork', icon: 'Document' },
       { key: 'dispatch', title: '作业调度管理', path: '/dispatch', icon: 'Promotion' },
       { key: 'monitor', title: '实时作业监控', path: '/monitor', icon: 'Aim' },
@@ -80,6 +81,12 @@ export const businessRoutes = [
     name: 'machines',
     component: () => import('@/views/machine/MachineList.vue'),
     meta: { title: '农机与农机手', code: 'MP-02', group: '业务管理', menuKey: 'machines' }
+  },
+  {
+    path: 'operators',
+    name: 'operators',
+    component: () => import('@/views/operator/OperatorList.vue'),
+    meta: { title: '机手管理', code: 'MP-02', group: '业务管理', menuKey: 'operators' }
   },
   {
     path: 'farmwork',

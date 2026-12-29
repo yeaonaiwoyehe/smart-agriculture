@@ -120,12 +120,6 @@
             <el-table-column label="片区" width="96" show-overflow-tooltip>
               <template #default="{ row }"><span>{{ row.deptName || '—' }}</span></template>
             </el-table-column>
-            <el-table-column label="机手" width="104" show-overflow-tooltip>
-              <template #default="{ row }">
-                <span v-if="row.operatorName">{{ row.operatorName }}</span>
-                <span v-else class="hint" style="font-size: 11px">—</span>
-              </template>
-            </el-table-column>
             <el-table-column label="适用作业" min-width="120" show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="workTypeLabel(row)" style="font-size: 11px">{{ workTypeLabel(row) }}</span>
