@@ -195,7 +195,6 @@
         />
       </div>
       <template #footer>
-        <el-button @click="defaultsTarget = detail">作业配置</el-button>
         <el-button @click="adjustBoundary()">边界微调</el-button>
         <el-button @click="splitCurrent">拆分地块</el-button>
         <el-button type="primary" @click="mergeCurrent">合并地块</el-button>

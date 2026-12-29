@@ -1,35 +1,14 @@
 <template>
   <el-dialog
-    :model-value="true" :title="version ? '边界版本对比' : '边界微调'" width="min(760px, 94vw)" append-to-body
+    :model-value="true" :title="version ? '边界版本对比' : '边界微调'" width="min(820px, 94vw)" append-to-body
     :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving"
     @close="emit('close')"
   >
     <div v-loading="loading" class="boundary-editor">
       <template v-if="source">
         <p v-if="version"><strong>{{ source.name || land.name }} · 版本 {{ version.id }}</strong>。灰色虚线为当前边界，绿色为选中的历史边界。</p>
-        <p v-else><strong>{{ source.name || land.name }}</strong> · 拖动顶点调整边界，点边上的「＋」新增顶点。</p>
-        <svg
-          ref="canvas" viewBox="0 0 700 400" class="boundary-map" aria-label="地块边界顶点编辑"
-          @pointermove="moveVertex" @pointerup="stopDrag" @pointercancel="stopDrag" @lostpointercapture="stopDrag"
-        >
-          <path :d="outline([vertices, ...holes])" fill="#cfe8d9" stroke="#287453" stroke-width="2" fill-rule="evenodd" />
-          <path :d="outline(source.geometry.coordinates)" fill="none" stroke="#6e887c" stroke-dasharray="6 4" />
-          <g
-            v-for="(mid, i) in version ? [] : midpoints" :key="'edge-' + i" :transform="`translate(${mid.join(' ')})`"
-            :aria-label="`在边 ${i + 1} 新增顶点`" role="button" tabindex="0" class="edge-handle"
-            @click="insertVertex(i)" @keydown.enter.prevent="insertVertex(i)" @keydown.space.prevent="insertVertex(i)"
-          >
-            <circle r="10" fill="white" stroke="#287453" />
-            <path d="M -4 0 H 4 M 0 -4 V 4" fill="none" stroke="#287453" stroke-width="1.5" />
-          </g>
-          <circle
-            v-for="(point, i) in version ? [] : drawing" :key="'vertex-' + i" class="vertex-handle"
-            :cx="point[0]" :cy="point[1]" :r="i === selected ? 8 : 6"
-            :fill="i === selected ? '#126542' : '#30875e'" stroke="white" stroke-width="2"
-            :aria-label="`顶点 ${i + 1}`" role="button" tabindex="0"
-            @pointerdown.prevent="startDrag($event, i)" @keydown.enter.prevent="selected = i"
-          />
-        </svg>
+        <p v-else><strong>{{ source.name || land.name }}</strong> · 在真实地图上拖动顶点调整边界，点边界线可在该处新增顶点。</p>
+        <div ref="mapEl" class="boundary-map" aria-label="地块边界顶点编辑"></div>
         <div v-if="!version" class="editor-actions">
           <span v-if="selected !== null">已选顶点 {{ selected + 1 }}</span>
           <span v-else>{{ vertices.length }} 个顶点</span>
@@ -55,13 +34,15 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { getLandBoundary, previewLandBoundary, saveLandBoundary } from '@/services/api'
+import { loadAMap } from '@/utils/amap'
+import { wgs84ToGcj02, gcj02ToWgs84 } from '@/utils/mapCoordinates'
 
 const props = defineProps({
   land: { type: Object, required: true },
   version: { type: Object, default: null }
 })
 const emit = defineEmits(['close', 'saved'])
-const canvas = ref(null)
+const mapEl = ref(null)
 const source = ref(null)
 const vertices = ref([])
 const selected = ref(null)
@@ -70,7 +51,13 @@ const loading = ref(true)
 const previewing = ref(false)
 const saving = ref(false)
 const error = ref('')
-let pointerId = null
+
+let AMap = null
+let map = null
+let outlinePoly = null
+let versionPoly = null
+let markers = []
+let dragging = null
 
 const draftGeometry = computed(() => props.version?.geometry ?? source.value?.geometry)
 const holes = computed(() => draftGeometry.value?.coordinates.slice(1) || [])
@@ -81,70 +68,89 @@ const changed = computed(() => {
     !== JSON.stringify([original.value, ...source.value.geometry.coordinates.slice(1)])
 })
 const busy = computed(() => loading.value || previewing.value || saving.value)
-const layout = computed(() => {
-  let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity
-  for (const [lng, lat] of [...original.value, ...(props.version?.geometry.coordinates[0] || [])]) {
-    west = Math.min(west, lng)
-    east = Math.max(east, lng)
-    south = Math.min(south, lat)
-    north = Math.max(north, lat)
-  }
-  const lng = (west + east) / 2
-  const lat = (south + north) / 2
-  const ratio = Math.max(Math.cos(lat * Math.PI / 180), 0.000001)
-  const scale = Math.min(510 / Math.max((east - west) * ratio, 1e-12), 275 / Math.max(north - south, 1e-12))
-  return { lng, lat, ratio, scale }
-})
 
-function project([lng, lat]) {
-  const view = layout.value
-  return [350 + (lng - view.lng) * view.scale * view.ratio, 200 - (lat - view.lat) * view.scale]
-}
-
-function outline(rings) {
-  return rings.map(ring => ring.map((point, i) => `${i ? 'L' : 'M'}${project(point).join(',')}`).join(' ') + ' Z').join(' ')
-}
-
-const drawing = computed(() => vertices.value.map(project))
-const midpoints = computed(() => drawing.value.map(([x, y], i, points) => {
-  const [nextX, nextY] = points[(i + 1) % points.length]
-  return [(x + nextX) / 2, (y + nextY) / 2]
-}))
+const toGcj = (ring) => ring.map((p) => wgs84ToGcj02(p))
 
 function invalidatePreview() {
   preview.value = null
   error.value = ''
 }
 
-function startDrag(event, index) {
-  if (busy.value || pointerId !== null || event.button !== 0) return
-  selected.value = index
-  pointerId = event.pointerId
-  canvas.value.setPointerCapture(pointerId)
+function refreshOverlay() {
+  if (!map || !AMap || !outlinePoly) return
+  outlinePoly.setPath(toGcj([...vertices.value, vertices.value[0] || []]))
+  markers.forEach((m, i) => {
+    if (markers[i] && vertices.value[i]) {
+      const [lng, lat] = wgs84ToGcj02(vertices.value[i])
+      m.setPosition([lng, lat])
+      m.setContent(markerHtml(i, i === selected.value))
+    }
+  })
 }
 
-function moveVertex(event) {
-  if (pointerId !== event.pointerId || busy.value) return
-  const matrix = canvas.value.getScreenCTM()
-  if (!matrix) return
-  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
-  const { lng, lat, ratio, scale } = layout.value
-  vertices.value[selected.value] = [lng + (Math.min(692, Math.max(8, point.x)) - 350) / (scale * ratio),
-    lat - (Math.min(392, Math.max(8, point.y)) - 200) / scale]
+function markerHtml(index, active) {
+  return `<div data-index="${index}" style="width:${active ? 18 : 14}px;height:${active ? 18 : 14}px;border-radius:50%;background:${active ? '#126542' : '#30875e'};border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35);cursor:grab"></div>`
+}
+
+function buildMarkers() {
+  markers.forEach((m) => map?.remove(m))
+  markers = []
+  if (!map || !AMap || props.version) return
+  vertices.value.forEach((p, i) => {
+    const [lng, lat] = wgs84ToGcj02(p)
+    const marker = new AMap.Marker({
+      position: [lng, lat],
+      anchor: 'center',
+      draggable: true,
+      content: markerHtml(i, i === selected.value),
+      extData: { index: i }
+    })
+    marker.on('mousedown', () => { selected.value = i; dragging = i; refreshMarkerStates() })
+    marker.on('dragstart', () => { dragging = i; selected.value = i })
+    marker.on('dragend', () => {
+      const pos = marker.getPosition()
+      if (pos) vertices.value[i] = gcj02ToWgs84([pos.getLng(), pos.getLat()])
+      dragging = null
+      invalidatePreview()
+      refreshOverlay()
+    })
+    map.add(marker)
+    markers.push(marker)
+  })
+}
+
+function refreshMarkerStates() {
+  markers.forEach((m, i) => m.setContent(markerHtml(i, i === selected.value)))
+}
+
+function insertAtClick(lnglat) {
+  if (busy.value || props.version) return
+  const wgs = gcj02ToWgs84([lnglat.getLng(), lnglat.getLat()])
+  // 插到最近的一条边上
+  let bestEdge = -1
+  let bestDist = Infinity
+  for (let i = 0; i < vertices.value.length; i += 1) {
+    const a = vertices.value[i]
+    const b = vertices.value[(i + 1) % vertices.value.length]
+    const d = distToSegment(wgs, a, b)
+    if (d < bestDist) { bestDist = d; bestEdge = i }
+  }
+  if (bestEdge < 0) return
+  vertices.value.splice(bestEdge + 1, 0, wgs)
+  selected.value = bestEdge + 1
   invalidatePreview()
+  buildMarkers()
+  refreshOverlay()
 }
 
-function stopDrag(event) {
-  if (event.pointerId === pointerId) pointerId = null
-}
-
-function insertVertex(index) {
-  if (busy.value || pointerId !== null) return
-  const [lng, lat] = vertices.value[index]
-  const [nextLng, nextLat] = vertices.value[(index + 1) % vertices.value.length]
-  vertices.value.splice(index + 1, 0, [(lng + nextLng) / 2, (lat + nextLat) / 2])
-  selected.value = index + 1
-  invalidatePreview()
+function distToSegment(p, a, b) {
+  const px = p[0], py = p[1], ax = a[0], ay = a[1], bx = b[0], by = b[1]
+  const dx = bx - ax, dy = by - ay
+  const len2 = dx * dx + dy * dy
+  if (!len2) return Math.hypot(px - ax, py - ay)
+  let t = ((px - ax) * dx + (py - ay) * dy) / len2
+  t = Math.max(0, Math.min(1, t))
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 }
 
 function removeVertex() {
@@ -152,12 +158,16 @@ function removeVertex() {
   vertices.value.splice(selected.value, 1)
   selected.value = null
   invalidatePreview()
+  buildMarkers()
+  refreshOverlay()
 }
 
 function reset() {
-  vertices.value = draftGeometry.value.coordinates[0].slice(0, -1).map(point => [...point])
+  vertices.value = draftGeometry.value.coordinates[0].slice(0, -1).map((point) => [...point])
   selected.value = null
   invalidatePreview()
+  buildMarkers()
+  refreshOverlay()
 }
 
 function payload() {
@@ -173,7 +183,39 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+  if (source.value) await initMap()
 })
+
+async function initMap() {
+  try {
+    AMap = await loadAMap(['AMap.Polygon', 'AMap.Polyline'])
+  } catch (e) {
+    error.value = '高德地图加载失败：' + (e?.message || '未知错误')
+    return
+  }
+  const ring = draftGeometry.value?.coordinates?.[0]
+  if (!ring?.length || !mapEl.value) return
+  map = new AMap.Map(mapEl.value, { viewMode: '2D', zoom: 16, center: wgs84ToGcj02(ring[0]) })
+  if (props.version) {
+    // 版本对比：当前边界（灰虚线）+ 历史边界（绿）
+    const p1 = new AMap.Polygon({ path: toGcj(source.value.geometry.coordinates[0]), strokeColor: '#6e887c', strokeWeight: 2, strokeStyle: 'dashed', fillOpacity: 0 })
+    const p2 = new AMap.Polygon({ path: toGcj(props.version.geometry.coordinates[0]), strokeColor: '#287453', strokeWeight: 2, fillColor: '#cfe8d9', fillOpacity: 0.45 })
+    map.add([p1, p2])
+    map.setFitView([p1, p2])
+    return
+  }
+  outlinePoly = new AMap.Polygon({
+    path: toGcj([...vertices.value, vertices.value[0]]),
+    strokeColor: '#287453',
+    strokeWeight: 2,
+    fillColor: '#cfe8d9',
+    fillOpacity: 0.45
+  })
+  outlinePoly.on('click', (event) => { if (event?.lnglat) insertAtClick(event.lnglat) })
+  map.add(outlinePoly)
+  map.setFitView([outlinePoly])
+  buildMarkers()
+}
 
 async function loadPreview() {
   if (!changed.value || busy.value) return
@@ -205,9 +247,7 @@ async function save() {
 <style scoped>
 .boundary-editor { display: grid; gap: 12px; min-height: 90px; }
 .boundary-editor p { margin: 0; }
-.boundary-map { display: block; width: 100%; touch-action: none; background: #f2f7f4; border: 1px solid #cedfd4; border-radius: 10px; }
+.boundary-map { width: 100%; height: 400px; border-radius: 10px; background: #f2f7f4; border: 1px solid #cedfd4; }
 .editor-actions, .area-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
-.edge-handle { cursor: copy; }
-.vertex-handle { cursor: grab; }
 .area-preview strong { color: #126542; }
 </style>

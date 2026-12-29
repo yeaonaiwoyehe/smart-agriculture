@@ -89,7 +89,9 @@ const toLngLat = (p) => {
   if (!p) return null
   const [lng, lat] = (Array.isArray(p) ? p : [p.longitude, p.latitude]).map(Number)
   if (!Number.isFinite(lng) || !Number.isFinite(lat) || Math.abs(lng) > 180 || Math.abs(lat) > 90) return null
-  return props.fitTrack ? wgs84ToGcj02([lng, lat]) : [lng, lat]
+  // 平台存储（地块边界 / 轨迹 / 农机位置）统一是 WGS-84；高德底图是 GCJ-02。
+  // 以前只在 fitTrack 时换算，导致地块在地图上整体偏移约 500 米，这里统一换算。
+  return wgs84ToGcj02([lng, lat])
 }
 
 function draw() {
