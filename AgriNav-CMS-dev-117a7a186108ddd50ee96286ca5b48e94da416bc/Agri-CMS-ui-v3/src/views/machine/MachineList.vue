@@ -5,8 +5,8 @@
       desc="农机档案与类型管理"
     >
       <template #actions>
-        <el-button v-if="!roleLimited" :icon="Setting" @click="openTypeManager">类型管理</el-button>
-        <el-button v-if="!roleLimited" :icon="Plus" @click="openCreate">新增农机</el-button>
+        <el-button v-if="canWriteMachines" :icon="Setting" @click="openTypeManager">类型管理</el-button>
+        <el-button v-if="canWriteMachines" :icon="Plus" @click="openCreate">新增农机</el-button>
         <el-button :icon="Aim" @click="router.push('/monitor')">查看实时位置</el-button>
       </template>
     </PageHeader>
@@ -137,10 +137,10 @@
             <el-table-column label="操作" width="232" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
-                <el-button link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
-                <el-button v-if="row.available" link type="warning" size="small" @click.stop="takeDown(row)">下架</el-button>
-                <el-button v-else link type="success" size="small" @click.stop="relistRow(row)">上架</el-button>
-                <el-button link type="danger" size="small" @click.stop="removeMachineRow(row)">删除</el-button>
+                <el-button v-if="canWriteMachines" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
+                <el-button v-if="canWriteMachines && row.available" link type="warning" size="small" @click.stop="takeDown(row)">下架</el-button>
+                <el-button v-if="canWriteMachines && !row.available" link type="success" size="small" @click.stop="relistRow(row)">上架</el-button>
+                <el-button v-if="canWriteMachines" link type="danger" size="small" @click.stop="removeMachineRow(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -352,13 +352,15 @@ const resolvedAccounts = new Set()
  * convert_failed 为保留态（本页已无转换来源，正常不会出现，仅防御性展示）。 */
 
 const isAdmin = computed(() => isAdminUser())
-/* S14.53C-6C：三角色数据范围标志。
- * 后端 POST /agriculturalMachinery/list 鉴权被注释、Service 无 LoginScope 数据范围（全员全量），
- * 无法确认 team_leader 的片区归属——按规则不开放、不本地筛选伪造隔离；
- * finance 及未识别角色拒绝加载农机数据。仅 admin 保留原功能。 */
+/* 三角色数据范围标志。
+ * 后端 POST /agriculturalMachinery/list 已按 LoginScope 收窄：admin 全量、队长本片区机手、
+ * 其他角色本人；因此队长可以只读查看本片区农机，但写操作（新增/编辑/上下架/删除）
+ * 仍需要 home:agriculturalMachinery:* 权限（仅管理员拥有）。
+ * finance 及未识别角色仍拒绝加载，避免把全量数据当成本片区数据。 */
 const tlUser = computed(() => !isAdmin.value && isTeamLeader())
 const financeUser = computed(() => isFinance())
-const roleLimited = computed(() => !isAdmin.value)
+const roleLimited = computed(() => !isAdmin.value && !isTeamLeader())
+const canWriteMachines = computed(() => isAdmin.value)
 const machineTypes = ref([])
 const typeManagerRows = ref([])
 const typeManagerVisible = ref(false)
@@ -595,6 +597,7 @@ async function loadCrops() {
   }
 }
 function openCreate() {
+  if (!canWriteMachines.value) return ElMessage.warning('当前角色只能查看农机，不能新增')
   resetMachineForm()
   formMode.value = 'create'
   formVisible.value = true
@@ -603,6 +606,7 @@ function openCreate() {
   loadWorkTypeOptions()
 }
 function openEdit(row) {
+  if (!canWriteMachines.value) return ElMessage.warning('当前角色只能查看农机，不能编辑')
   resetMachineForm()
   formMode.value = 'edit'
   editingId.value = row?.id || ''
@@ -680,6 +684,7 @@ async function submitMachineForm() {
   }
 }
 async function takeDown(row) {
+  if (!canWriteMachines.value) return ElMessage.warning('当前角色只能查看农机，不能下架')
   try {
     await ElMessageBox.confirm(
       `确认下架农机「${row.name}」？后端单台下架接口会将档案置为下架状态，使其不再进入派单候选；不是按机手清退。`,
