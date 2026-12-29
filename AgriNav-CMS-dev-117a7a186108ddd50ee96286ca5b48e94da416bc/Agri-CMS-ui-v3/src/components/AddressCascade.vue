@@ -19,7 +19,7 @@
     </div>
     <div v-if="errorText" class="addr-error">{{ errorText }}</div>
     <div v-else class="addr-hint">
-        {{ composedText ? `已选地址：${composedText}` : '请依次选择省 / 市 / 区县（乡镇可选）；所属行政村在上方单独选择，地址不再选到村' }}
+        {{ composedText ? `已选地址：${composedText}` : '请依次选择省 / 市 / 区县，再填写村名' }}
     </div>
   </div>
 </template>
@@ -40,11 +40,11 @@ defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 
+  // 只到区县：乡镇/村不再作为下拉；村名由地块表单里的文本输入补全
   const LEVELS = [
     { key: 'province', parent: '', placeholder: '省' },
     { key: 'city', parent: 'province', placeholder: '市' },
-    { key: 'district', parent: 'city', placeholder: '区县' },
-    { key: 'village', parent: 'district', placeholder: '乡镇' }
+    { key: 'district', parent: 'city', placeholder: '区县' }
   ]
   
   const options = reactive({ province: [], city: [], district: [], village: [] })

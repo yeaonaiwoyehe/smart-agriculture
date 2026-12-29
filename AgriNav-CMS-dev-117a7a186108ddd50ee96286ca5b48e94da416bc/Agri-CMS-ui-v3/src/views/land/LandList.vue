@@ -325,20 +325,10 @@
             <div class="hint" style="margin-top: 4px">片区由你直接选择，保存后即按该片区统计，并影响队长数据权限范围；也可在台账勾选后批量「调整片区」。</div>
           </div>
         </el-form-item>
-        <el-form-item label="所属行政村" required>
-          <div style="width: 100%">
-            <div style="display: flex; gap: 8px; width: 100%">
-              <el-select v-model="landForm.villageCode" placeholder="请选择所属行政村" style="flex: 1" :loading="villageLoading">
-                <el-option v-for="v in villages" :key="v.code" :label="v.plotCount ? `${v.name}（${v.plotCount}块）` : v.name" :value="v.code" />
-              </el-select>
-              <el-button :loading="villageCreating" @click="promptAddVillage">新增行政村</el-button>
-            </div>
-            <div class="hint" style="margin-top: 4px">行政村用于台账按村筛选统计/管理归属（一个村可跨多个片区）；与下方地址的「省市区乡镇」分开维护，地址不再选到村；没有目标村时可点「新增行政村」。</div>
-          </div>
-        </el-form-item>
         <el-form-item label="地块地址" required>
           <div style="width: 100%">
             <AddressCascade ref="addressCascadeRef" v-model="landForm.address" />
+            <el-input v-model="landForm.villageName" maxlength="30" placeholder="村名，如：张家庄村" style="margin-top: 8px" />
             <div v-if="legacyAddress && !landForm.address" class="hint" style="margin-top: 4px">
               历史地址：{{ legacyAddress }}（后端未保存行政区划编码，重新选择将覆盖原地址）
             </div>
@@ -719,13 +709,13 @@ const addressCascadeRef = ref(null)
 const legacyAddress = ref('')
 const store = useUserStore()
   const landForm = reactive({
-    landName: '', landType: '', deptId: '', villageCode: '', address: '', landArea: null,
+    landName: '', landType: '', deptId: '', address: '', villageName: '', landArea: null,
     boundary: '', centerPoint: '', measurementMethod: '人工录入', ownerName: '', ownerPhone: ''
 })
 
 function resetLandForm() {
   Object.assign(landForm, {
-    landName: '', landType: '', deptId: '', villageCode: '', address: '', landArea: null,
+    landName: '', landType: '', deptId: '', address: '', villageName: '', landArea: null,
     boundary: '', centerPoint: '', measurementMethod: '人工录入', ownerName: '', ownerPhone: ''
   })
   advancedOpen.value = []
@@ -799,14 +789,11 @@ function resetLandForm() {
     const d = await getLand(row.id)
     const raw = d?.raw || {}
     const regionMatch = regions.value.find((r) => r.deptName === (row.district || d?.district || ''))
-    const villageMatch = villages.value.find((v) => v.name === (row.village || d?.village || ''))
     Object.assign(landForm, {
       landName: raw.landName || d?.name || '',
       landType: raw.landType || d?.landType || '',
       // 详情实体带 deptId；缺失时按台账行的片区名称匹配；都缺则留空让用户选择
       deptId: raw.deptId != null && raw.deptId !== '' ? String(raw.deptId) : (regionMatch?.deptId || ''),
-      // 行政村归属需按台账行/分组名称匹配村编码；缺失则留空让用户选择
-      villageCode: villageMatch?.code || '',
       address: '',
       landArea: d?.area ?? null,
       // 后端详情返回 WKT 原文，编辑时原样回填，避免重新构造几何
@@ -827,7 +814,6 @@ function validateLandForm() {
   if (!landForm.landName.trim()) return '请填写地块名称'
   if (!landForm.landType.trim()) return '请填写地块类型'
   if (!landForm.deptId) return '请选择所属片区'
-  if (!landForm.villageCode) return '请选择所属行政村'
   const cascadeAddress = landForm.address.trim()
   if (!cascadeAddress && !legacyAddress.value.trim()) return '请选择地块地址（至少选择省 / 市 / 区县）'
   if (cascadeAddress && (addressCascadeRef.value?.getDepth?.() || 0) < 3) return '地块地址至少需选择到区县一级'
@@ -853,8 +839,8 @@ function validateLandForm() {
     landName: landForm.landName.trim(),
     landType: landForm.landType.trim(),
     deptId: landForm.deptId,
-    villageCode: landForm.villageCode,
-    address: landForm.address.trim() || legacyAddress.value.trim(),
+    // 地址 = 省市区县 + 手填村名；旧数据没有新地址时回退历史地址
+    address: [landForm.address.trim(), landForm.villageName.trim()].filter(Boolean).join('') || legacyAddress.value.trim(),
     landArea: Number(landForm.landArea),
     boundary: landForm.boundary.trim(),
     centerPoint: landForm.centerPoint.trim(),
