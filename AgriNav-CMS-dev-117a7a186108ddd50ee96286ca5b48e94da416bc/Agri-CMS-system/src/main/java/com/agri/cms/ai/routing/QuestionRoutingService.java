@@ -68,6 +68,7 @@ public class QuestionRoutingService {
     private final UnfinishedWorksService unfinishedWorksService;
     private final AiFarmWorkCreateService aiFarmWorkCreateService;
     private final DispatchSuggestionService dispatchSuggestionService;
+    private final PlotLocationQuery plotLocationQuery;
     /** 按用户限制 AI 调用频率（默认 30 次/分钟），防止脚本刷模型额度；单机内存窗口即可满足当前部署 */
     private static final int AI_RATE_LIMIT_PER_MINUTE = 30;
     private final Map<Long, Deque<Long>> aiRateWindows = new ConcurrentHashMap<>();
@@ -85,6 +86,7 @@ public class QuestionRoutingService {
                                   UnfinishedWorksService unfinishedWorksService,
                                   AiFarmWorkCreateService aiFarmWorkCreateService,
                                   DispatchSuggestionService dispatchSuggestionService,
+                                  PlotLocationQuery plotLocationQuery,
                                   AiScopeGuard scopeGuard,
                                   ScopeClassifier scopeClassifier,
                                   PromptTemplateManager promptTemplateManager) {
@@ -98,6 +100,7 @@ public class QuestionRoutingService {
         this.unfinishedWorksService = unfinishedWorksService;
         this.aiFarmWorkCreateService = aiFarmWorkCreateService;
         this.dispatchSuggestionService = dispatchSuggestionService;
+        this.plotLocationQuery = plotLocationQuery;
         this.scopeGuard = scopeGuard;
         this.scopeClassifier = scopeClassifier;
         this.promptTemplateManager = promptTemplateManager;
@@ -246,6 +249,12 @@ public class QuestionRoutingService {
             RoutedAnswer staleCreate = answerStaleCreateDraft(message, history);
             if (staleCreate != null) {
                 return staleCreate;
+            }
+
+            // 地块可能用学校或村镇命名，先按业务数据匹配，再判断是否超出服务范围。
+            RoutedAnswer plotLocation = plotLocationQuery.answer(message);
+            if (plotLocation != null) {
+                return plotLocation;
             }
 
             // 管理端的数据/操作指令（查/增/删/改各类业务记录）先交给模型带工具处理，
