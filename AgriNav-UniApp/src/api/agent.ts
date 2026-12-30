@@ -71,12 +71,19 @@ const TOOL_LABELS: Record<string, string> = {
   check_out_of_bound: '越界检查',
   analyze_anomaly: '异常分析',
   get_dispatch_suggestion: '派单建议',
-  query_pricing_rule: '查询计价规则'
+  query_pricing_rule: '查询计价规则',
+  dispatch_work: '智能派单',
+  manage_records: '数据维护',
+  query_records: '查询业务数据',
+  query_operator_tasks: '查询机手任务',
+  query_unfinished_works: '查询未完成作业',
+  get_current_time: '获取当前时间'
 }
 
 function toolLabel(name?: string | null): string {
   if (!name) return ''
-  return TOOL_LABELS[name] || name
+  // 未登记的新工具不要直接露出英文工具名（如 query_xxx），用中文占位
+  return TOOL_LABELS[name] || '智能操作'
 }
 
 /** 统一换行；保留 Markdown 标记，交给页面渲染排版 */
