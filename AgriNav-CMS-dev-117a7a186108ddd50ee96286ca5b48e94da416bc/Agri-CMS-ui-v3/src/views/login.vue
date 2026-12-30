@@ -67,7 +67,7 @@
             <div class="code-row">
               <el-input
                 v-model="form.code"
-                placeholder="请输入图形验证码"
+                placeholder="图形验证码"
                 size="large"
                 maxlength="4"
               >
@@ -463,14 +463,16 @@ onMounted(() => {
   min-width: 0;
 }
 .captcha-img {
-  flex: 0 0 112px;
-  width: 112px;
+  flex: 0 0 auto;
+  width: min(138px, 40%);
+  min-width: 92px;
   height: 52px;
+  padding: 2px 4px;
   box-sizing: border-box;
   border-radius: 11px;
   border: 1px solid #dbe5df;
   background: #f5f8f6;
-  object-fit: cover;
+  object-fit: contain;
   cursor: pointer;
 }
 .captcha-placeholder {
@@ -635,8 +637,7 @@ onMounted(() => {
     line-height: 44px;
   }
   .captcha-img {
-    flex-basis: 100px;
-    width: 100px;
+    width: min(122px, 40%);
     height: 46px;
   }
   .login-btn {
@@ -696,10 +697,6 @@ onMounted(() => {
   .login-heading p {
     margin-top: 5px;
     font-size: 12.5px;
-  }
-  .captcha-img {
-    flex-basis: 92px;
-    width: 92px;
   }
   .login-form :deep(.el-form-item) {
     margin-bottom: 10px;
@@ -763,8 +760,7 @@ onMounted(() => {
   }
   .captcha-img {
     height: 42px;
-    flex-basis: 90px;
-    width: 90px;
+    width: min(112px, 40%);
   }
   .login-btn {
     height: 42px;
