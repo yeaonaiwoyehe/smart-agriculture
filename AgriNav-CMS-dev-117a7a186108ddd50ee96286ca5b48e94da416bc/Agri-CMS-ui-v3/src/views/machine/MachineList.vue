@@ -86,7 +86,7 @@
     </el-dialog>
 
     <!-- 单页农机档案：仅管理员可见；受限角色不加载任何农机数据 -->
-    <div class="mt-3" v-if="!roleLimited">
+    <div class="mt-3 machine-archive" v-if="!roleLimited">
         <div class="filter-bar">
           <el-input
             v-model="keyword"
@@ -110,25 +110,46 @@
         </div>
 
         <PanelCard title="农机档案" tight>
-          <el-table :data="pagedMachines" size="small" row-key="id" style="width: 100%">
-            <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
-            <el-table-column prop="type" label="类型" width="112" show-overflow-tooltip />
-            <el-table-column label="片区" width="96" show-overflow-tooltip>
-              <template #default="{ row }"><span>{{ row.deptName || '—' }}</span></template>
-            </el-table-column>
-            <el-table-column label="适用作业" width="96" show-overflow-tooltip>
+          <el-table :data="pagedMachines" row-key="id" class="machine-table" style="width: 100%">
+            <el-table-column label="名称" min-width="300">
               <template #default="{ row }">
-                <span v-if="workTypeLabel(row)" style="font-size: 11px">{{ workTypeLabel(row) }}</span>
-                <span v-else class="hint" style="font-size: 11px">未设置</span>
+                <div class="machine-name-cell">
+                  <el-image
+                    v-if="thumbSrc(row)"
+                    :src="thumbSrc(row)"
+                    fit="cover"
+                    class="machine-thumb"
+                  >
+                    <template #error>
+                      <div class="machine-thumb-fallback"><el-icon :size="24"><Van /></el-icon></div>
+                    </template>
+                  </el-image>
+                  <div v-else class="machine-thumb-fallback"><el-icon :size="24"><Van /></el-icon></div>
+                  <span class="machine-name" :title="row.name">{{ row.name }}</span>
+                </div>
               </template>
             </el-table-column>
-            <el-table-column label="地址" min-width="160" show-overflow-tooltip>
+            <el-table-column label="类型" width="158" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="machine-type-tag">{{ row.type || '农机' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="片区" width="100" show-overflow-tooltip>
+              <template #default="{ row }"><span>{{ row.deptName || '—' }}</span></template>
+            </el-table-column>
+            <el-table-column label="适用作业" min-width="130" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="workTypeLabel(row)">{{ workTypeLabel(row) }}</span>
+                <span v-else class="hint">未设置</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="地址" min-width="230" show-overflow-tooltip>
               <template #default="{ row }"><span>{{ row.address || '—' }}</span></template>
             </el-table-column>
-            <el-table-column label="上架状态" width="80">
+            <el-table-column label="上架状态" width="110">
               <template #default="{ row }"><StatusTag :status="row.available ? '已上架' : '已下架'" /></template>
             </el-table-column>
-            <el-table-column label="作业状态" width="92">
+            <el-table-column label="作业状态" width="110">
               <template #header>
                 <el-tooltip content="按派单关联：有进行中派单或进行中作业单=作业中；其余一律=闲置" placement="top">
                   <span>作业状态</span>
@@ -138,16 +159,17 @@
                 <StatusTag :status="row.workStatus || '闲置'" />
               </template>
             </el-table-column>
-            <el-table-column v-if="canWriteMachines" label="操作" width="156" fixed="right">
+            <el-table-column v-if="canWriteMachines" label="操作" width="200" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
-                <el-button v-if="row.available" link type="warning" size="small" @click="takeDown(row)">下架</el-button>
-                <el-button v-else link type="success" size="small" @click="relistRow(row)">上架</el-button>
-                <el-button link type="danger" size="small" @click="removeMachineRow(row)">删除</el-button>
+                <el-button link size="small" class="machine-op machine-op--edit" @click="openEdit(row)">编辑</el-button>
+                <el-button v-if="row.available" link size="small" class="machine-op machine-op--down" @click="takeDown(row)">下架</el-button>
+                <el-button v-else link size="small" class="machine-op machine-op--up" @click="relistRow(row)">上架</el-button>
+                <el-button link size="small" class="machine-op machine-op--delete" @click="removeMachineRow(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
           <el-pagination
+            class="machine-pager"
             v-model:current-page="page"
             :page-size="pageSize"
             :total="tableMachines.length"
@@ -230,7 +252,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Aim, Picture, Plus, Refresh, Setting } from '@element-plus/icons-vue'
+import { Aim, Picture, Plus, Refresh, Setting, Van } from '@element-plus/icons-vue'
 import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, listWorkTypes, listSysUserDeptTree, createMachine, updateMachine, takeDownMachine, relistMachine, removeMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
 import { listCrops } from '@/api/crop'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
@@ -687,6 +709,16 @@ async function removeMachineRow(row) {
 }
 const pagedMachines = computed(() => tableMachines.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 
+/**
+ * 农机档案缩略图：后端 /profile 图片地址在当前部署无法直接访问，
+ * 内置的 M001-M008 实拍图可稳定展示；其余记录优先用后端图片，失败时显示占位图标。
+ */
+function thumbSrc(row) {
+  const id = String(row?.id || '')
+  if (/^M00[1-8]$/.test(id)) return `/images/${id}_1.jpg`
+  return row?.image || ''
+}
+
 // 搜索、类型和上架状态筛选复用已加载的农机列表。
 async function loadBase() {
   // S14.53C-6C：team_leader（后端无片区范围，无法确认归属）与 finance/未识别角色
@@ -902,8 +934,129 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-:deep(.el-table .el-button.is-link) {
-  font-size: 11.5px;
+.machine-archive :deep(.panel-head) {
+  padding: 16px 20px 0;
+}
+.machine-archive :deep(.panel-title) {
+  gap: 9px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #213b30;
+}
+.machine-archive :deep(.panel-title .dot) {
+  width: 4px;
+  height: 20px;
+  border-radius: 2px;
+  background: #17a56a;
+}
+.machine-archive :deep(.panel-body.tight) {
+  padding: 12px 18px 16px;
+}
+.machine-table {
+  --el-table-header-bg-color: #eef6f1;
+  --el-table-row-hover-bg-color: #f6fbf8;
+  --el-table-border-color: #edf3ef;
+  font-size: 13.5px;
+}
+.machine-table :deep(th.el-table__cell) {
+  padding: 13px 0;
+  background: #eef6f1;
+  color: #405a4e;
+  font-size: 13.5px;
+  font-weight: 650;
+  border-bottom-color: #e7f0ea;
+}
+.machine-table :deep(td.el-table__cell) {
+  padding: 11px 0;
+  color: #40584d;
+  font-size: 13.5px;
+  border-bottom-color: #eef4f0;
+}
+.machine-table :deep(.el-table__inner-wrapper::before) {
+  display: none;
+}
+.machine-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.machine-thumb {
+  flex: none;
+  display: block;
+  width: 64px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #eaf4ee;
+}
+.machine-thumb-fallback {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #eaf4ee;
+  color: #2e6f59;
+}
+.machine-name {
+  min-width: 0;
+  overflow: hidden;
+  color: #1f392e;
+  font-size: 15px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.machine-type-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 14px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #eaf4ee;
+  color: #2f6b56;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.machine-table :deep(.tag) {
+  height: 27px;
+  padding: 0 10px;
+  gap: 6px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.machine-table :deep(.el-button.is-link.machine-op) {
+  height: auto;
   padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.machine-table :deep(.el-button.is-link.machine-op + .machine-op) {
+  margin-left: 10px;
+}
+.machine-table :deep(.el-button.is-link.machine-op--edit),
+.machine-table :deep(.el-button.is-link.machine-op--up) {
+  color: #146b45;
+}
+.machine-table :deep(.el-button.is-link.machine-op--down) {
+  color: #b8730a;
+}
+.machine-table :deep(.el-button.is-link.machine-op--delete) {
+  color: #c0392b;
+}
+.machine-pager {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.machine-pager :deep(.el-pagination) {
+  font-size: 13px;
 }
 </style>

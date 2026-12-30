@@ -2,7 +2,7 @@
   <aside class="sidebar" :class="{ 'is-collapsed': collapsed }">
     <div class="brand">
       <div class="brand-mark">
-        <el-icon :size="19"><Sunny /></el-icon>
+        <img class="brand-logo" :src="brandMark" alt="田野通" />
       </div>
       <div class="brand-text">
         <div class="brand-name">田野通</div>
@@ -58,6 +58,7 @@ import { storeToRefs } from 'pinia'
 import * as Icons from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 import { menuGroups } from '@/router'
+import brandMark from '@/assets/logo/brand-mark.png'
 
 const store = useAppStore()
 const route = useRoute()
@@ -137,6 +138,17 @@ watch(() => route.path, (path) => {
 </script>
 
 <style scoped>
+.brand-mark {
+  overflow: hidden;
+  background: transparent;
+  box-shadow: none;
+}
+.brand-logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
 /* 新增：分组折叠面板（沿用深绿色侧边栏风格） */
 .nav-section + .nav-section {
   margin-top: 2px;
