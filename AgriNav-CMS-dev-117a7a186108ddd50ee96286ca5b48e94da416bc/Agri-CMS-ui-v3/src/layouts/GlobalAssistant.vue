@@ -26,18 +26,15 @@
         <header class="ga-head" :class="{ 'ga-head-drag': !maximized }" @mousedown="startDrag">
           <div class="ga-head-icon">
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="4" y="7.5" width="16" height="11.5" rx="4" />
-              <circle cx="9.2" cy="13" r="1.3" fill="currentColor" stroke="none" />
-              <circle cx="14.8" cy="13" r="1.3" fill="currentColor" stroke="none" />
-              <path d="M12 3.2v4.3M8.8 19v2M15.2 19v2" />
+              <path d="M11 20C11 13 14 9 21 9c0 6-4 9-10 9M11 17C11 10 8 7 2 7c0 6 3 9 9 9" />
+              <path fill="currentColor" stroke="none" d="M15 0q.8 4.1 5 5-4.2.9-5 5-.8-4.1-5-5 4.2-.9 5-5" />
             </svg>
           </div>
           <div class="ga-head-text">
-            <div class="ga-title">农机智能助手</div>
-            <div class="ga-sub">AI Agent 智能服务</div>
+            <div class="ga-title"><span>田野通</span>农机智能助手</div>
           </div>
           <div class="ga-head-actions">
-            <el-popover placement="bottom-end" :width="320" trigger="click" @show="loadSessions(true)">
+            <el-popover v-if="!showRail" ref="historyPopover" placement="bottom-end" :width="300" trigger="click" @show="loadSessions(true)">
               <template #reference>
                 <button title="历史会话" aria-label="历史会话">
                   <el-icon :size="15"><Clock /></el-icon>
@@ -80,7 +77,7 @@
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <button title="新建对话" aria-label="新建对话" @click="newChat">
+            <button v-if="!showRail" title="新建对话" aria-label="新建对话" :disabled="chatRef?.loading" @click="newChat">
               <el-icon :size="15"><Plus /></el-icon>
             </button>
             <button
@@ -99,22 +96,18 @@
           </div>
         </header>
 
-        <div class="ga-context">
-          <span class="ga-page">
-            <el-icon :size="12"><Location /></el-icon>
-            当前页面 · {{ pageContext.title }}
-          </span>
-          <span class="ga-size-hint">{{ Math.round(displayW) }} × {{ Math.round(displayH) }} · 拖动标题栏可移动</span>
-        </div>
-
         <div class="ga-body">
           <!-- 左侧会话栏：窗口够宽（或放大）时出现，窄窗口用头部的历史按钮 -->
           <aside v-if="showRail" class="ga-rail">
-            <button class="ga-rail-new" @click="newChat">
-              <el-icon :size="14"><Plus /></el-icon>
-              新会话
+            <button class="ga-rail-new" :disabled="chatRef?.loading" @click="newChat">
+              <el-icon :size="16"><Plus /></el-icon>
+              新建对话
             </button>
-            <div class="ga-rail-title">历史会话</div>
+            <div class="ga-rail-title">历史会话
+              <button title="刷新历史会话" aria-label="刷新历史会话" :disabled="sessions.loading" @click="loadSessions(true)">
+                <el-icon :size="14" :class="{ 'is-loading': sessions.loading }"><Refresh /></el-icon>
+              </button>
+            </div>
             <div class="ga-rail-list">
               <div v-if="sessions.loading" class="ga-rail-empty">加载中…</div>
               <div v-else-if="sessions.error" class="ga-rail-empty">{{ sessions.error }}</div>
@@ -125,15 +118,15 @@
                   :key="s.id"
                   class="ga-rail-item"
                   :class="{ active: String(s.id) === String(activeSessionId) }"
-                  @click="openSession(s)"
                 >
-                  <div class="ga-rail-item-main">
-                    <div class="ga-rail-t">{{ s.title || '未命名会话' }}</div>
-                    <div class="ga-rail-m">
+                  <button class="ga-rail-item-main" :title="s.title" @click="openSession(s)">
+                    <el-icon :size="15"><ChatLineRound /></el-icon>
+                    <span class="ga-rail-t">{{ s.title || '未命名会话' }}</span>
+                    <span class="ga-rail-m">
                       {{ s.messageCount === null || s.messageCount === undefined ? '—' : s.messageCount }} 条 ·
                       {{ fmtTime(s.lastMessageTime || s.createTime) }}
-                    </div>
-                  </div>
+                    </span>
+                  </button>
                   <div class="ga-rail-ops">
                     <button title="重命名" @click.stop="renameSession(s)">
                       <el-icon :size="12"><EditPen /></el-icon>
@@ -156,8 +149,6 @@
               :key="agentId"
               :agent-id="agentId"
               :page-context="pageContext"
-              :welcome-title="welcomeTitle"
-              :welcome-desc="welcomeDesc"
               compact
               assistant-mode
               @conversation-change="onConversationChange"
@@ -180,7 +171,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute } from 'vue-router'
-import { Clock, Close, CopyDocument, Delete, EditPen, FullScreen, Location, Minus, Plus, Rank } from '@element-plus/icons-vue'
+import { ChatLineRound, Clock, Close, CopyDocument, Delete, EditPen, FullScreen, Minus, Plus, Rank, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAppStore } from '@/stores/app'
 import AgentChat from '@/components/AgentChat.vue'
@@ -193,8 +184,7 @@ const agentId = ref(store.assistantAgent)
 const chatRef = ref(null)
 const panelRef = ref(null)
 
-const welcomeTitle = '您好，我是农机智能助手。'
-const welcomeDesc = '我可以帮助您查询作业任务、分析作业异常、查看结算数据以及提供调度建议。'
+const historyPopover = ref(null)
 
 const pageContext = computed(() => ({
   key: route.meta?.menuKey || '',
@@ -241,11 +231,10 @@ function clamp(v, min, max) {
   return Math.min(Math.max(v, min), Math.max(min, max))
 }
 
-const displayW = computed(() => size.w)
-const displayH = computed(() => size.h)
-
 // 窗口够宽时展示左侧会话栏；窄窗口仍用头部的历史按钮
-const showRail = computed(() => size.w >= 760)
+const panelWidth = computed(() => Math.min(size.w, viewport.w - MARGIN * 2))
+const panelHeight = computed(() => Math.min(size.h, viewport.h - MARGIN * 2))
+const showRail = computed(() => panelWidth.value >= 760)
 const activeSessionId = ref(null)
 
 /** AgentChat 建会话/切会话时回传，用于高亮左侧列表 */
@@ -254,9 +243,11 @@ function onConversationChange(id) {
 }
 
 const panelStyle = computed(() => {
-  const x = pos.x == null ? Math.max(MARGIN, viewport.w - size.w - 26) : pos.x
-  const y = pos.y == null ? Math.max(MARGIN, viewport.h - size.h - 26) : pos.y
-  return { left: x + 'px', top: y + 'px', width: size.w + 'px', height: size.h + 'px' }
+  const width = panelWidth.value
+  const height = panelHeight.value
+  const x = clamp(pos.x ?? Math.max(MARGIN, viewport.w - width - 26), 0, viewport.w - width)
+  const y = clamp(pos.y ?? Math.max(MARGIN, viewport.h - height - 26), 0, viewport.h - height)
+  return { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' }
 })
 
 function persistGeom() {
@@ -280,8 +271,8 @@ function startDrag(e) {
   const ox = rect.left
   const oy = rect.top
   const onMove = (ev) => {
-    pos.x = clamp(ox + (ev.clientX - sx), 0, viewport.w - size.w)
-    pos.y = clamp(oy + (ev.clientY - sy), 0, viewport.h - size.h)
+    pos.x = clamp(ox + (ev.clientX - sx), 0, viewport.w - panelWidth.value)
+    pos.y = clamp(oy + (ev.clientY - sy), 0, viewport.h - panelHeight.value)
   }
   const onUp = () => {
     window.removeEventListener('mousemove', onMove)
@@ -308,8 +299,8 @@ function startResize(e, mode = 'both') {
   }
   const sx = e.clientX
   const sy = e.clientY
-  const w0 = size.w
-  const h0 = size.h
+  const w0 = panelWidth.value
+  const h0 = panelHeight.value
   const onMove = (ev) => {
     if (mode !== 'y') {
       const maxW = viewport.w - (pos.x ?? 0) - MARGIN
@@ -384,10 +375,6 @@ function applyPreset(cmd) {
 
 function onWindowResize() {
   syncViewport()
-  if (pos.x != null) {
-    pos.x = clamp(pos.x, 0, Math.max(0, viewport.w - size.w))
-    pos.y = clamp(pos.y, 0, Math.max(0, viewport.h - size.h))
-  }
 }
 
 /* ---------------- 历史会话 ---------------- */
@@ -428,6 +415,8 @@ function loadMore() {
 }
 
 async function openSession(s) {
+  if (chatRef.value?.loading) return ElMessage.info('请等待当前回答完成后再切换会话')
+  historyPopover.value?.hide()
   try {
     const detail = await getAgentConversation(s.id)
     chatRef.value?.loadConversation({
@@ -435,7 +424,6 @@ async function openSession(s) {
       messages: detail.messages || []
     })
     activeSessionId.value = String(detail.conversation?.id ?? s.id)
-    ElMessage.success('已载入历史会话，后续提问将续接该会话')
   } catch (err) {
     ElMessage.error(classifyApiError(err).message || '会话载入失败')
   }
@@ -481,8 +469,7 @@ async function deleteSession(s) {
     await removeAgentConversation(s.id)
     ElMessage.success('已删除')
     if (String(s.id) === String(activeSessionId.value)) {
-      chatRef.value?.reset()
-      activeSessionId.value = null
+      chatRef.value?.newSession()
     }
     await loadSessions(true)
   } catch (e) {
@@ -521,7 +508,7 @@ function closePanel() {
   open.value = false
 }
 function newChat() {
-  chatRef.value?.reset()
+  chatRef.value?.newSession()
   agentId.value = 'MA-05'
 }
 
@@ -562,6 +549,7 @@ onBeforeUnmount(() => {
   color: #fff;
   background: linear-gradient(140deg, #1fae6b 0%, #146b45 78%);
   box-shadow: 0 10px 26px rgba(20, 107, 69, 0.32), 0 2px 8px rgba(20, 60, 40, 0.18);
+  container-type: inline-size;
   z-index: 1600;
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
@@ -621,6 +609,7 @@ onBeforeUnmount(() => {
   border-radius: 16px;
   overflow: hidden;
   box-shadow: 0 24px 60px rgba(18, 52, 36, 0.24), 0 6px 18px rgba(18, 52, 36, 0.12);
+  container-type: inline-size;
   z-index: 1600;
 }
 .ga-panel.ga-max {
@@ -631,232 +620,138 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 13px 14px;
-  color: #fff;
-  background: linear-gradient(130deg, #146b45 0%, #1b8a58 62%, #1fae6b 100%);
+  gap: 11px;
+  padding: 14px 20px;
+  color: white;
+  background: linear-gradient(115deg, #0b402f, #116348 70%, #0d553f);
 }
-.ga-head-drag {
-  cursor: move;
-  user-select: none;
-}
+.ga-head-drag { cursor: move; user-select: none; }
 .ga-head-icon {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: 11px;
   display: grid;
   place-items: center;
-  background: rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: #d6f8a2;
+  color: #0a563a;
 }
 .ga-head-icon svg {
-  width: 21px;
-  height: 21px;
+  width: 24px;
+  height: 24px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.ga-head-text {
-  min-width: 0;
-}
-.ga-title {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.2px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.ga-sub {
-  margin-top: 2px;
-  font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.78);
-}
-.ga-head-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.ga-head-actions button {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  border: none;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.9);
+.ga-title { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 13px; white-space: nowrap; }
+.ga-title span { font-size: 17px; line-height: 1; padding-right: 13px; border-right: 1px solid #ffffff52; font-weight: 700; }
+.ga-head-actions { margin-left: auto; display: flex; align-items: center; gap: 5px; }
+.ga-head-actions button, .ga-rail button {
   display: grid;
   place-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
   cursor: pointer;
-  transition: background 0.15s;
+  color: inherit;
+  font: inherit;
+  border-radius: 8px;
 }
-.ga-head-actions button:hover {
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.ga-context {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: #fff;
-  border-bottom: 1px solid var(--border);
-}
-.ga-page {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--text-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ga-size-hint {
-  margin-left: auto;
-  font-size: 10px;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.ga-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-}
-/* 左侧会话栏 */
+.ga-head-actions button { width: 32px; height: 32px; color: #e3f5ed; }
+.ga-head-actions button:hover { background: #ffffff24; }
+.ga-head-actions button:disabled, .ga-rail button:disabled { opacity: .6; cursor: wait; }
+.ga-body { flex: 1; min-height: 0; display: flex; }
 .ga-rail {
-  width: 212px;
+  width: clamp(212px, 20cqw, 254px);
   flex: none;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   background: #fff;
-  border-right: 1px solid var(--border);
-  padding: 10px 8px;
+  border-right: 1px solid #e1ebe5;
+  padding: 20px 10px 12px;
 }
-.ga-rail-new {
+.ga-rail .ga-rail-new {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  margin: 0 6px;
+  border-radius: 11px;
+  background: #116b49;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 3px 8px #17533914;
+}
+.ga-rail .ga-rail-new:hover { background: #0a8054; }
+.ga-rail-title {
+  margin: 18px 8px 6px;
+  font-size: 12px;
+  color: #60766b;
+  font-weight: 600;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 32px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: #fff;
-  color: var(--text-1);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.15s;
+  justify-content: space-between;
 }
-.ga-rail-new:hover {
-  border-color: var(--brand-600);
-  color: var(--brand-700);
-  background: #f2f9f5;
-}
-.ga-rail-title {
-  margin: 12px 4px 6px;
-  font-size: 10.5px;
-  color: var(--text-3);
-  letter-spacing: 0.3px;
-}
+.ga-rail-title button, .ga-rail-ops button { width: 24px; height: 24px; }
+.ga-rail-title button:hover, .ga-rail-ops button:hover { background: #d7efe1; color: #0e714b; }
 .ga-rail-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #dce6e0 transparent;
 }
 .ga-rail-item {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 7px 8px;
-  border-radius: 7px;
-  cursor: pointer;
-  border: 1px solid transparent;
-  margin-bottom: 2px;
+  padding: 0 6px 0 10px;
+  border-radius: 10px;
+  margin: 2px 0;
+  color: #31483c;
 }
-.ga-rail-item-main {
+.ga-rail-item .ga-rail-item-main {
   flex: 1;
   min-width: 0;
+  padding-block: 11px;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 4px 9px;
+  justify-items: start;
+  text-align: left;
 }
-.ga-rail-ops {
-  display: none;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-.ga-rail-item:hover .ga-rail-ops {
-  display: flex;
-}
-.ga-rail-ops button {
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-3);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-.ga-rail-ops button:hover {
-  background: #e8f6ee;
-  color: var(--brand-700);
-}
-.ga-rail-item:hover {
-  background: #f2f9f5;
-  border-color: #d8e9e0;
-}
-.ga-rail-item.active {
-  background: #e8f6ee;
-  border-color: #b9e3cb;
-}
-.ga-rail-t {
-  font-size: 12px;
-  color: var(--text-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ga-rail-m {
-  font-size: 10px;
-  color: var(--text-3);
-  margin-top: 2px;
-}
-.ga-rail-empty {
-  padding: 8px 6px;
-  font-size: 11px;
-  color: var(--text-3);
-}
+.ga-rail-item-main .el-icon { color: #769887; }
+.ga-rail-t { font-size: 13px; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ga-rail-m { grid-column: 2; font-size: 11px; color: #71867b; white-space: nowrap; }
+.ga-rail-ops { display: none; color: #648273; }
+.ga-rail-item:hover .ga-rail-ops, .ga-rail-item:focus-within .ga-rail-ops { display: flex; }
+.ga-rail-item:hover { background: #f3f8f5; }
+.ga-rail-item.active { background: #e4f5eb; color: #0c6847; }
+.ga-rail-empty { padding: 14px 8px; font-size: 12px; color: #70877b; }
 .ga-rail-more {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px dashed var(--border);
+  margin-top: 8px;
+  padding: 12px 0 2px;
+  border-top: 1px solid #e6eee9;
   text-align: center;
-  font-size: 11px;
-  color: var(--brand-700);
+  font-size: 12px;
+  color: #116849;
   cursor: pointer;
 }
-
-.ga-chat {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  padding: 10px 12px 0;
+.ga-chat { flex: 1; min-width: 0; min-height: 0; }
+@container (max-width: 560px) {
+  .ga-head { padding: 11px 12px; gap: 8px; }
+  .ga-title { font-size: 14px; }
+  .ga-title span { display: none; }
+  .ga-head-actions { gap: 0; }
+  .ga-head-actions button { width: 28px; height: 30px; }
+  .ga-head-icon { width: 29px; height: 29px; border-radius: 9px; }
+  .ga-head-icon svg { width: 21px; height: 21px; }
 }
-/* AgentChat 根节点没有宽度，作为 flex 子项会按内容收缩；这里强制铺满 */
-.ga-chat :deep(.chat-wrap) {
-  flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
+@container (max-width: 324px) {
+  .ga-head-icon { display: none; }
 }
-
 /* 右下角缩放手柄 */
 /* 右下角缩放手柄：加大热区并做明显斜纹提示 */
 .ga-resizer {

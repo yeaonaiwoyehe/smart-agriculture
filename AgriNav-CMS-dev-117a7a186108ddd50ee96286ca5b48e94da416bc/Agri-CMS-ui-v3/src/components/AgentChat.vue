@@ -1,7 +1,8 @@
 <template>
-  <div class="chat-wrap" :class="{ compact }">
+  <div class="chat-wrap" :class="{ compact, 'field-chat': assistantMode }">
     <div ref="scrollEl" class="chat-scroll" @scroll.passive="onChatScroll">
-      <div v-if="messages.length === 0" class="chat-hello">
+      <AssistantWelcome v-if="assistantMode && !messages.length" @choose="fillPrompt" />
+      <div v-else-if="messages.length === 0" class="chat-hello">
         <div class="hello-inner">
           <div class="hello-avatar"><el-icon :size="20"><ChatDotRound /></el-icon></div>
           <div class="hello-title">{{ welcomeTitle || `${agentTitle} 已就绪` }}</div>
@@ -16,7 +17,7 @@
       </div>
 
       <div v-for="(m, mi) in messages" :key="mi" class="msg" :class="m.role">
-        <div class="msg-avatar">{{ m.role === 'user' ? '我' : agentShort }}</div>
+        <div class="msg-avatar">{{ m.role === 'user' ? '我' : assistantMode ? 'AI' : agentShort }}</div>
         <div class="msg-body">
           <template v-if="m.role === 'user'">
             <div class="bubble">{{ m.text }}</div>
@@ -194,12 +195,27 @@
 
     <div class="chat-input">
       <textarea
+        ref="composer"
         v-model="draft"
         :rows="2"
-        :placeholder="`向 ${agentTitle} 提问，Enter 发送，Shift+Enter 换行`"
-        @keydown.enter.exact.prevent="send()"
+        aria-label="输入问题"
+        :placeholder="assistantMode ? '输入你想了解的农机作业问题…' : `向 ${agentTitle} 提问，Enter 发送，Shift+Enter 换行`"
+        @keydown.enter.exact="sendOnEnter"
       />
-      <div class="chat-toolbar">
+      <div v-if="assistantMode" class="chat-toolbar">
+        <span v-if="pageContext.title" class="page-link" :title="'当前页面 · ' + pageContext.title">
+          <el-icon><Location /></el-icon><span>{{ pageContext.title }}</span>
+        </span>
+        <span class="grow" />
+        <span class="enter-tip">Enter 发送 · Shift + Enter 换行</span>
+        <button v-if="draft" type="button" class="clear-draft" :disabled="loading" @click="fillPrompt('')">清空</button>
+        <button type="button" class="submit" :disabled="loading || !draft.trim()" @click="send()">
+          <el-icon v-if="loading" class="is-loading"><Loading /></el-icon>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7 18-4-8-8-4 19-6ZM10 13 21 3" /></svg>
+          {{ loading ? '生成中' : '发送' }}
+        </button>
+      </div>
+      <div v-else class="chat-toolbar">
         <span class="tag no-dot" style="font-size: 10px">工具调用需鉴权</span>
         <span class="grow" />
         <!-- 会话状态槽位/按钮/发送按钮固定占位，避免发送时 loading 或首轮后按钮显隐导致工具栏左右抽动 -->
@@ -217,7 +233,7 @@
     </div>
 
     <div v-if="assistantMode" class="chat-disclaimer">
-      AI 生成内容仅供业务参考，请以系统实际数据和人工审核结果为准。
+      AI 生成内容仅供参考，请以系统数据和人工审核结果为准
     </div>
   </div>
 </template>
@@ -231,6 +247,7 @@ import { runAgent, QUICK_ASKS, agentGreeting } from '@/services/agentEngine'
 import { runAssistant } from '@/services/assistantEngine'
 import { classifyApiError, confirmLlmTool, routeQuestion } from '@/services/api'
 import ChartPanel from '@/components/ChartPanel.vue'
+import AssistantWelcome from '@/components/AssistantWelcome.vue'
 
 const props = defineProps({
   agentId: { type: String, default: 'MA-05' },
@@ -254,6 +271,16 @@ const router = useRouter()
 const store = useAppStore()
 const messages = ref([])
 const draft = ref('')
+const composer = ref(null)
+function fillPrompt(text) {
+  draft.value = text
+  nextTick(() => composer.value?.focus())
+}
+function sendOnEnter(event) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  send()
+}
 const loading = ref(false)
 const scrollEl = ref(null)
 // 是否跟随底部：用户主动往上翻看历史时，新回答不再强行把滚动条拽回底部
@@ -619,7 +646,7 @@ function cancelApproval(m) {
 function reset() {
   messages.value = []
 }
-defineExpose({ send, reset, newSession, loadConversation })
+defineExpose({ send, reset, newSession, loadConversation, loading })
 </script>
 
 <style scoped>
@@ -862,13 +889,77 @@ defineExpose({ send, reset, newSession, loadConversation })
   background: var(--brand-50, #e8f5ee);
 }
 .chat-disclaimer {
-  padding: 6px 10px 8px;
-  font-size: 10px;
+  padding: 10px 22px 12px;
+  font-size: 11px;
   line-height: 1.5;
-  color: var(--text-3);
+  color: #73877e;
   text-align: center;
-  border-top: 1px solid #eef3f0;
-  background: #fff;
+}
+.field-chat {
+  container-type: size;
+  --conversation-width: min(90%, 900px);
+  background: linear-gradient(#f4faf6, #f9fbfa 70%, #f4f9f6);
+}
+.field-chat .chat-scroll { padding: 0; scrollbar-gutter: auto; }
+.field-chat .msg { width: var(--conversation-width); margin: 20px auto; }
+.field-chat .bubble { border-radius: 4px 15px 15px; font-size: 14px; padding: 12px 16px; }
+.field-chat .assistant .bubble { background: white; border-color: #e1eae4; }
+.field-chat .assistant .msg-avatar { background: #dcf3e6; color: #126944; }
+.field-chat .user .bubble { background: #116849; border-color: #116849; border-radius: 15px 4px 15px 15px; }
+.field-chat .user .msg-avatar { display: none; }
+.field-chat .chat-input {
+  width: var(--conversation-width);
+  margin: 0 auto;
+  border-radius: 18px;
+  border-color: #bed8ca;
+  padding: 14px 14px 12px 18px;
+  box-shadow: 0 5px 20px #124d3310;
+  transition: border-color .18s, box-shadow .18s;
+}
+.field-chat .chat-input:focus-within { border-color: #36966c; box-shadow: 0 0 0 3px #19834d12, 0 6px 22px #124d3312; }
+.field-chat textarea { display: block; padding: 0; font-size: 14px; }
+.field-chat textarea::placeholder { color: #85958e; }
+.page-link {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  padding: 5px 9px;
+  font-size: 12px;
+  color: #216946;
+  background: #ebf6ef;
+  border-radius: 8px;
+}
+.page-link span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.enter-tip { color: #74887e; font-size: 11px; white-space: nowrap; }
+.field-chat button { flex: none; border: 0; cursor: pointer; font-family: inherit; }
+.clear-draft { font-size: 12px; color: #587466; background: transparent; }
+.submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 17px;
+  height: 35px;
+  background: #086b48;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 11px;
+}
+.submit:disabled { background: #d9eee2; color: #4a7962; cursor: default; }
+.submit:hover:not(:disabled) { background: #0d8357; }
+.submit svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+@container (max-width: 570px) {
+  .enter-tip { display: none; }
+  .field-chat .chat-input { padding: 10px; border-radius: 14px; }
+  .field-chat .submit { padding: 0 12px; height: 31px; }
+  .chat-disclaimer { font-size: 10px; padding: 8px 18px; }
+}
+@container (max-height: 500px) {
+  .field-chat textarea { height: 25px; }
+  .field-chat .chat-toolbar { margin-top: 4px; }
+  .chat-disclaimer { padding-block: 5px; }
 }
 /* 回答来源标识：区分真实模型输出与本地规则降级 */
 .origin-tag {
