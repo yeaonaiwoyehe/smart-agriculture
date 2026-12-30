@@ -34,11 +34,11 @@
 
     <div class="kb-grid mt-3">
       <PanelCard title="知识切片" :sub="`共 ${filteredDocs.length} 段 · 后端未提供文档级版本与权限维护接口`" flush>
-        <div class="kb-filter">
+        <div class="kb-filter kb-slice-filter">
           <div class="seg">
             <button v-for="c in categoryOptions" :key="c" :class="{ active: category === c }" @click="category = c">{{ c }}</button>
           </div>
-          <el-input v-model="keyword" size="small" placeholder="搜索标题或正文" clearable style="width: 200px" :prefix-icon="Search" />
+          <el-input v-model="keyword" size="small" placeholder="搜索标题或正文" clearable :prefix-icon="Search" />
         </div>
         <el-table :data="filteredDocs" size="small" height="440">
           <el-table-column label="文档" min-width="210">
@@ -961,6 +961,22 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
+}
+.kb-slice-filter {
+  flex-wrap: wrap;
+}
+.kb-slice-filter .seg {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.kb-slice-filter .seg button {
+  flex: none;
+  white-space: nowrap;
+  padding-inline: 6px;
+}
+.kb-slice-filter .el-input {
+  flex: 1 1 160px;
+  max-width: 200px;
 }
 .kb-test {
   display: flex;

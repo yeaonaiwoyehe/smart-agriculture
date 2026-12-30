@@ -10,7 +10,7 @@
     <PanelCard title="机手列表" sub="按片区查看机手及其可用农机、派单情况" class="mt-3">
       <el-empty v-if="!loading && !rows.length" description="暂无本片区机手" />
       <el-table v-else v-loading="loading" :data="rows" size="small" row-key="userId" style="width: 100%">
-        <el-table-column label="机手" min-width="150">
+        <el-table-column label="机手" width="150">
           <template #default="{ row }">
             <div>{{ row.nickName || row.userName }}</div>
             <div class="cell-sub mono">{{ row.userName }}</div>

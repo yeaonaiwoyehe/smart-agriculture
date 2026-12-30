@@ -14,10 +14,6 @@
         </template>
     </PageHeader>
 
-    <el-alert v-if="!blocked" type="info" :closable="false" show-icon class="mt-3"
-      title="数据口径：上方「实时作业机手」来自 App 作业中上报的定位点（暂存，未归档）；下方地图是已归档轨迹回放"
-      :description="`在线判定：距最近一次定位上报 ≤ ${liveSummary.windowSeconds} 秒算在线。归档案轨迹播放头只表示回放进度，不代表当前位置。`" />
-
     <el-alert v-if="truncatedNote" type="warning" :closable="false" show-icon class="mt-3" :title="truncatedNote" />
 
     <!-- S14.40B：基础数据失败单独提示，不遮挡已成功区域 -->
