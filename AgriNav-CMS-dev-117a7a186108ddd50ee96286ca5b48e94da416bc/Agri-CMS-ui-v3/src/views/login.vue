@@ -70,22 +70,13 @@
                 placeholder="请输入图形验证码"
                 size="large"
                 maxlength="4"
-                @focus="showCaptcha = true"
               >
                 <template #prefix>
                   <el-icon class="input-icon"><Key /></el-icon>
                 </template>
               </el-input>
-              <button
-                v-if="!showCaptcha"
-                type="button"
-                class="preview-btn"
-                :disabled="previewLoading || loading"
-                title="一键进入演示预览"
-                @click="onLocalPreview"
-              >{{ previewLoading ? '进入中…' : '本地预览' }}</button>
               <img
-                v-else-if="captchaUrl"
+                v-if="captchaUrl"
                 :src="captchaUrl"
                 class="captcha-img"
                 alt="图形验证码"
@@ -113,6 +104,16 @@
           >
             登 录
           </el-button>
+          <div class="preview-row">
+            <span>演示环境</span>
+            <button
+              type="button"
+              class="preview-link"
+              :disabled="previewLoading || loading"
+              title="一键进入演示预览"
+              @click="onLocalPreview"
+            >{{ previewLoading ? '进入中…' : '本地预览' }}</button>
+          </div>
         </el-form>
 
         <div class="login-footer">
@@ -150,7 +151,6 @@ const showPassword = ref(false)
 const captchaUrl = ref('')
 const captchaUuid = ref('')
 const captchaLoading = ref(false)
-const showCaptcha = ref(false)
 const previewLoading = ref(false)
 // 本地预览：使用演示管理员账号走后端演示免验证码登录（sms.login.skip-captcha 默认开启）
 const PREVIEW_PHONE = '15888888888'
@@ -248,8 +248,6 @@ async function onSubmit() {
   try {
     await formRef.value.validate()
   } catch {
-    // 未聚焦验证码输入框时先显示图形验证码，便于继续走正常密码登录
-    showCaptcha.value = true
     return
   }
   loading.value = true
@@ -464,31 +462,9 @@ onMounted(() => {
   flex: 1 1 auto;
   min-width: 0;
 }
-.preview-btn {
-  flex: 0 0 124px;
-  height: 52px;
-  border: 1px solid #e3efe8;
-  border-radius: 11px;
-  background: #eaf5ef;
-  color: #14563d;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  cursor: pointer;
-  transition: background 0.18s, border-color 0.18s;
-}
-.preview-btn:hover:not(:disabled) {
-  background: #e0f0e7;
-  border-color: #cfe6da;
-}
-.preview-btn:disabled {
-  opacity: 0.65;
-  cursor: default;
-}
 .captcha-img {
-  flex: 0 0 124px;
-  width: 124px;
+  flex: 0 0 112px;
+  width: 112px;
   height: 52px;
   box-sizing: border-box;
   border-radius: 11px;
@@ -528,6 +504,36 @@ onMounted(() => {
 }
 .login-btn:active {
   filter: brightness(0.97);
+}
+.preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: #8c9d94;
+}
+.preview-link {
+  border: 1px solid #e1efe7;
+  border-radius: 8px;
+  background: #eef7f1;
+  color: #14563d;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 6px 10px;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s;
+}
+.preview-link:hover:not(:disabled) {
+  background: #e2f1e8;
+  border-color: #cfe6da;
+}
+.preview-link:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
 
 .login-footer {
@@ -621,10 +627,9 @@ onMounted(() => {
   .login-heading {
     margin-bottom: 24px;
   }
-  .preview-btn,
   .captcha-img {
-    flex-basis: 104px;
-    width: 104px;
+    flex-basis: 96px;
+    width: 96px;
   }
 }
 </style>
