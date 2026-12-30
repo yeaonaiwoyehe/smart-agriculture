@@ -1,4 +1,4 @@
-import type { AjaxResult, FeedbackItem } from '@/types'
+import type { FeedbackItem } from '@/types'
 import { isMockEnabled } from '@/config'
 import request from './request'
 import * as mockException from '@/mock/exception'
@@ -12,109 +12,98 @@ function asRows<T = any>(res: any): T[] {
   return []
 }
 
-/** 后端反馈标签为 SysDictData：dictCode / dictLabel / dictValue */
-function mapLabel(raw: any): mockException.ExceptionLabel {
-  return {
-    code: String(raw.dictCode ?? raw.code ?? raw.value ?? raw.id ?? ''),
-    name: raw.dictLabel ?? raw.name ?? raw.label ?? '其他问题'
-  }
-}
+/** 异常类型：与后端 AgentAlert 的合法类型保持一致（AI 上报同源） */
+const ALERT_TYPES = ['设备故障', '定位异常', '作业争议', '陷车', '障碍物', '其他']
 
-function labelOf(raw: any): { code: string; name: string } {
-  const first = Array.isArray(raw.labels) ? raw.labels[0] : null
-  if (first && typeof first === 'object') {
-    return {
-      code: String(first.dictCode ?? ''),
-      name: first.dictLabel ?? '其他问题'
-    }
-  }
+/** 异常工单 -> App 现有工单展示模型 */
+function mapAlert(raw: any): FeedbackItem {
+  const statusRaw = String(raw?.status ?? '')
+  const status: FeedbackItem['status'] =
+    statusRaw === 'RESOLVED' || statusRaw === 'CLOSED'
+      ? 'resolved'
+      : statusRaw === 'PROCESSING'
+        ? 'processing'
+        : 'submitted'
   return {
-    code: String(raw.type ?? ''),
-    name: raw.typeName ?? '其他问题'
+    id: String(raw?.id ?? ''),
+    type: String(raw?.alertType ?? '其他'),
+    typeName: String(raw?.alertType ?? '其他'),
+    content: raw?.description || '',
+    images: [],
+    status,
+    createTime: raw?.createTime || raw?.occurTime || '--',
+    receiptNo: String(raw?.alertNo ?? '--'),
+    reply: raw?.handleResult || ''
   }
-}
-
-function mapFeedback(raw: any): FeedbackItem {
-  const label = labelOf(raw)
-  const checked = raw.isChecked === 1 || raw.isChecked === true || raw.status === 'resolved'
-  return {
-    id: String(raw.id ?? raw.feedbackId ?? ''),
-    type: label.code,
-    typeName: label.name,
-    content: raw.content || '',
-    // 后端 Feedback 无图片字段
-    images: raw.images || [],
-    status: checked ? 'resolved' : raw.reply ? 'processing' : 'submitted',
-    createTime: raw.commitTime || raw.createTime || '--',
-    receiptNo: String(raw.id ?? raw.feedbackId ?? '--'),
-    reply: raw.reply
-  }
-}
-
-/** 反馈标签：GET /system/feedback/labels（返回 SysDictData 列表） */
-export async function fetchExceptionLabels(): Promise<mockException.ExceptionLabel[]> {
-  if (isMockEnabled()) return mockException.fetchExceptionLabels()
-  const res = await request<AjaxResult>({ url: '/system/feedback/labels', method: 'GET' })
-  return asRows(res).map(mapLabel).filter((l) => l.code !== '')
 }
 
 /**
- * 提交反馈：POST /system/feedback
- * 后端 @RequestBody Feedback，labels 为 List<SysDictData>，因此必须传 [{ dictCode }]；
- * 后端 Feedback 没有图片字段，图片无法随反馈保存。
+ * 异常类型标签：App 的「异常上报」与对话里的「我要上报异常」、Web「异常上报管理」
+ * 统一落到 agent_alert（A-14）异常工单，不再使用 /system/feedback 反馈表。
+ */
+export async function fetchExceptionLabels(): Promise<mockException.ExceptionLabel[]> {
+  if (isMockEnabled()) return mockException.fetchExceptionLabels()
+  return ALERT_TYPES.map((t) => ({ code: t, name: t }))
+}
+
+/**
+ * 提交异常工单：POST /agent/alert（与 AI 上报、Web 管理端同源）。
+ * 后端 AlertSubmitResult 返回 id / alertNo，用于跳转工单详情。
  */
 export async function submitFeedback(
   payload: mockException.SubmitFeedbackPayload
 ): Promise<FeedbackItem> {
   if (isMockEnabled()) return mockException.submitFeedback(payload)
-  const dictCode = Number(payload.type)
-  if (!Number.isFinite(dictCode)) {
-    throw new Error('反馈类型无效：请使用后端返回的反馈标签')
-  }
-  const res = await request<AjaxResult>({
-    url: '/system/feedback',
+  const content = String(payload.content || '').trim()
+  if (!content) throw new Error('请填写异常情况描述')
+  const res = await request<any>({
+    url: '/agent/alert',
     method: 'POST',
     data: {
-      content: payload.content,
-      labels: [{ dictCode }]
+      alertType: payload.type || '其他',
+      description: content
     }
   })
-  // 后端 data 直接返回工单 id 字符串（兼容对象形式）
-  const raw = res.data as any
-  const id = (typeof raw === 'object' && raw !== null ? raw.id : raw) ?? ''
+  const data = res?.data || {}
+  if (data.success === false) throw new Error(data.message || '提交失败')
+  if (!data.id) throw new Error('后端未返回异常工单编号')
   return {
-    id: String(id || '--'),
-    type: payload.type,
-    typeName: '',
-    content: payload.content,
+    id: String(data.id),
+    type: payload.type || '其他',
+    typeName: payload.type || '其他',
+    content,
     images: [],
     status: 'submitted',
     createTime: new Date().toLocaleString('zh-CN'),
-    receiptNo: String(id || '--')
+    receiptNo: String(data.alertNo || data.id)
   }
 }
 
-/** 我的反馈：GET /system/feedback/myFeedback（{total, data}） */
+/** 我的异常工单：GET /agent/alert/list（管理员全部 / 普通账号本人） */
 export async function fetchFeedbackList(): Promise<FeedbackItem[]> {
   if (isMockEnabled()) return mockException.fetchFeedbackList()
-  const res = await request<AjaxResult>({
-    url: '/system/feedback/myFeedback',
+  const res = await request<any>({
+    url: '/agent/alert/list',
     method: 'GET',
     query: { pageNum: 1, pageSize: 50 }
   })
-  return asRows(res).map(mapFeedback)
+  return asRows(res).map(mapAlert)
 }
 
 export async function fetchFeedbackDetail(id: string): Promise<FeedbackItem> {
   if (isMockEnabled()) return mockException.fetchFeedbackDetail(id)
-  const list = await fetchFeedbackList()
-  const found = list.find((f) => f.id === id)
-  if (!found) throw new Error('工单不存在')
-  return found
+  if (!id) throw new Error('缺少工单编号')
+  const res = await request<any>({
+    url: `/agent/alert/${encodeURIComponent(id)}`,
+    method: 'GET'
+  })
+  const raw = res?.data
+  if (!raw) throw new Error('工单不存在')
+  return mapAlert(raw)
 }
 
-/** 取消上报：DELETE /system/feedback/{id}（仅本人未受理工单可取消） */
+/** 取消上报：DELETE /agent/alert/{id}（仅本人 PENDING 工单可取消） */
 export async function cancelFeedback(id: string): Promise<void> {
   if (isMockEnabled()) return
-  await request<AjaxResult>({ url: `/system/feedback/${id}`, method: 'DELETE' })
+  await request<any>({ url: `/agent/alert/${encodeURIComponent(id)}`, method: 'DELETE' })
 }

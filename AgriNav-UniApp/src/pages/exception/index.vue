@@ -46,12 +46,12 @@ async function load() {
     labels.value = labelList.length
       ? labelList
       : [
-          { code: 'machine', name: '农机故障' },
-          { code: 'plot', name: '地块问题' },
-          { code: 'road', name: '道路受阻' },
-          { code: 'gps', name: 'GPS/设备异常' },
-          { code: 'weather', name: '天气环境' },
-          { code: 'other', name: '其他问题' }
+          { code: '设备故障', name: '设备故障' },
+          { code: '定位异常', name: '定位异常' },
+          { code: '作业争议', name: '作业争议' },
+          { code: '陷车', name: '陷车' },
+          { code: '障碍物', name: '障碍物' },
+          { code: '其他', name: '其他' }
         ]
     // 真实模式下标签来自后端字典，默认选中第一个有效标签
     if (labels.value.length && !labels.value.some((l) => l.code === activeType.value)) {
@@ -80,9 +80,8 @@ async function handleSubmit() {
     toast('请至少填写 5 个字的问题描述')
     return
   }
-  // 真实模式下类型标签必须来自后端字典（dictCode），否则后端无法落库
-  if (realMode && !Number.isFinite(Number(activeType.value))) {
-    toast('反馈类型加载失败，请稍后重试')
+  if (realMode && !activeType.value) {
+    toast('请选择异常类型')
     return
   }
   const ok = await confirmAction({
@@ -96,7 +95,7 @@ async function handleSubmit() {
   try {
     let uploaded: string[] = []
     if (realMode) {
-      // 后端 Feedback 实体没有图片字段，照片无法保存，避免无意义上传
+      // 异常工单后端没有图片字段，照片无法保存，避免无意义上传
       if (images.value.length) toast('后端暂不支持保存反馈图片，本次仅提交文字描述')
     } else if (images.value.length) {
       uploaded = images.value
@@ -308,7 +307,7 @@ function scrollToForm() {
           </view>
           <text class="ticket-content">{{ ticket.content }}</text>
           <view class="ticket-foot">
-            <text class="ticket-no">NO.{{ shortNo(ticket.id) }}</text>
+            <text class="ticket-no">NO.{{ ticket.receiptNo && ticket.receiptNo !== '--' ? ticket.receiptNo : shortNo(ticket.id) }}</text>
             <text>{{ relativeTime(ticket.createTime) }}</text>
           </view>
         </view>

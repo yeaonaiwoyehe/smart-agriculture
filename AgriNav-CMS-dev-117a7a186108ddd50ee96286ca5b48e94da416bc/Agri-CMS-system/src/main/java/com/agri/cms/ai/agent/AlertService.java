@@ -84,7 +84,12 @@ public class AlertService {
                 userId, alert.getAlertNo(), type, alert.getDeadline());
         return new AlertSubmitResult(true, "异常工单已提交，" + DEFAULT_HANDLER
                 + "将在 24 小时内联系处理，请保持电话畅通。",
-                alert.getAlertNo(), DEFAULT_HANDLER, alert.getDeadline());
+                alert.getAlertNo(), alert.getId(), DEFAULT_HANDLER, alert.getDeadline());
+    }
+
+    /** 删除（取消）异常工单：供本人取消 PENDING 状态的工单。 */
+    public boolean delete(Long id) {
+        return id != null && alertMapper.deleteById(id) > 0;
     }
 
     /**

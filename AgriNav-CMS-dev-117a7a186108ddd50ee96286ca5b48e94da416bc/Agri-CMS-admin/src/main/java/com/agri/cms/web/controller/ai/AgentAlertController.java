@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -82,6 +83,21 @@ public class AgentAlertController extends BaseController {
             return error(result.message());
         }
         return AjaxResult.success(result.message(), result);
+    }
+
+    @Operation(summary = "取消本人未处理的异常工单")
+    @DeleteMapping("/{id}")
+    public AjaxResult cancel(@PathVariable Long id) {
+        Long userId = SecurityUtils.getUserId();
+        AgentAlert alert = alertService.getForUser(id, userId, SecurityUtils.isAdmin(userId));
+        if (alert == null) {
+            return error("未找到该工单，或该工单不属于您。");
+        }
+        if (!"PENDING".equals(alert.getStatus())) {
+            return error("已受理的工单无法取消");
+        }
+        alertService.delete(id);
+        return success("已取消上报");
     }
 
     @Operation(summary = "处理异常工单（管理员）")
