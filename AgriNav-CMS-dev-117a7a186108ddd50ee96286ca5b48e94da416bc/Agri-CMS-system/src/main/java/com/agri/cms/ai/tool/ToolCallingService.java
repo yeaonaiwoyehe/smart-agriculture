@@ -2,6 +2,7 @@ package com.agri.cms.ai.tool;
 
 import com.agri.cms.ai.audit.AgentAuditLog;
 import com.agri.cms.ai.audit.AuditLogService;
+import com.agri.cms.ai.client.DsmlSanitizer;
 import com.agri.cms.ai.client.LlmClient;
 import com.agri.cms.ai.conversation.AgentConversationMessage;
 import com.agri.cms.ai.model.ChatCompletionResponse;
@@ -40,6 +41,9 @@ public class ToolCallingService {
 
     /** 默认工具调度提示词：用户未显式提供系统提示词时加载，强化口语意图识别 */
     private static final String DEFAULT_TOOL_PROMPT_PATH = "prompts/common/tool-orchestration.txt";
+
+    /** 单条用户消息最多允许的「模型请求 → 工具结果」往返轮数，防止模型无限调用工具 */
+    private static final int MAX_TOOL_ROUNDS = 4;
 
     private final LlmClient llmClient;
     private final ToolRegistry toolRegistry;
@@ -141,7 +145,11 @@ public class ToolCallingService {
                     continue;
                 }
                 if ("assistant".equalsIgnoreCase(msg.getRole())) {
-                    messages.add(ChatMessage.assistant(msg.getContent()));
+                    // 旧会话里可能存过模型泄漏的 DSML 工具标记，回灌给模型前先清理
+                    String cleaned = DsmlSanitizer.clean(msg.getContent());
+                    if (!cleaned.isBlank()) {
+                        messages.add(ChatMessage.assistant(cleaned));
+                    }
                 } else {
                     messages.add(ChatMessage.user(msg.getContent()));
                 }
@@ -242,7 +250,13 @@ public class ToolCallingService {
     }
 
     /**
-     * 执行一次带工具的模型交互。
+     * 执行带工具的模型交互。
+     *
+     * 读工具执行后把结果作为 tool 消息回传，并**继续携带完整的工具清单**再次请求模型：
+     * 模型既可以基于结果生成最终回答，也可以继续调用其他读工具（如先查结算单、再查明细）。
+     * 每次请求都带 tools 是必须的——DeepSeek 新版模型在「带工具调用历史但不带 tools」的请求里，
+     * 会把原生 DSML 调用标记直接写进 content，前端就会看到一段工具标记而不是回答。
+     * 写工具仍然只登记确认令牌，不在此处执行。
      */
     private ToolConversation run(List<ChatMessage> messages) {
         // 只把当前用户有权限、且适用于当前端的工具下发给大模型，模型看不到无权/不适用的工具
@@ -258,84 +272,99 @@ public class ToolCallingService {
                 .filter(tool -> agentTools == null || agentTools.contains(tool.name()))
                 .toList();
         List<ToolDefinition> tools = toolRegistry.toDefinitions(accessible);
-        ChatCompletionResponse response = llmClient.exchange(messages, tools);
-        if (response == null) {
-            return ToolConversation.failed("智能助手暂时无法响应，请稍后再试");
-        }
 
-        ChatMessage message = response.choices().get(0).message();
-        List<ToolCall> toolCalls = message.toolCalls();
-        if (toolCalls == null || toolCalls.isEmpty()) {
-            // 模型未调用工具，直接返回文本
-            return ToolConversation.reply(message.content());
-        }
+        // 最后一次读工具的兜底会话：模型最终不可用时，至少把工具结果原文返回给用户
+        ToolConversation lastRead = null;
 
-        // 保留 assistant 的工具调用消息，便于后续回传
-        messages.add(ChatMessage.assistant(toolCalls));
-        ToolCall call = toolCalls.get(0);
-        String rawArguments = call.function().arguments();
-
-        AgentTool tool = toolRegistry.getTool(call.function().name());
-        if (tool == null) {
-            return ToolConversation.failed("模型请求了未知工具：" + call.function().name());
-        }
-
-        Map<String, Object> arguments = parseArguments(rawArguments);
-
-        // 执行前权限兜底校验：即使模型经工具清单过滤，也防止直接调用越权工具
-        if (!accessControl.canAccess(tool)) {
-            log.warn("越权工具调用被拒绝：用户={} 工具={}", SecurityUtils.getUsername(), tool.name());
-            return ToolConversation.failed(accessControl.denyReason(tool));
-        }
-
-        List<String> missing = argumentValidator.validate(tool, arguments);
-        if (!missing.isEmpty()) {
-            return ToolConversation.needParams("缺少必要信息：" + String.join("、", missing)
-                    + "，请补充后再试").withTool(tool.name(), rawArguments);
-        }
-
-        if (tool.isWriteOperation()) {
-            // 写操作预校验：目标对象/参数语义不成立时直接回失败，不登记确认令牌
-            String invalid = tool.validateForWrite(arguments);
-            if (invalid != null && !invalid.isBlank()) {
-                return ToolConversation.failed(invalid).withTool(tool.name(), rawArguments);
+        for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
+            ChatCompletionResponse response = llmClient.exchange(messages, tools);
+            if (response == null) {
+                if (lastRead != null) {
+                    return lastRead;
+                }
+                return ToolConversation.failed("智能助手暂时无法响应，请稍后再试");
             }
-            // 写操作：登记待确认，等待用户二次确认；摘要优先用工具提供的口语化文案
-            String summary = tool.buildSummary(arguments);
-            if (summary == null || summary.isBlank()) {
-                summary = buildSummary(tool, arguments);
+
+            ChatMessage message = response.choices().get(0).message();
+            List<ToolCall> toolCalls = message.toolCalls();
+            if (toolCalls == null || toolCalls.isEmpty()) {
+                // 模型未调用工具，直接返回文本（过滤偶发泄漏的 DSML 标记）
+                String content = DsmlSanitizer.clean(message.content());
+                if (content == null || content.isBlank()) {
+                    if (lastRead != null) {
+                        return lastRead;
+                    }
+                    return ToolConversation.failed("智能助手没有返回有效回答，请稍后再试");
+                }
+                ToolConversation reply = ToolConversation.reply(content);
+                return lastRead != null
+                        ? reply.withTool(lastRead.toolName(), lastRead.toolArguments())
+                        : reply;
             }
-            Map<String, Object> detail = tool.buildConfirmDetail(arguments);
-            String token = confirmationManager
-                    .register(PendingConfirmation.of(tool.name(), arguments, summary));
-            log.info("写操作等待确认：{} 确认令牌={}", tool.name(), token);
-            return ToolConversation.needConfirm(token, summary, detail)
-                    .withTool(tool.name(), rawArguments);
+
+            // 保留 assistant 的工具调用消息，便于后续回传
+            messages.add(ChatMessage.assistant(toolCalls));
+            for (ToolCall call : toolCalls) {
+                String rawArguments = call.function().arguments();
+                AgentTool tool = toolRegistry.getTool(call.function().name());
+                if (tool == null) {
+                    return ToolConversation.failed("模型请求了未知工具：" + call.function().name());
+                }
+
+                Map<String, Object> arguments = parseArguments(rawArguments);
+
+                // 执行前权限兜底校验：即使模型经工具清单过滤，也防止直接调用越权工具
+                if (!accessControl.canAccess(tool)) {
+                    log.warn("越权工具调用被拒绝：用户={} 工具={}", SecurityUtils.getUsername(), tool.name());
+                    return ToolConversation.failed(accessControl.denyReason(tool));
+                }
+
+                List<String> missing = argumentValidator.validate(tool, arguments);
+                if (!missing.isEmpty()) {
+                    return ToolConversation.needParams("缺少必要信息：" + String.join("、", missing)
+                            + "，请补充后再试").withTool(tool.name(), rawArguments);
+                }
+
+                if (tool.isWriteOperation()) {
+                    // 写操作预校验：目标对象/参数语义不成立时直接回失败，不登记确认令牌
+                    String invalid = tool.validateForWrite(arguments);
+                    if (invalid != null && !invalid.isBlank()) {
+                        return ToolConversation.failed(invalid).withTool(tool.name(), rawArguments);
+                    }
+                    // 写操作：登记待确认，等待用户二次确认；摘要优先用工具提供的口语化文案
+                    String summary = tool.buildSummary(arguments);
+                    if (summary == null || summary.isBlank()) {
+                        summary = buildSummary(tool, arguments);
+                    }
+                    Map<String, Object> detail = tool.buildConfirmDetail(arguments);
+                    String token = confirmationManager
+                            .register(PendingConfirmation.of(tool.name(), arguments, summary));
+                    log.info("写操作等待确认：{} 确认令牌={}", tool.name(), token);
+                    return ToolConversation.needConfirm(token, summary, detail)
+                            .withTool(tool.name(), rawArguments);
+                }
+
+                // 读操作：执行并把结果作为 tool 消息回传，下一轮继续请求模型（仍携带 tools）
+                ToolResult result = tool.execute(arguments);
+                String toolContent = result.success()
+                        ? result.content()
+                        : "工具执行失败：" + result.errorMessage();
+                messages.add(ChatMessage.tool(call.id(), toolContent));
+                lastRead = ToolConversation.reply(result.success() ? result.content() : toolContent)
+                        .withTool(tool.name(), rawArguments);
+
+                // 约定固定格式的工具直接用原文答复，避免模型改写导致样式漂移
+                if (tool.usesRawResult() && result.success()) {
+                    return lastRead;
+                }
+            }
         }
 
-        // 读操作：直接执行并把结果回传模型；约定固定格式的工具直接用原文答复，避免模型改写导致样式漂移
-        ToolResult result = tool.execute(arguments);
-        ToolConversation conversation = (tool.usesRawResult() && result.success())
-                ? ToolConversation.reply(result.content())
-                : finalizeWithToolResult(messages, call.id(), result);
-        return conversation.withTool(tool.name(), rawArguments);
-    }
-
-    /**
-     * 把工具结果作为 tool 消息回传，再请模型生成自然语言；模型不可用时兜底返回工具原文。
-     */
-    private ToolConversation finalizeWithToolResult(List<ChatMessage> messages,
-                                                    String toolCallId, ToolResult result) {
-        String toolContent = result.success()
-                ? result.content()
-                : "工具执行失败：" + result.errorMessage();
-        messages.add(ChatMessage.tool(toolCallId, toolContent));
-
-        ChatCompletionResponse finalResponse = llmClient.exchange(messages, null);
-        if (finalResponse == null) {
-            return ToolConversation.reply(toolContent);
+        // 工具往返轮数达到上限：返回最后一次工具结果，避免用户只看到异常
+        if (lastRead != null) {
+            return lastRead;
         }
-        return ToolConversation.reply(finalResponse.choices().get(0).message().content());
+        return ToolConversation.failed("工具调用次数过多，请缩小问题范围后重试");
     }
 
     /**
