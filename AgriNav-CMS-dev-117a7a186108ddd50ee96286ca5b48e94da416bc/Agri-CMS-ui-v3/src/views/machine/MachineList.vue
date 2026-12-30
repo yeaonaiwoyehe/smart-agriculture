@@ -116,13 +116,13 @@
             <el-table-column label="片区" width="96" show-overflow-tooltip>
               <template #default="{ row }"><span>{{ row.deptName || '—' }}</span></template>
             </el-table-column>
-            <el-table-column label="适用作业" min-width="120" show-overflow-tooltip>
+            <el-table-column label="适用作业" width="96" show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="workTypeLabel(row)" style="font-size: 11px">{{ workTypeLabel(row) }}</span>
                 <span v-else class="hint" style="font-size: 11px">未设置</span>
               </template>
             </el-table-column>
-            <el-table-column label="地址" width="110" show-overflow-tooltip>
+            <el-table-column label="地址" min-width="160" show-overflow-tooltip>
               <template #default="{ row }"><span>{{ row.address || '—' }}</span></template>
             </el-table-column>
             <el-table-column label="上架状态" width="80">

@@ -78,7 +78,7 @@
           @selection-change="onSelectionChange"
         >
           <el-table-column type="selection" width="30" />
-          <el-table-column label="编码" width="94" show-overflow-tooltip>
+          <el-table-column label="编码" min-width="94" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="code-cell">{{ row.code || '—' }}</span>
             </template>
@@ -86,13 +86,13 @@
           <el-table-column label="名称" min-width="108" show-overflow-tooltip>
             <template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template>
           </el-table-column>
-      <el-table-column label="片区" min-width="98">
-        <template #default="{ row }"><span class="cell-main">{{ row.district || '未分片区' }}</span></template>
-      </el-table-column>
-          <el-table-column label="面积（亩）" width="77" align="right">
+          <el-table-column label="片区" width="84" show-overflow-tooltip>
+            <template #default="{ row }"><span class="cell-main">{{ row.district || '未分片区' }}</span></template>
+          </el-table-column>
+          <el-table-column label="面积（亩）" width="82" align="right">
             <template #default="{ row }"><span class="num ledger-number">{{ row.area === null ? '—' : row.area.toFixed(3) }}</span></template>
           </el-table-column>
-          <el-table-column label="操作" width="150">
+          <el-table-column label="操作" width="150" align="center">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
               <el-button link type="primary" size="small" @click.stop="openBoundary(row)">边界</el-button>
