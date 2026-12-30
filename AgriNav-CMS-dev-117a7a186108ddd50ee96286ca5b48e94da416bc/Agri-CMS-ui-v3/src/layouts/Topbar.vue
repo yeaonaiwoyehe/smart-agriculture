@@ -27,9 +27,10 @@
             <b style="font-size: 12.5px">运行告警</b>
           </div>
           <div style="padding: 8px 0; border-top: 1px solid #f0f4f1; font-size: 11px; color: #8b9992">
-            实时告警推送接口暂未提供；异常工单已在「Agent 运行监控」提供只读列表。
+            实时告警推送接口暂未提供；异常工单可在「异常上报管理」提交与处理，也可在「Agent 运行监控」查看。
           </div>
-          <el-button text size="small" style="margin-top: 4px" @click="$router.push('/agent/monitor')">查看异常工单</el-button>
+          <el-button v-if="store.canAccess('agentAlerts')" text size="small" style="margin-top: 4px"
+            @click="$router.push('/agent/alerts')">前往异常上报管理</el-button>
         </div>
       </el-popover>
       <el-dropdown trigger="click" @command="onUserCommand">

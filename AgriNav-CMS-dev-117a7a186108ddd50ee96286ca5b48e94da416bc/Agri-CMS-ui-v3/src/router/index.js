@@ -16,6 +16,7 @@ export const menuGroups = [
       { key: 'farmwork', title: '农田作业管理', path: '/farmwork', icon: 'Document' },
       { key: 'dispatch', title: '作业调度管理', path: '/dispatch', icon: 'Promotion' },
       { key: 'monitor', title: '实时作业监控', path: '/monitor', icon: 'Aim' },
+      { key: 'agentAlerts', title: '异常上报管理', path: '/agent/alerts', icon: 'Warning' },
       { key: 'workorders', title: '轨迹与面积核算', path: '/workorders', icon: 'Tickets' },
       { key: 'settlement', title: '内部结算管理', path: '/settlement', icon: 'Wallet' },
       { key: 'reports', title: '统计报表', path: '/reports', icon: 'TrendCharts' }
@@ -105,6 +106,12 @@ export const businessRoutes = [
     name: 'monitor',
     component: () => import('@/views/monitor/Monitor.vue'),
     meta: { title: '实时作业监控', code: 'MP-03', group: '业务管理', menuKey: 'monitor' }
+  },
+  {
+    path: 'agent/alerts',
+    name: 'agent-alerts',
+    component: () => import('@/views/agent/AgentAlerts.vue'),
+    meta: { title: '异常上报管理', code: 'MP-03A', group: '业务管理', menuKey: 'agentAlerts' }
   },
   {
     path: 'workorders',

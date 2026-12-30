@@ -4,11 +4,14 @@
  */
 import { get, post, put, del, patch } from '@/utils/request'
 
-/* 异常工单（A-14）：仅接入只读查询。
- * 未接入：POST /agent/alert（上报，写）、PUT /agent/alert/{id}/handle（处理，写，仅 role=admin）、
- *        GET /agent/alert/insight（研判，内部会调用 markTimeout 更新派单状态）。 */
+/* 异常工单（A-14）：列表 / 详情 / 上报 / 处理（处理仅 role=admin）。
+ * 未接入：GET /agent/alert/insight（研判，内部会调用 markTimeout 更新派单状态）。 */
 export const getAgentAlertList = (...args) => get('/agent/alert/list', ...args)
 export const getAgentAlertById = (id, ...rest) => get(`/agent/alert/${encodeURIComponent(id)}`, ...rest)
+/** 上报异常工单：POST /agent/alert（JSON body） */
+export const postAgentAlert = (data) => post('/agent/alert', data)
+/** 处理异常工单：PUT /agent/alert/{id}/handle?status&handleResult（仅 admin） */
+export const putAgentAlertHandle = (id, params) => put(`/agent/alert/${encodeURIComponent(id)}/handle`, null, params)
 
 export const getAgentAuditById = (id, ...rest) => get(`/agent/audit/${encodeURIComponent(id)}`, ...rest)
 export const getAgentAuditList = (...args) => get('/agent/audit/list', ...args)
@@ -28,6 +31,8 @@ export const getLlmToolConfirm = (...args) => get('/llm/tool/confirm', ...args)
 export const agentApi = {
   getAgentAlertById,
   getAgentAlertList,
+  postAgentAlert,
+  putAgentAlertHandle,
   getAgentAuditById,
   getAgentAuditList,
   getAgentConversationById,

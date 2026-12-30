@@ -16,7 +16,7 @@ import { listRole as listRoleApi } from '@/api/system/role'
 import { list as listLogininforApi } from '@/api/monitor/logininfor'
 import { list as listOperlogApi } from '@/api/monitor/operlog'
 import { getPermissionAudit } from '@/api/system/permissionAudit'
-import { getAgentAuditList, getAgentAuditById, getAgentAlertList, getAgentAlertById, updateAgentConversation, deleteAgentConversation } from '@/api/09-agent'
+import { getAgentAuditList, getAgentAuditById, getAgentAlertList, getAgentAlertById, postAgentAlert, putAgentAlertHandle, updateAgentConversation, deleteAgentConversation } from '@/api/09-agent'
 import { getSystemConfigList } from '@/api/10-system'
 import {
   getAnalysisTrajectoryOverview,
@@ -3051,6 +3051,36 @@ export async function getAgentAlertDetail(id) {
   const alertId = toStringId(id)
   if (!alertId) throw new Error('查询异常工单详情失败：缺少合法的工单 id')
   return agentAlertFromBackend(unwrapData(await getAgentAlertById(alertId)))
+}
+
+/**
+ * 上报异常工单：POST /agent/alert。
+ * @param {{alertType?: string, description: string, workOrderId?: string, plotId?: string|number, occurTime?: string}} payload
+ * @returns {Promise<{success?: boolean, message?: string, alertNo?: string, handlerName?: string, deadline?: string}>}
+ */
+export async function submitAgentAlert(payload = {}) {
+  const description = String(payload.description || '').trim()
+  if (!description) throw new Error('请填写异常现象描述')
+  const body = {
+    alertType: payload.alertType || '其他',
+    description
+  }
+  if (payload.workOrderId) body.workOrderId = String(payload.workOrderId).trim()
+  if (payload.plotId !== undefined && payload.plotId !== null && payload.plotId !== '') {
+    body.plotId = payload.plotId
+  }
+  if (payload.occurTime) body.occurTime = payload.occurTime
+  return unwrapData(await postAgentAlert(body)) || {}
+}
+
+/**
+ * 处理异常工单：PUT /agent/alert/{id}/handle?status&handleResult（仅 admin）。
+ */
+export async function handleAgentAlert(id, { status, handleResult } = {}) {
+  const alertId = toStringId(id)
+  if (!alertId) throw new Error('处理异常工单失败：缺少合法的工单 id')
+  if (!status) throw new Error('请选择处理状态')
+  return putAgentAlertHandle(alertId, { status, handleResult: handleResult || '' })
 }
 
 /* ==================== S14.18A 数据分析（轨迹分析 + 用户统计，7 条只读接口） ====================

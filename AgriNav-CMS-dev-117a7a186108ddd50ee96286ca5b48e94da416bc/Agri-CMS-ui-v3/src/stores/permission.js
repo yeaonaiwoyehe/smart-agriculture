@@ -18,6 +18,7 @@ const ROUTE_ALIASES = {
   farmwork: ['/farmwork', 'farmwork', 'farm-work', '农田作业'],
   dispatch: ['/dispatch', '作业调度', '派单'],
   monitor: ['/monitor', 'realtime', '实时监控'],
+  agentAlerts: ['/agent/alert', '异常上报管理', '异常工单'],
   workorders: ['/workorders', 'workorder', 'effectivetrajectory', '作业单', '轨迹'],
   settlement: ['/settlement', '结算'],
   reports: ['/reports', 'report', '报表', '统计'],

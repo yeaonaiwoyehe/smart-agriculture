@@ -1,7 +1,8 @@
 <template>
-  <PanelCard class="mt-3" title="异常工单（只读）">
+  <PanelCard class="mt-3" title="异常工单">
     <template #extra>
       <div class="alert-tools">
+        <el-button type="primary" size="small" :icon="Plus" @click="openCreate">上报异常</el-button>
         <el-select v-model="status" size="small" style="width: 128px" @change="apply">
           <el-option label="全部状态" value="" />
           <el-option v-for="s in STATUS_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
@@ -44,9 +45,10 @@
           <el-table-column label="创建时间" min-width="140">
             <template #default="{ row }"><span class="mono">{{ row.createTime || '—' }}</span></template>
           </el-table-column>
-          <el-table-column label="操作" width="76" fixed="right">
+          <el-table-column label="操作" width="112" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
+              <el-button v-if="canHandle(row)" link type="warning" size="small" @click="openHandle(row)">处理</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -87,17 +89,85 @@
       </template>
     </div>
   </el-drawer>
+
+  <el-dialog v-model="createOpen" title="上报异常" width="560px" destroy-on-close>
+    <el-form label-width="92px">
+      <el-form-item label="异常类型" required>
+        <el-select v-model="createForm.alertType" style="width: 200px">
+          <el-option v-for="t in TYPE_OPTIONS" :key="t" :label="t" :value="t" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="现象描述" required>
+        <el-input v-model="createForm.description" type="textarea" :rows="4" maxlength="800" show-word-limit
+          placeholder="请描述异常现象、发生时间与地点" />
+      </el-form-item>
+      <el-form-item label="关联作业单">
+        <el-input v-model="createForm.workOrderId" clearable placeholder="可选，如 WO-20261230-xxxx" />
+      </el-form-item>
+      <el-form-item label="关联地块">
+        <el-select v-model="createForm.plotId" clearable filterable :loading="landsLoading" placeholder="可选，选择地块"
+          style="width: 260px">
+          <el-option v-for="l in landOptions" :key="l.id" :label="l.name" :value="l.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="发生时间">
+        <el-date-picker v-model="createForm.occurTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss"
+          format="YYYY-MM-DD HH:mm" placeholder="可选" style="width: 220px" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="createOpen = false">取消</el-button>
+      <el-button type="primary" :loading="createSaving" @click="submitCreate">提交上报</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="handleOpen" title="处理异常工单" width="520px" destroy-on-close>
+    <div class="handle-target">
+      工单：<span class="mono">{{ handleTarget?.alertNo || '—' }}</span>
+      <span v-if="handleTarget?.description"> · {{ handleTarget.description }}</span>
+    </div>
+    <el-form label-width="92px" style="margin-top: 12px">
+      <el-form-item label="处理状态" required>
+        <el-select v-model="handleForm.status" style="width: 160px">
+          <el-option v-for="s in HANDLE_STATUS_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="处理结果">
+        <el-input v-model="handleForm.handleResult" type="textarea" :rows="4" maxlength="800" show-word-limit
+          placeholder="记录处理措施与结果" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="handleOpen = false">取消</el-button>
+      <el-button type="primary" :loading="handleSaving" @click="submitHandle">保存处理</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
-import { listAgentAlerts, getAgentAlertDetail } from '@/services/api'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { Plus, Refresh } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { isAdminUser } from '@/stores/permission'
+import {
+  handleAgentAlert,
+  listAgentAlerts,
+  listLands,
+  submitAgentAlert,
+  getAgentAlertDetail
+} from '@/services/api'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 
 const STATUS_OPTIONS = [
   { value: 'PENDING', label: '待处理' },
+  { value: 'PROCESSING', label: '处理中' },
+  { value: 'RESOLVED', label: '已处理' },
+  { value: 'CLOSED', label: '已关闭' }
+]
+
+const TYPE_OPTIONS = ['设备故障', '定位异常', '作业争议', '陷车', '障碍物', '其他']
+const HANDLE_STATUS_OPTIONS = [
   { value: 'PROCESSING', label: '处理中' },
   { value: 'RESOLVED', label: '已处理' },
   { value: 'CLOSED', label: '已关闭' }
@@ -116,6 +186,23 @@ const detailLoading = ref(false)
 const detailError = ref(null)
 const detail = ref(null)
 const detailId = ref('')
+
+const createOpen = ref(false)
+const createSaving = ref(false)
+const landsLoading = ref(false)
+const landOptions = ref([])
+const createForm = reactive({
+  alertType: '其他',
+  description: '',
+  workOrderId: '',
+  plotId: '',
+  occurTime: ''
+})
+
+const handleOpen = ref(false)
+const handleSaving = ref(false)
+const handleTarget = ref(null)
+const handleForm = reactive({ status: 'RESOLVED', handleResult: '' })
 
 function toError(err) {
   if (err?.status === 403 || err?.code === 403) {
@@ -180,6 +267,82 @@ async function openDetail(row) {
   }
 }
 
+function canHandle(row) {
+  return isAdminUser() && ['PENDING', 'PROCESSING'].includes(row?.status)
+}
+
+async function openCreate() {
+  createForm.alertType = '其他'
+  createForm.description = ''
+  createForm.workOrderId = ''
+  createForm.plotId = ''
+  createForm.occurTime = ''
+  createOpen.value = true
+  if (landOptions.value.length) return
+  landsLoading.value = true
+  try {
+    const rows = await listLands()
+    landOptions.value = (Array.isArray(rows) ? rows : []).filter((l) => l && l.id && l.name)
+      .map((l) => ({ id: String(l.id), name: String(l.name) }))
+  } catch (err) {
+    landOptions.value = []
+  } finally {
+    landsLoading.value = false
+  }
+}
+
+async function submitCreate() {
+  if (createSaving.value) return
+  if (!createForm.description.trim()) {
+    ElMessage.warning('请填写异常现象描述')
+    return
+  }
+  createSaving.value = true
+  try {
+    const res = await submitAgentAlert({
+      alertType: createForm.alertType,
+      description: createForm.description,
+      workOrderId: createForm.workOrderId,
+      plotId: createForm.plotId,
+      occurTime: createForm.occurTime
+    })
+    ElMessage.success(res.alertNo ? `已提交异常工单 ${res.alertNo}` : (res.message || '已提交异常工单'))
+    createOpen.value = false
+    status.value = ''
+    page.value = 1
+    await load()
+  } catch (err) {
+    ElMessage.error(err?.payload?.msg || err?.message || '提交失败，请稍后重试')
+  } finally {
+    createSaving.value = false
+  }
+}
+
+function openHandle(row) {
+  handleTarget.value = row
+  handleForm.status = 'RESOLVED'
+  handleForm.handleResult = row.handleResult || ''
+  handleOpen.value = true
+}
+
+async function submitHandle() {
+  if (!handleTarget.value || handleSaving.value) return
+  handleSaving.value = true
+  try {
+    await handleAgentAlert(handleTarget.value.id, {
+      status: handleForm.status,
+      handleResult: handleForm.handleResult.trim()
+    })
+    ElMessage.success('已保存处理结果')
+    handleOpen.value = false
+    await load()
+  } catch (err) {
+    ElMessage.error(err?.payload?.msg || err?.message || '处理失败，请稍后重试')
+  } finally {
+    handleSaving.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -191,4 +354,5 @@ onMounted(load)
 .detail-label { flex: none; width: 84px; color: var(--text-2); font-size: 12px; }
 .detail-text { margin-top: 4px; font-size: 12.5px; line-height: 1.7; word-break: break-word; }
 .mono { font-variant-numeric: tabular-nums; }
+.handle-target { font-size: 13px; line-height: 1.6; color: var(--text-2); word-break: break-word; }
 </style>
