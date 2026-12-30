@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import type { AgentSession } from '@/types'
-import { deleteSession, fetchRemoteSessions, listSessions } from '@/api/agent'
+import { deleteRemoteSession, deleteSession, fetchRemoteSessions, listSessions } from '@/api/agent'
 import { isMockEnabled } from '@/config'
 import { useAgentStore } from '@/stores/agent'
 import { formatDate } from '@/utils/format'
@@ -52,23 +52,31 @@ async function open(item: AgentSession) {
 }
 
 async function remove(item: AgentSession) {
-  if (item.remoteId) {
-    toast('后端暂未提供删除会话接口，暂不能删除')
-    return
-  }
   const yes = await confirmAction({
     title: '删除会话',
-    content: '删除后无法恢复，是否继续？',
+    content: item.remoteId ? '将删除该会话的后端记录及全部消息，删除后无法恢复，是否继续？' : '删除后无法恢复，是否继续？',
     confirmText: '删除',
     danger: true
   })
   if (!yes) return
-  deleteSession(item.id)
+  if (item.remoteId) {
+    showLoading('删除中')
+    try {
+      await deleteRemoteSession(item.remoteId)
+    } catch (e) {
+      hideLoading()
+      toast(errorMessage(e, '删除失败'))
+      return
+    }
+    hideLoading()
+  } else {
+    deleteSession(item.id)
+  }
   if (store.session?.id === item.id) {
     store.newSession()
   }
-  void refresh()
   toast('已删除')
+  await refresh()
 }
 
 function lastText(item: AgentSession): string {

@@ -389,3 +389,14 @@ export async function fetchRemoteSessionDetail(remoteId: string): Promise<AgentS
     messages: messages.map(rowToMessage)
   }
 }
+
+/** 删除后端历史会话（含全部消息）：后端校验会话归属，只能删自己的会话 */
+export async function deleteRemoteSession(remoteId: string): Promise<void> {
+  if (!remoteId) throw new Error('缺少会话编号')
+  await request<any>({
+    url: `/agent/conversation/${encodeURIComponent(remoteId)}`,
+    method: 'DELETE',
+    raw: true,
+    timeout: 30000
+  })
+}
