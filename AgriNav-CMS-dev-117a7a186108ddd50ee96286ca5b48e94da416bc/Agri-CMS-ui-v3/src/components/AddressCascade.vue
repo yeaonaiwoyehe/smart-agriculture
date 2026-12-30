@@ -19,14 +19,16 @@
     </div>
     <div v-if="errorText" class="addr-error">{{ errorText }}</div>
     <div v-else class="addr-hint">
-      {{ composedText ? `已选地址：${composedText}` : '请依次选择省 / 市 / 区县（乡镇、村可选）' }}
+        {{ composedText ? `已选地址：${composedText}` : '请依次选择省 / 市 / 区县，再填写村名' }}
     </div>
   </div>
 </template>
 
 <script setup>
 /**
- * 行政区划五级级联（真实接口，S14.4A）
+   * 行政区划四级级联（省/市/区县/乡镇；真实接口，S14.4A）
+   * 村不再放在地块地址里：所属行政村由上方独立字段维护，用于台账按村统计/管理归属；
+   * 地址只负责空间位置，避免与“所属行政村”重复选择。
  * 数据源：GET /landAddress/getProvince、POST /getCity|getDistrict|getVillage|getHamlet（{ code: 上级编码 }）
  * 仅输出拼接后的地址文本，因为后端 LandPlotVO 只接受 address 字符串，未定义行政区划编码字段。
  */
@@ -38,18 +40,17 @@ defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 
-const LEVELS = [
-  { key: 'province', parent: '', placeholder: '省' },
-  { key: 'city', parent: 'province', placeholder: '市' },
-  { key: 'district', parent: 'city', placeholder: '区县' },
-  { key: 'village', parent: 'district', placeholder: '乡镇' },
-  { key: 'hamlet', parent: 'village', placeholder: '村' }
-]
-
-const options = reactive({ province: [], city: [], district: [], village: [], hamlet: [] })
-const picked = reactive({ province: '', city: '', district: '', village: '', hamlet: '' })
-const names = reactive({ province: '', city: '', district: '', village: '', hamlet: '' })
-const loading = reactive({ province: false, city: false, district: false, village: false, hamlet: false })
+  // 只到区县：乡镇/村不再作为下拉；村名由地块表单里的文本输入补全
+  const LEVELS = [
+    { key: 'province', parent: '', placeholder: '省' },
+    { key: 'city', parent: 'province', placeholder: '市' },
+    { key: 'district', parent: 'city', placeholder: '区县' }
+  ]
+  
+  const options = reactive({ province: [], city: [], district: [], village: [] })
+  const picked = reactive({ province: '', city: '', district: '', village: '' })
+  const names = reactive({ province: '', city: '', district: '', village: '' })
+  const loading = reactive({ province: false, city: false, district: false, village: false })
 const errorText = ref('')
 const composedText = ref('')
 const depth = ref(0)
@@ -100,7 +101,7 @@ async function onPick(lv, val) {
   if (val && next) await loadLevel(next, val)
 }
 
-function reset() {
+  function reset() {
   LEVELS.forEach((lv) => {
     options[lv.key] = []
     picked[lv.key] = ''
@@ -110,11 +111,11 @@ function reset() {
   composedText.value = ''
   depth.value = 0
   emit('update:modelValue', '')
-  loadLevel(LEVELS[0], '')
-}
+    loadLevel(LEVELS[0], '')
+  }
 
-onMounted(() => loadLevel(LEVELS[0], ''))
-defineExpose({ reset, getDepth: () => depth.value })
+  onMounted(() => loadLevel(LEVELS[0], ''))
+  defineExpose({ reset, getDepth: () => depth.value })
 </script>
 
 <style scoped>

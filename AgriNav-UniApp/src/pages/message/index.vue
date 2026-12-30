@@ -110,7 +110,7 @@ async function openItem(item: NotificationItem) {
       </view>
     </view>
 
-    <scroll-view class="tabs-scroll" scroll-x :show-scrollbar="false">
+    <view class="tabs-scroll">
       <view class="tabs">
         <view
           v-for="t in tabs"
@@ -122,7 +122,7 @@ async function openItem(item: NotificationItem) {
           {{ t.label }}
         </view>
       </view>
-    </scroll-view>
+    </view>
 
     <view class="section" style="margin-top: 4rpx">
       <view v-if="error" class="alert-banner">
@@ -204,12 +204,15 @@ async function openItem(item: NotificationItem) {
 
 .tabs-scroll {
   width: 100%;
-  white-space: nowrap;
+  /* 网页端横向 scroll-view 拖不动，改为换行，筛选项全部可见 */
+  white-space: normal;
   margin-top: 24rpx;
 }
 
 .tabs-scroll .tabs {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
   position: static;
   background: transparent;
   padding: 0 32rpx 12rpx;
@@ -219,7 +222,7 @@ async function openItem(item: NotificationItem) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-right: 12rpx;
+  margin-right: 0;
   flex: none;
 }
 

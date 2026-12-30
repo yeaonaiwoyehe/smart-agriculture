@@ -1,4 +1,4 @@
-# 田界智航 AgriNav 农机作业管控平台 · 统一接口清单（前后端契约）
+# 田野通 AgriNav 农机作业管控平台 · 统一接口清单（前后端契约）
 
 > 本清单由 springdoc OpenAPI 自动生成，是 Web 前端（C）与 Android（D）对接后端的统一契约。
 > 在线可交互文档：`/swagger-ui.html`；机器可读 OpenAPI JSON：`/v3/api-docs`。

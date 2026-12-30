@@ -82,9 +82,9 @@
           </template>
         </el-table-column>
         <el-table-column label="作物" min-width="86"><template #default="{ row }"><span class="cell-sub">{{ joinText(row.cropName) }}</span></template></el-table-column>
-        <el-table-column label="联系方式" width="108"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.phoneNumber || '-' }}</span></template></el-table-column>
+        <el-table-column label="现场联系人电话" width="130"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.phoneNumber || '-' }}</span></template></el-table-column>
         <el-table-column label="截止时间" width="126"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ fmtTime(row.endTime) }}</span></template></el-table-column>
-        <el-table-column label="状态" width="80"><template #default="{ row }"><StatusTag :status="statusText(row.status)" /></template></el-table-column>
+        <el-table-column label="状态" width="80"><template #default="{ row }"><StatusTag :status="rowStatusText(row)" /></template></el-table-column>
         <el-table-column label="操作" width="86" align="right">
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(cmd) => onRowCommand(cmd, row)">
@@ -92,8 +92,8 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="detail">详情</el-dropdown-item>
-                  <el-dropdown-item command="edit" :disabled="isEnded(row.status)">编辑</el-dropdown-item>
-                  <el-dropdown-item command="revoke" :disabled="isEnded(row.status)">下架</el-dropdown-item>
+                  <el-dropdown-item command="edit" :disabled="isEnded(row.status) || !!row.dispatchStatus">编辑</el-dropdown-item>
+                  <el-dropdown-item command="revoke" :disabled="isEnded(row.status) || !!row.dispatchStatus">下架</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -180,7 +180,6 @@
         <div v-if="admin && statsLoading && !statsReady" class="hint mt-3">统计加载中…</div>
         <div v-if="admin" class="grid cols-4 mt-3">
           <StatCard label="总派单数" :value="statNum('total')" :unit="statsReady ? '单' : ''" icon="Tickets" foot="" />
-          <StatCard label="待接单" :value="statNum('dispatched')" :unit="statsReady ? '单' : ''" icon="Promotion" tone="amber" foot="" />
           <StatCard label="进行中" :value="statNum('accepted')" :unit="statsReady ? '单' : ''" icon="Van" tone="blue" foot="" />
           <StatCard label="已完成" :value="statNum('completed')" :unit="statsReady ? '单' : ''" icon="CircleCheck" tone="green" foot="" />
           <StatCard label="已超时" :value="statNum('timeout')" :unit="statsReady ? '单' : ''" icon="Warning" tone="red" foot="" />
@@ -242,7 +241,6 @@
             <el-table-column label="操作" width="156" align="right">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click="openDispatchDetail(row)">详情</el-button>
-                <el-button v-if="canAccept(row)" link type="success" size="small" @click="doAccept(row)">接单</el-button>
                 <el-button v-if="canComplete(row)" link type="success" size="small" @click="doComplete(row)">完成</el-button>
                 <el-button v-if="canCancel(row)" link type="danger" size="small" @click="doCancel(row)">取消</el-button>
               </template>
@@ -279,13 +277,14 @@
 
             <div class="panel-title" style="font-size: 13px; margin-top: 14px"><span class="dot" />候选人员（{{ operatorCandidates.length }}）</div>
             <el-alert type="warning" :closable="false" show-icon style="margin: 6px 0">
-              <template #title>候选人员可能包含非机手账号，请核实身份后再派单。</template>
+              <template #title>候选人已按「机手」角色过滤；「空闲」仅表示当前没有在途派单，不代表在线或农机可用。</template>
             </el-alert>
             <el-table :data="operatorCandidates" size="small" style="width: 100%">
               <el-table-column label="姓名" min-width="120"><template #default="{ row }">{{ row.nickName || row.userName || row.userId }}</template></el-table-column>
-              <el-table-column label="空闲" width="72"><template #default="{ row }">{{ row.idle ? '是' : '否' }}</template></el-table-column>
+              <el-table-column label="状态" width="72"><template #default="{ row }">{{ row.idle ? '空闲' : '忙碌' }}</template></el-table-column>
+            <el-table-column label="在途" width="60" align="right"><template #default="{ row }">{{ row.inFlight ?? 0 }}</template></el-table-column>
               <el-table-column label="完成率" width="88" align="right"><template #default="{ row }">{{ row.completionRate ?? '—' }}%</template></el-table-column>
-              <el-table-column label="接单/完成/超时" width="150" align="center"><template #default="{ row }">{{ row.accepted ?? 0 }} / {{ row.completed ?? 0 }} / {{ row.timeout ?? 0 }}</template></el-table-column>
+              <el-table-column label="进行中/完成/超时" width="150" align="center"><template #default="{ row }">{{ row.accepted ?? 0 }} / {{ row.completed ?? 0 }} / {{ row.timeout ?? 0 }}</template></el-table-column>
               <el-table-column label="说明" min-width="140"><template #default="{ row }">{{ row.note || '—' }}</template></el-table-column>
             </el-table>
             <div v-if="!operatorCandidates.length" class="hint" style="padding: 6px 0">暂无候选人员</div>
@@ -313,7 +312,7 @@
       <el-alert type="warning" :closable="false" style="margin-bottom: 12px" show-icon>
         <template #title>截止时间必须晚于当前时间。</template>
       </el-alert>
-      <el-form label-width="88px">
+      <el-form label-width="116px">
         <div class="form-grid">
           <el-form-item label="作业名称" required>
             <el-input v-model="form.name" maxlength="40" show-word-limit placeholder="如：河东村小麦收割" />
@@ -324,11 +323,11 @@
           <el-form-item label="截止时间" required>
             <el-date-picker v-model="form.endTime" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" format="YYYY-MM-DD HH:mm" placeholder="必须晚于当前时间" style="width: 100%" />
           </el-form-item>
-          <el-form-item label="联系方式" required>
-            <el-input v-model="form.phoneNumber" maxlength="20" placeholder="11 位手机号" />
+          <el-form-item label="现场联系人电话" required>
+            <el-input v-model="form.phoneNumber" maxlength="20" placeholder="现场联系人（农户等）电话，机手据此联系" />
           </el-form-item>
           <el-form-item label="地块" class="full">
-            <el-select v-model="form.landPlotId" multiple filterable collapse-tags collapse-tags-tooltip placeholder="可多选地块" style="width: 100%">
+            <el-select v-model="form.landPlotId" multiple filterable collapse-tags collapse-tags-tooltip placeholder="可多选地块" style="width: 100%" @change="onLandChange">
               <el-option v-for="l in lands" :key="l.id" :label="`${l.name} · ${l.area}亩`" :value="l.id" />
             </el-select>
           </el-form-item>
@@ -363,7 +362,7 @@
         <div class="detail-grid">
           <div class="detail-field"><div class="detail-label">亩数</div><div class="detail-value num">{{ detail.area }} 亩</div></div>
           <div class="detail-field"><div class="detail-label">截止时间</div><div class="detail-value mono">{{ fmtTime(detail.endTime) }}</div></div>
-          <div class="detail-field"><div class="detail-label">联系方式</div><div class="detail-value mono">{{ detail.phoneNumber || '-' }}</div></div>
+          <div class="detail-field"><div class="detail-label">现场联系人电话</div><div class="detail-value mono">{{ detail.phoneNumber || '-' }}</div></div>
           <div class="detail-field"><div class="detail-label">发布人</div><div class="detail-value">{{ detail.createBy || '-' }}</div></div>
           <div class="detail-field"><div class="detail-label">地块</div><div class="detail-value">{{ joinText(detail.landPlotName) }}</div></div>
           <div class="detail-field"><div class="detail-label">作业类型</div><div class="detail-value">{{ joinText(detail.workTypeName) }}</div></div>
@@ -401,11 +400,6 @@
 
     <!-- 派单 -->
     <el-dialog v-model="assignVisible" :title="assignMode === 'batch' ? '批量派单' : '新建派单'" width="560px" :close-on-click-modal="false">
-      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px">
-        <template #title>
-          候选人员可能包含非机手账号，请核实身份后再派单。
-        </template>
-      </el-alert>
       <el-form label-width="92px">
         <el-form-item v-if="assignMode === 'single'" label="作业需求" required>
           <el-select v-model="assignForm.farmWorkId" filterable placeholder="选择待派作业需求" no-data-text="暂无可派作业（已认领/已派单/进行中的任务不会出现在这里）" style="width: 100%">
@@ -418,19 +412,23 @@
           </el-select>
         </el-form-item>
         <el-form-item label="机手" required>
-          <el-select v-model="assignForm.assigneeId" filterable placeholder="选择机手" style="width: 100%">
+          <el-select v-model="assignForm.assigneeId" filterable placeholder="选择机手" style="width: 100%" @change="onAssigneeChange">
             <el-option v-for="o in operatorCandidates" :key="o.userId" :label="candidateLabel(o)" :value="o.userId" />
           </el-select>
         </el-form-item>
         <el-form-item label="农机" required>
-          <el-select v-model="assignForm.machineId" filterable clearable placeholder="选择具体农机（哪台车干活）" style="width: 100%">
+          <el-select v-model="assignForm.machineId" filterable clearable placeholder="选择具体农机（哪台车干活）" no-data-text="暂无可派农机（全部在用或已下架）" style="width: 100%">
             <el-option
               v-for="m in machineOptions"
               :key="m.id"
-              :label="m.typeName ? `${m.name}（${m.typeName}）` : m.name"
+              :label="machineOptionLabel(m)"
               :value="m.id"
+              :disabled="m.occupied"
             />
           </el-select>
+          <div class="hint" style="margin-top: 4px; line-height: 1.6">
+            已被进行中派单占用的农机不可选择；完成、取消或超时后自动释放。批量派单会把这台农机同时绑定到本批全部任务。
+          </div>
         </el-form-item>
         <el-form-item label="截止时间" required>
           <el-date-picker v-model="assignForm.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm" placeholder="必须晚于当前时间" style="width: 100%" />
@@ -444,7 +442,7 @@
           <el-input v-model="assignForm.remark" maxlength="120" show-word-limit placeholder="可选" />
         </el-form-item>
       </el-form>
-      <div class="hint-line"><el-icon :size="13"><InfoFilled /></el-icon><span>同一作业已有待接单或进行中派单时无法重复派单。</span></div>
+      <div class="hint-line"><el-icon :size="13"><InfoFilled /></el-icon><span>派单后立即生效（无需机手接单）；同一作业已有进行中派单时无法重复派单，管理员可随时取消派单。</span></div>
       <template #footer>
         <el-button :disabled="assignSubmitting" @click="assignVisible = false">取消</el-button>
         <el-button type="primary" :loading="assignSubmitting" @click="submitAssign">确认派单</el-button>
@@ -473,7 +471,7 @@
             <div class="detail-field"><div class="detail-label">派单单价</div><div class="detail-value mono">{{ dispatchDetail.unitPrice == null ? '按规则价' : dispatchDetail.unitPrice + ' 元/亩' }}</div></div>
             <div class="detail-field"><div class="detail-label">截止时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.deadline) }}</div></div>
             <div class="detail-field"><div class="detail-label">派单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.dispatchTime) }}</div></div>
-            <div class="detail-field"><div class="detail-label">接单时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.acceptTime) }}</div></div>
+            <div class="detail-field"><div class="detail-label">生效时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.dispatchTime) }}</div></div>
             <div class="detail-field"><div class="detail-label">完成时间</div><div class="detail-value mono">{{ fmtTime(dispatchDetail.completeTime) }}</div></div>
             <div class="detail-field"><div class="detail-label">作业 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.farmWorkId || '-' }}</div></div>
             <div class="detail-field"><div class="detail-label">地块 ID</div><div class="detail-value mono" style="font-size: 11px">{{ dispatchDetail.plotId || '-' }}</div></div>
@@ -496,14 +494,14 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, InfoFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import {
-  acceptDispatch, cancelDispatch, completeDispatch,
+  cancelDispatch, completeDispatch,
   createTask, dispatchBatch, dispatchOne,
   getDispatch, getDispatchStats, getDispatchSuggestions, listDispatches,
-  listLands, listLandsForMap, listMachines, listTasks, listWorkTypes, refreshDispatchTimeout,
+  listLands, listLandsForMap, listDispatchMachineOptions, listTasks, listWorkTypes, refreshDispatchTimeout,
   revokeTask, updateTask
 } from '@/services/api'
 import { useUserStore } from '@/stores/user'
-import { hasAnyRole, isAdminUser, isSuperAdmin, isFinance } from '@/stores/permission'
+import { hasAnyRole, isAdminUser, isSuperAdmin, isFinance, isTeamLeader } from '@/stores/permission'
 // S14.59B：作业需求写操作按后端权限标识门禁（与 FarmWorkController 的 @ss.hasPermi 对应）
 import { checkPermi } from '@/utils/permission'
 import { listCrops } from '@/api/crop'
@@ -581,6 +579,12 @@ function statusText(status) {
   const n = Number(status)
   return n === 0 ? '可接单' : n === 1 ? '已结束' : `未知(${status})`
 }
+/* 有进行中的派单时，农活 status 仍是 0，列表应显示派单/接单状态 */
+function rowStatusText(row) {
+  // 取消「接收」环节：派单即生效；历史 DISPATCHED 也按进行中展示
+  if (row?.dispatchStatus === 'ACCEPTED' || row?.dispatchStatus === 'DISPATCHED') return '进行中'
+  return statusText(row?.status)
+}
 function isEnded(status) {
   if (status === null || status === undefined || status === '') return false
   const n = Number(status)
@@ -657,6 +661,19 @@ async function loadTasks() {
     ElMessage.error('查询作业需求失败：' + loadError.value)
   } finally {
     if (seq === listSeq) loading.value = false
+  }
+}
+
+/** 选地块时：现场联系人电话为空则自动带出地块户主电话（可再手动修改） */
+function onLandChange() {
+  if (String(form.phoneNumber || '').trim()) return
+  const ids = Array.isArray(form.landPlotId) ? form.landPlotId : []
+  for (const id of ids) {
+    const hit = lands.value.find((l) => String(l.id) === String(id))
+    if (hit?.ownerPhone) {
+      form.phoneNumber = String(hit.ownerPhone)
+      break
+    }
   }
 }
 
@@ -841,7 +858,7 @@ async function submitForm() {
   const area = Number(form.area)
   if (!Number.isFinite(area) || area <= 0) return ElMessage.warning('亩数必须为大于 0 的有效数字')
   if (!form.endTime) return ElMessage.warning('请选择截止时间')
-  if (!form.phoneNumber.trim()) return ElMessage.warning('请填写联系方式')
+  if (!form.phoneNumber.trim()) return ElMessage.warning('请填写现场联系人电话')
   const endTs = parseTime(form.endTime)
   // 后端会校验 endTime > now，提前本地拦截，避免一次无意义的失败请求
   if (endTs !== null && endTs <= Date.now()) return ElMessage.warning('截止时间必须晚于当前时间')
@@ -985,7 +1002,7 @@ const suggestions = ref(null)
 const suggestionsLoading = ref(false)
 
 const DISPATCH_STATUS_OPTIONS = [
-  { value: 'DISPATCHED', label: '待接单' },
+  // 取消「接收」环节后派单即生效，不再有待接单状态
   { value: 'ACCEPTED', label: '进行中' },
   { value: 'COMPLETED', label: '已完成' },
   { value: 'TIMEOUT', label: '已超时' },
@@ -1033,9 +1050,14 @@ function errText(error) {
 }
 function candidateLabel(o) {
   const name = o.nickName || o.userName || o.userId
-  const idle = o.idle ? '空闲' : '忙碌'
-  const rate = o.completionRate === null || o.completionRate === undefined ? '—' : o.completionRate
-  return `${name} · ${idle} · 完成率 ${rate}%`
+  const inflight = Number(o.inFlight) || 0
+  const idle = o.idle ? '空闲' : `忙碌（${inflight} 单在途）`
+  // 没有任何履约记录的人不写 0%，避免被误读成"完成率差"
+  const base = Number(o.completed) + inflight + Number(o.timeout)
+  const rateText = base === 0
+    ? '暂无履约记录'
+    : `完成率 ${o.completionRate === null || o.completionRate === undefined ? '—' : o.completionRate}%`
+  return `${name} · ${idle} · ${rateText}`
 }
 
 function handleTabChange(name) {
@@ -1145,10 +1167,7 @@ function handleDispatchSize(size) {
 function isMine(row) {
   return !!currentUserId.value && row.assigneeId === currentUserId.value
 }
-function canAccept(row) {
-  // S14.53C-5E：finance 显式排除，不展示也不允许触发接单
-  return !financeUser.value && !admin.value && row.status === 'DISPATCHED' && isMine(row)
-}
+                    /* 取消「接收」环节：派单即生效，不再需要机手点击接单 */
 function canComplete(row) {
   // S14.53C-5E：finance 显式排除，不展示也不允许触发完成
   return !financeUser.value && !admin.value && row.status === 'ACCEPTED' && isMine(row)
@@ -1171,17 +1190,6 @@ async function afterWrite(message) {
   if (message) ElMessage.success(message)
   await loadDispatches()
   if (admin.value) await loadStats()
-}
-async function doAccept(row) {
-  // S14.53C-8B：写操作函数级门禁（不只依赖按钮隐藏）
-  if (!canLoadTasks.value) return ElMessage.warning('当前角色没有派单操作权限')
-  if (!(await confirmAction(`确认接单「${row.dispatchNo || row.id}」？`))) return
-  try {
-    await acceptDispatch(row.id)
-    await afterWrite('已接单')
-  } catch (error) {
-    ElMessage.error('接单失败：' + errText(error))
-  }
 }
 async function doComplete(row) {
   // S14.53C-8B：写操作函数级门禁
@@ -1231,24 +1239,26 @@ const assignVisible = ref(false)
 const assignMode = ref('single')
 const assignSubmitting = ref(false)
 const assignForm = reactive({ farmWorkId: '', farmWorkIds: [], assigneeId: '', machineId: '', deadline: '', unitPrice: '', remark: '' })
-// 可选农机：派单必须落到具体设备（同一机手可能有多台车）
+// 可选农机：派单必须落到具体设备；仅上架农机，已被进行中派单占用的由后端标记并禁用
 const machineOptions = ref([])
-let machineOptionsLoaded = false
 async function loadMachineOptions() {
-  if (machineOptionsLoaded) return
   try {
-    const res = await listMachines({ pageNum: 1, pageSize: 500 })
-    const rows = Array.isArray(res?.rows) ? res.rows : (Array.isArray(res) ? res : [])
-    machineOptions.value = rows.map((m) => ({
-      id: String(m.id ?? m.raw?.id ?? ''),
-      name: m.name || m.raw?.name || String(m.id),
-      typeName: m.type || m.typeName || '',
-      workTypeIds: String(m.workTypeIds ?? m.raw?.workTypeIds ?? '')
-    })).filter((m) => m.id)
-    machineOptionsLoaded = true
+    machineOptions.value = await listDispatchMachineOptions(assignForm.assigneeId || undefined)
   } catch (e) {
     machineOptions.value = []
   }
+}
+// 片区规则：换了机手，只能选该机手所在片区的农机，旧选择作废
+function onAssigneeChange() {
+  assignForm.machineId = ''
+  loadMachineOptions()
+}
+function machineOptionLabel(m) {
+  if (!m) return ''
+  if (m.occupied) {
+    return `${m.name} · 已占用（${m.dispatchNo || '派单中'}${m.assigneeNick ? ' / ' + m.assigneeNick : ''}）`
+  }
+  return m.name
 }
 const assignTaskOptions = computed(() => {
   // 只使用后端下发的「待派作业」：已排除已认领、已派单、进行中、已完成的任务。
@@ -1275,6 +1285,8 @@ async function submitAssign() {
   if (assignMode.value === 'batch' && !assignForm.farmWorkIds.length) return ElMessage.warning('请至少选择一条作业需求')
   if (!assignForm.assigneeId) return ElMessage.warning('请选择机手')
   if (!assignForm.machineId) return ElMessage.warning('请选择农机（哪台车干活），否则无法确认实际作业设备')
+  const selectedMachine = machineOptions.value.find((m) => m.id === assignForm.machineId)
+  if (selectedMachine?.occupied) return ElMessage.warning('所选农机已被其他进行中派单占用，请重新选择')
   if (!assignForm.deadline) return ElMessage.warning('请选择截止时间')
   const deadlineTs = parseTime(assignForm.deadline)
   if (deadlineTs === null || deadlineTs <= Date.now()) return ElMessage.warning('截止时间必须晚于当前时间')
@@ -1290,6 +1302,7 @@ async function submitAssign() {
       const res = await dispatchBatch({
         farmWorkIds: assignForm.farmWorkIds,
         assigneeId: assignForm.assigneeId,
+        machineId: assignForm.machineId,
         deadline: assignForm.deadline,
         remark: assignForm.remark
       })
@@ -1321,6 +1334,7 @@ async function submitAssign() {
     }
   } finally {
     assignSubmitting.value = false
+    await loadMachineOptions()
   }
 }
 

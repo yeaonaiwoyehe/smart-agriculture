@@ -35,8 +35,8 @@ const SAMPLE_INTERVAL_MS = 5000
 const FLUSH_SIZE = 1
 /** 单次最多上报点数，与后端 MAX_REPORT_POINTS 对齐 */
 const MAX_BATCH = 100
-/** 本地队列上限 */
-const MAX_QUEUE = 300
+/** 本地队列上限（允许后台切换后一次补齐较长时间的路线点） */
+const MAX_QUEUE = 2000
 /** 路线模式的默认行进速度（米/秒）：18 km/h，仍压在 20 km/h 超速阈值下，演示时看得出机车在走 */
 const ROUTE_SPEED_MPS = 5
 
@@ -52,8 +52,24 @@ let route: LatLngPoint[] = []
 let routeCursor = 0
 /** 上一个路线采样点的时间戳，用于后台节流后补点 */
 let lastStamp = 0
-/** 单次最多补多少点（后台标签最多压到 1 分钟一次，12 点足够覆盖） */
-const MAX_CATCHUP_STEPS = 12
+/** 单次最多补多少点：浏览器后台标签会被节流（甚至暂停），切回时按实际间隔补齐，
+    2 小时以内都能补全（1440 = 2h / 5s）；超过 2 小时的部分不再补，避免一次灌入过多历史点。 */
+const MAX_CATCHUP_STEPS = 1440
+/**
+ * 路线模式下判定「异常跨步」的阈值（米）。
+ * 蛇形路径相邻两行之间，行尾到下一行行首的距离可能是几十米（斜边地块实测 86m），
+ * 不能按采样间距的 3 倍（75m）一刀切，否则会一直把正常换行当成跨步而卡在第二个点不动。
+ */
+let routeJumpLimit = 0
+/** 根据已生成路线里的最大相邻点间距计算阈值 */
+function computeRouteJumpLimit(stepMetres: number): number {
+  let maxGap = 0
+  for (let i = 1; i < route.length; i += 1) {
+    const d = metresBetween(route[i - 1], route[i])
+    if (d > maxGap) maxGap = d
+  }
+  return Math.max(stepMetres * 3, maxGap * 1.5)
+}
 /**
  * 上一次推出去的坐标与单号。
  * H5 端页面来回切换会重建上报器，如果每次都从路径第一个点重新出发，
@@ -118,9 +134,10 @@ function sampleOnce() {
         routeCursor = 1
       }
       const next = route[routeCursor++]
-      // 跨步太大说明路径/游标被重置过：就近重新接上，宁可少一个点，也不往平台塞一个瞬移点
+      // 跨步太大说明路径/游标被重置过：就近重新接上（按路线自身最大间距判定，换行不算异常）
       const stepMetres = ROUTE_SPEED_MPS * (SAMPLE_INTERVAL_MS / 1000)
-      if (lastPushed && metresBetween(lastPushed, next) > stepMetres * 3) {
+      const jumpLimit = routeJumpLimit || stepMetres * 3
+      if (lastPushed && metresBetween(lastPushed, next) > jumpLimit) {
         let best = routeCursor
         let bestD = Infinity
         for (let k = 0; k < route.length; k += 1) {
@@ -131,6 +148,9 @@ function sampleOnce() {
           }
         }
         routeCursor = Math.min(route.length - 1, best + 1)
+        // 记录游标为「最近点」，下一拍从相邻点继续；不能只 continue，
+        // 否则每一拍都算出同一跨步，永远卡住不再推点
+        lastPushed = { longitude: route[best].longitude, latitude: route[best].latitude }
         continue
       }
       pushPoint({
@@ -167,18 +187,29 @@ function sampleOnce() {
 async function flush() {
   if (flushing || !liveReporter.orderId || !queue.length) return
   flushing = true
-  const batch = queue.slice(0, MAX_BATCH)
   try {
-    const result = await reportLivePoints(liveReporter.orderId, batch)
-    // 只删除本次真正提交的那批点，期间新采的点保留
-    queue = queue.slice(batch.length)
-    liveReporter.pendingPoints = queue.length
-    liveReporter.acceptedPoints += Number(result?.accepted ?? 0)
-    liveReporter.outOfPlotPoints += Number(result?.outOfPlot ?? 0)
-    liveReporter.lastError = ''
-    liveReporter.lastSentAt = Date.now()
+    // 一次把队列发完：后台补点后可能有几百个点，单次只能发 100 个，
+    // 只发一批会让页面长时间显示「待上传」且结束作业时容易漏点。
+    while (liveReporter.orderId && queue.length) {
+      const batch = queue.slice(0, MAX_BATCH)
+      const result = await reportLivePoints(liveReporter.orderId, batch)
+      // 只删除本次真正提交的那批点，期间新采的点保留
+      queue = queue.slice(batch.length)
+      liveReporter.pendingPoints = queue.length
+      liveReporter.acceptedPoints += Number(result?.accepted ?? 0)
+      liveReporter.outOfPlotPoints += Number(result?.outOfPlot ?? 0)
+      liveReporter.lastError = ''
+      liveReporter.lastSentAt = Date.now()
+    }
   } catch (error: any) {
-    liveReporter.lastError = error?.message || '上报失败'
+    const message = error?.message || '上报失败'
+    liveReporter.lastError = message
+    // 作业已结束/不存在：后端明确拒绝，停止上报并丢弃无法接收的点，避免队列越积越多
+    if (/作业已结束|不能再上报实时定位|作业单不存在/.test(message)) {
+      queue = []
+      liveReporter.pendingPoints = 0
+      stopLiveReporting()
+    }
   } finally {
     flushing = false
   }
@@ -209,7 +240,11 @@ export function startLiveReporting(orderId: string, options: LiveStartOptions = 
     })
     if (!route.length) {
       liveReporter.lastError = '该任务缺少地块边界，已改用设备定位上报'
-    } else if (lastPushed || loadCursor(orderId)) {
+      routeJumpLimit = 0
+    } else {
+      routeJumpLimit = computeRouteJumpLimit(ROUTE_SPEED_MPS * (SAMPLE_INTERVAL_MS / 1000))
+    }
+    if (route.length && (lastPushed || loadCursor(orderId))) {
       // 同一单重开（页面切换 / 刷新重建上报器）：按最后坐标就近接上，别从第一个点重新出发
       const resumeAt = lastPushed || loadCursor(orderId)!
       let best = 0
@@ -258,6 +293,7 @@ export function stopLiveReporting() {
   flushTimer = null
   route = []
   routeCursor = 0
+  routeJumpLimit = 0
   lastStamp = 0
   // #ifdef H5
   if (typeof document !== 'undefined') {

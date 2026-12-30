@@ -13,7 +13,7 @@ import { useTaskStore } from '@/stores/task'
 import { formatArea } from '@/utils/format'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import SfDialog from '@/components/SfDialog.vue'
-import { go, goBack } from '@/utils/nav'
+import { go, goBack, openNavigation as openMapNavigation } from '@/utils/nav'
 
 const store = useTaskStore()
 const realMode = !isMockEnabled()
@@ -27,14 +27,17 @@ const modules: Array<{ key: ModuleKey; label: string }> = [
 const moduleKey = ref<ModuleKey>('tasks')
 
 const tabs: Array<{ scope: string; label: string; filter: TaskFilter }> = [
+  // 默认展示全部任务：首页「完成 / 总任务」统计的是全部任务，避免默认「今日」只看到当天任务、
+  // 和首页总任务数对不上
+  { scope: 'all', label: '全部', filter: 'all' },
   { scope: 'today', label: '今日', filter: 'all' },
-  { scope: 'pending', label: '待接收', filter: 'pending' },
+  // 取消「接收」环节：派单即待作业，不再有待接收分类
   { scope: 'todo', label: '待作业', filter: 'claimed' },
   { scope: 'doing', label: '进行中', filter: 'working' },
   { scope: 'done', label: '已完成', filter: 'done' },
   { scope: 'timeout', label: '已超时', filter: 'timeout' }
 ]
-const scope = ref('today')
+const scope = ref('all')
 
 // 支持从首页统计卡片直接打开指定分类，例如 /pages/task/index?tab=pending
 onLoad((options: any) => {
@@ -46,7 +49,7 @@ onLoad((options: any) => {
 
 const plots = ref<Plot[]>([])
 const plotLoading = ref(false)
-const donePlotIds = ref<number[]>([])
+const donePlotIds = ref<Array<string | number>>([])
 
 const todayKey = computed(() => {
   const d = new Date()
@@ -73,6 +76,7 @@ const visiblePlots = computed<Plot[]>(() => {
 
 const emptyTitle = computed(() => {
   const map: Record<string, string> = {
+    all: '还没有任务',
     today: '今天暂时没有任务',
     pending: '没有待接收的任务',
     todo: '没有待作业任务',
@@ -85,9 +89,10 @@ const emptyTitle = computed(() => {
 
 const emptySub = computed(() => {
   const map: Record<string, string> = {
+    all: '派单后会出现在这里',
     today: '有新的作业单会在这里出现',
     pending: '任务都接完了',
-    todo: '接收任务后会出现在这里',
+    todo: '派单后会出现在这里',
     doing: '开工后任务会出现在这里',
     done: '完成作业后会出现在这里',
     timeout: '暂无超时任务'
@@ -162,34 +167,14 @@ function openPlot(p: Plot) {
 }
 
 function navigateTo(t: Task) {
-  uni.openLocation({
+  openMapNavigation({
     latitude: t.plot.center.latitude,
     longitude: t.plot.center.longitude,
     name: t.plot.plotName,
-    address: t.plot.address,
-    fail: () => toast('当前环境不支持地图导航')
+    address: t.plot.address
   })
 }
 
-async function claim(t: Task) {
-  const ok = await confirmAction({
-    title: '确认接收任务',
-    content: `地块：${t.plot.plotName}\n作业：${t.workTypeName}\n面积：${formatArea(t.area)} 亩\n\n接单后将生成认领回执。`,
-    confirmText: '接收任务'
-  })
-  if (!ok) return
-  showLoading('接单中')
-  try {
-    const res = await store.claim(t.id)
-    hideLoading()
-    toast(`接单成功 · 回执 ${res.receiptNo}`)
-    await loadTasks()
-    go(`/pages/task/detail?id=${t.id}`)
-  } catch (e) {
-    hideLoading()
-    toast(errorMessage(e, '接单失败'))
-  }
-}
 </script>
 
 <template>
@@ -217,7 +202,7 @@ async function claim(t: Task) {
     </view>
 
     <template v-if="moduleKey === 'tasks'">
-      <scroll-view class="tabs-scroll" scroll-x :show-scrollbar="false">
+      <view class="tabs-scroll">
         <view class="tabs">
           <view
             v-for="t in tabs"
@@ -230,7 +215,7 @@ async function claim(t: Task) {
           </view>
           <view class="tab" @tap="go('/pages/work/history')">作业记录</view>
         </view>
-      </scroll-view>
+      </view>
 
       <view class="task-list" style="margin-top: 16rpx">
         <template v-if="store.loading && !tasks.length">
@@ -247,7 +232,6 @@ async function claim(t: Task) {
           :task="t"
           @view="openTask"
           @navigate="navigateTo"
-          @claim="claim"
         />
 
         <view v-if="!store.loading && !tasks.length" class="card empty">
@@ -346,11 +330,15 @@ async function claim(t: Task) {
 <style scoped>
 .tabs-scroll {
   width: 100%;
-  white-space: nowrap;
+  /* 不用横向滚动：网页端鼠标无法拖动 scroll-view，最右侧的「已完成 / 已超时 / 作业记录」会点不到。
+     改为换行展示，所有筛选与作业记录入口始终可见。 */
+  white-space: normal;
 }
 
 .tabs-scroll .tabs {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
   position: static;
   background: transparent;
   padding: 24rpx 36rpx 12rpx;
@@ -360,7 +348,7 @@ async function claim(t: Task) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-right: 12rpx;
+  margin-right: 0;
   flex: none;
 }
 

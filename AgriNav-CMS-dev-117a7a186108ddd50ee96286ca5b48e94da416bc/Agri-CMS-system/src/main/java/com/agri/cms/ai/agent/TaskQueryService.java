@@ -117,9 +117,10 @@ public class TaskQueryService {
                         .eq(FarmWork::getStatus, Constants.AVAILABLE)
                         .orderByDesc(FarmWork::getCreateTime));
 
-        // 1.5 额外查当前用户已认领的农活（无论 status 是什么）
-        // 首页"当前作业"显示的是 agent_task_claim 表里 CLAIMED 状态的任务，
-        // 这些任务的 farm_work.status 可能不是 AVAILABLE，所以需要单独查出来
+        // 1.5 额外查当前用户已认领、且尚未完成的农活。
+        // 认领记录（agent_task_claim）在完工后仍是 CLAIMED，若按认领记录无条件取，
+        // 已完成(3)/已下架(1)/已截止(4)的任务会继续出现在「我的任务」里，
+        // 导致问「今天有什么任务」时把已经干完的活也返回。
         List<FarmWork> myClaimedWorks = new ArrayList<>();
         if (currentUserId != null) {
             List<AgentTaskClaim> myClaims = claimMapper.selectList(
@@ -129,7 +130,10 @@ public class TaskQueryService {
             log.info("[A-11] currentUserId={}, myClaims.size()={}", currentUserId, myClaims.size());
             if (!myClaims.isEmpty()) {
                 List<String> claimedWorkIds = myClaims.stream().map(AgentTaskClaim::getFarmWorkId).toList();
-                myClaimedWorks = farmWorkMapper.selectBatchIds(claimedWorkIds);
+                myClaimedWorks = farmWorkMapper.selectList(
+                        new LambdaQueryWrapper<FarmWork>()
+                                .in(FarmWork::getId, claimedWorkIds)
+                                .eq(FarmWork::getStatus, Constants.AVAILABLE));
                 log.info("[A-11] myClaimedWorks.size()={}", myClaimedWorks.size());
             }
         }

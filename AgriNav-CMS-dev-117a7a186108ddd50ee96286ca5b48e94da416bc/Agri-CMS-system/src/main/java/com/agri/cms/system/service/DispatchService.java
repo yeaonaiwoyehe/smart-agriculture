@@ -25,7 +25,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -35,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 作业调度派单服务（A-19，MP-02）。
@@ -68,6 +72,10 @@ public class DispatchService {
     private final FarmWorkTypeMapper farmWorkTypeMapper;
     /** 作业类型字典：把 work_type 编码翻译成中文名称 */
     private final FieldWorkMapper fieldWorkMapper;
+    /** 单机派单串行锁：农机占用/农活重复是“先查后写”，用锁避免同实例并发派单穿透；多实例需换成 DB 锁/唯一约束 */
+    private final ReentrantLock dispatchLock = new ReentrantLock();
+    /** 单条派单事务模板：把“写派单 + 锁定农活认领”放在同一事务，失败回滚 */
+    private final TransactionTemplate transactionTemplate;
 
     public DispatchService(WorkDispatchMapper dispatchMapper,
                            FarmWorkInfoMapper farmWorkMapper,
@@ -77,7 +85,8 @@ public class DispatchService {
                            AgentTaskClaimMapper claimMapper,
                            AgriculturalMachineryInfoService machineInfoService,
                            FarmWorkTypeMapper farmWorkTypeMapper,
-                           FieldWorkMapper fieldWorkMapper) {
+                           FieldWorkMapper fieldWorkMapper,
+                           PlatformTransactionManager transactionManager) {
         this.dispatchMapper = dispatchMapper;
         this.farmWorkMapper = farmWorkMapper;
         this.workLandPlotMapper = workLandPlotMapper;
@@ -87,6 +96,7 @@ public class DispatchService {
         this.machineInfoService = machineInfoService;
         this.farmWorkTypeMapper = farmWorkTypeMapper;
         this.fieldWorkMapper = fieldWorkMapper;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /**
@@ -102,9 +112,16 @@ public class DispatchService {
         if (request.getFarmWorkId() == null || request.getFarmWorkId().isBlank()) {
             throw new ServiceException("派单需要指定农活");
         }
-        return doDispatch(request.getFarmWorkId(), request.getAssigneeId(),
-                request.getDeadline(), request.getRemark(), request.getUnitPrice(),
-                request.getMachineId(), operatorId);
+        dispatchLock.lock();
+        try {
+            // 单条派单整体放在一个事务里：写派单 + 锁定认领要么都成功、要么都回滚
+            return transactionTemplate.execute(status ->
+                    doDispatch(request.getFarmWorkId(), request.getAssigneeId(),
+                            request.getDeadline(), request.getRemark(), request.getUnitPrice(),
+                            request.getMachineId(), operatorId, false));
+        } finally {
+            dispatchLock.unlock();
+        }
     }
 
     /**
@@ -114,41 +131,66 @@ public class DispatchService {
         if (request == null || request.getFarmWorkIds() == null || request.getFarmWorkIds().isEmpty()) {
             throw new ServiceException("请至少选择一个农活进行批量派单");
         }
-        if (request.getAssigneeId() == null) {
-            throw new ServiceException("批量派单需要指定机手");
-        }
+          if (request.getAssigneeId() == null) {
+              throw new ServiceException("批量派单需要指定机手");
+          }
+          dispatchLock.lock();
+          try {
+              // 批量派单同一台农机绑定本批全部任务；先校验农机可用且未被其他派单占用，避免批内自锁
+              AgriculturalMachinery batchMachine = requireUsableMachine(request.getMachineId(), false);
 
-        List<WorkDispatch> result = new ArrayList<>();
-        List<String> failed = new ArrayList<>();
-        for (String farmWorkId : request.getFarmWorkIds()) {
-            try {
-                result.add(doDispatch(farmWorkId, request.getAssigneeId(),
-                        request.getDeadline(), request.getRemark(), null, null, operatorId));
-            } catch (ServiceException e) {
-                // 批量中个别农活失败不影响其余，收集后统一提示
-                failed.add(farmWorkId + "（" + e.getMessage() + "）");
-            }
-        }
-        if (!failed.isEmpty()) {
-            log.warn("[A-19] 批量派单部分失败：{}", failed);
-            throw new ServiceException("以下农活派单失败：" + String.join("；", failed));
-        }
-        return result;
+              List<WorkDispatch> result = new ArrayList<>();
+              List<String> failed = new ArrayList<>();
+              for (String farmWorkId : request.getFarmWorkIds()) {
+                  try {
+                      // 每条任务独立事务：失败只回滚该条，不留下半条派单/半条认领；整批仍保持“部分成功可核对”的既有语义
+                      WorkDispatch created = transactionTemplate.execute(status ->
+                              doDispatch(farmWorkId, request.getAssigneeId(),
+                                      request.getDeadline(), request.getRemark(), null,
+                                      batchMachine.getId(), operatorId, true));
+                      if (created != null) result.add(created);
+                  } catch (ServiceException e) {
+                      // 批量中个别农活失败不影响其余，收集后统一提示
+                      failed.add(farmWorkId + "（" + e.getMessage() + "）");
+                  }
+              }
+              if (!failed.isEmpty()) {
+                  log.warn("[A-19] 批量派单部分失败：{}", failed);
+                  throw new ServiceException("以下农活派单失败：" + String.join("；", failed));
+              }
+              return result;
+          } finally {
+              dispatchLock.unlock();
+          }
     }
 
     /**
      * 派单核心逻辑：校验农活、机手，防重复，落库。
      */
-    private WorkDispatch doDispatch(String farmWorkId, Long assigneeId,
-                                    LocalDateTime deadline, String remark,
-                                    java.math.BigDecimal unitPrice, String machineId, String operatorId) {
+      private WorkDispatch doDispatch(String farmWorkId, Long assigneeId,
+                                      LocalDateTime deadline, String remark,
+                                      java.math.BigDecimal unitPrice, String machineId, String operatorId,
+                                      boolean skipMachineOccupancyCheck) {
         // 校验农活存在且未结束
         FarmWork work = farmWorkMapper.selectById(farmWorkId);
         if (work == null) {
             throw new ServiceException("农活 " + farmWorkId + " 不存在");
         }
         if (work.getStatus() != null && work.getStatus() == 1) {
-            throw new ServiceException("农活 " + farmWorkId + " 已结束，无法派单");
+            throw new ServiceException("农活 " + farmWorkId + " 已下架，无法派单");
+        }
+        // 3 = 已完成：已完成的活不能再派一次，否则会重开作业、重复计面积
+        if (work.getStatus() != null && work.getStatus() == 3) {
+            throw new ServiceException("农活「" + work.getName() + "」已完成，不能重复派单");
+        }
+        if (work.getStatus() != null && work.getStatus() == 4) {
+            throw new ServiceException("农活「" + work.getName() + "」已截止，请先延长截止时间再派单");
+        }
+        // 已过截止时间的任务不允许再派单：即使定时任务还没把它置为已下架，
+        // 也不能把过期作业派给机手（否则派出去就是注定超时）
+        if (work.getEndTime() != null && work.getEndTime().isBefore(LocalDateTime.now())) {
+            throw new ServiceException("农活「" + work.getName() + "」已过截止时间（"
+                    + work.getEndTime() + "），请先延长截止时间再派单");
         }
 
         // 防重复：同一农活已有未结束的派单
@@ -202,9 +244,12 @@ public class DispatchService {
         dispatch.setAssigneeName(assignee.getUserName());
         dispatch.setAssigneeNick(assignee.getNickName());
         dispatch.setDeadline(deadline);
-        dispatch.setStatus(WorkDispatch.STATUS_DISPATCHED);
+        // 取消「接收」环节：派单即生效（管理员/队长可取消派单），直接进入 ACCEPTED，
+        // 机手端不再需要点「接收任务」；acceptTime 记为派单时间，历史统计/超时逻辑不受影响。
+        dispatch.setStatus(WorkDispatch.STATUS_ACCEPTED);
         dispatch.setDispatchBy(operatorId);
         dispatch.setDispatchTime(now);
+        dispatch.setAcceptTime(now);
         dispatch.setRemark(remark);
         dispatch.setUnitPrice(unitPrice);
         // 作业类型：从农活关联的 farm_work_type 取，落到派单上
@@ -220,23 +265,112 @@ public class DispatchService {
                 dispatch.setWorkTypeName(workType.getWorkName());
             }
         }
-        // 指定农机：同一机手可能有多台车，必须落到具体设备，结算/统计才有依据
-        if (machineId != null && !machineId.isBlank()) {
-            AgriculturalMachinery machine = machineInfoService.getById(machineId);
-            if (machine == null) {
-                throw new ServiceException("农机 " + machineId + " 不存在，请刷新后重新选择");
-            }
-            dispatch.setMachineId(machineId);
-            dispatch.setMachineName(machine.getName());
-        }
-        dispatchMapper.insert(dispatch);
+          // 指定农机：同一机手可能有多台车，必须落到具体设备，结算/统计才有依据
+          AgriculturalMachinery machine = requireUsableMachine(machineId, skipMachineOccupancyCheck);
+          // 片区规则：机手只能使用其所在片区的农机（管理员可以看全部，但选择时同样受此约束）
+          if (machine.getDeptId() != null && assignee.getDeptId() != null
+                  && !machine.getDeptId().equals(assignee.getDeptId())) {
+              throw new ServiceException("农机「" + machine.getName() + "」属于其他片区，"
+                      + "机手「" + assignee.getNickName() + "」只能使用本片区农机");
+          }
+          dispatch.setMachineId(machine.getId());
+          dispatch.setMachineName(machine.getName());
+          dispatchMapper.insert(dispatch);
         // 派单即锁定任务：写一条认领记录，App 端其他机手再认领会提示"已被认领"
         lockTaskToAssignee(farmWorkId, assignee, dispatch.getDispatchNo());
 
         log.info("[A-19] 派单成功：{} 农活={} 机手={} 时限={}",
                 dispatch.getDispatchNo(), farmWorkId, assigneeId, deadline);
-        return dispatch;
-    }
+          return dispatch;
+      }
+
+      /**
+       * 校验派单农机：必须指定、必须存在且处于上架状态（status=0）；默认还要未被任何未结束派单占用。
+       * 批量派单在批前用 skipOccupancy=false 校验一次，批内复用同一农机时传 true，避免批内自锁。
+       */
+      private AgriculturalMachinery requireUsableMachine(String machineId, boolean skipOccupancy) {
+          if (machineId == null || machineId.isBlank()) {
+              throw new ServiceException("派单必须指定农机（哪台车干活），请选择具体作业设备");
+          }
+          AgriculturalMachinery machine = machineInfoService.getById(machineId);
+          if (machine == null) {
+              throw new ServiceException("农机 " + machineId + " 不存在，请刷新后重新选择");
+          }
+          if (machine.getStatus() == null || machine.getStatus() != 0) {
+              throw new ServiceException("农机「" + machine.getName() + "」已下架或已注销，不能派单");
+          }
+          if (!skipOccupancy) {
+              WorkDispatch occupied = dispatchMapper.selectOne(new LambdaQueryWrapper<WorkDispatch>()
+                      .eq(WorkDispatch::getMachineId, machineId)
+                      .in(WorkDispatch::getStatus, OPEN_STATUSES)
+                      // 已过截止时间的单不再视为占用（定时任务会将其置为 TIMEOUT 并释放认领）
+                      .and(w -> w.isNull(WorkDispatch::getDeadline).or().gt(WorkDispatch::getDeadline, LocalDateTime.now()))
+                      .orderByDesc(WorkDispatch::getDispatchTime)
+                      .last("limit 1"));
+              if (occupied != null) {
+                  String who = occupied.getAssigneeNick() != null && !occupied.getAssigneeNick().isBlank()
+                          ? occupied.getAssigneeNick() : occupied.getAssigneeName();
+                  throw new ServiceException("农机「" + machine.getName() + "」已被派单「"
+                          + occupied.getDispatchNo() + "」占用"
+                          + (who != null && !who.isBlank() ? "（机手 " + who + "）" : "")
+                          + "，请先完成/取消该派单或选择其他农机");
+              }
+          }
+          return machine;
+      }
+
+      /**
+       * 派单可选农机：仅上架农机，并标记当前是否被未结束派单占用（前端禁用占用项）。
+       */
+      public List<Map<String, Object>> machineOptions(Long assigneeId) {
+          // 先刷新超时：避免超期派单继续把农机标成“占用”
+          markTimeout();
+          // 片区规则：指定了机手时，只能选该机手所在片区的农机
+          Long assigneeDeptId = null;
+          if (assigneeId != null) {
+              SysUser assignee = sysUserMapper.selectUserById(assigneeId);
+              if (assignee != null) {
+                  assigneeDeptId = assignee.getDeptId();
+              }
+          }
+          LambdaQueryWrapper<AgriculturalMachinery> wrapper = new LambdaQueryWrapper<AgriculturalMachinery>()
+                  .eq(AgriculturalMachinery::getStatus, 0);
+          if (assigneeDeptId != null) {
+              wrapper.eq(AgriculturalMachinery::getDeptId, assigneeDeptId);
+          } else if (LoginScope.current().isTeamLeader()) {
+              wrapper.eq(AgriculturalMachinery::getDeptId, LoginScope.current().getDeptId());
+          }
+          wrapper.orderByAsc(AgriculturalMachinery::getName);
+          List<AgriculturalMachinery> machines = machineInfoService.list(wrapper);
+          List<WorkDispatch> open = dispatchMapper.selectList(new LambdaQueryWrapper<WorkDispatch>()
+                  .in(WorkDispatch::getStatus, OPEN_STATUSES)
+                  .and(w -> w.isNull(WorkDispatch::getDeadline).or().gt(WorkDispatch::getDeadline, LocalDateTime.now()))
+                  .isNotNull(WorkDispatch::getMachineId)
+                  .ne(WorkDispatch::getMachineId, ""));
+          Map<String, WorkDispatch> busy = new LinkedHashMap<>();
+          for (WorkDispatch d : open) {
+              if (d.getMachineId() != null && !d.getMachineId().isBlank()) {
+                  busy.putIfAbsent(d.getMachineId(), d);
+              }
+          }
+          List<Map<String, Object>> options = new ArrayList<>();
+          for (AgriculturalMachinery m : machines) {
+              Map<String, Object> row = new LinkedHashMap<>();
+              row.put("id", m.getId());
+              row.put("name", m.getName());
+              row.put("typeId", m.getTypeId());
+              WorkDispatch d = busy.get(m.getId());
+              row.put("occupied", d != null);
+              if (d != null) {
+                  row.put("dispatchNo", d.getDispatchNo());
+                  row.put("assigneeNick", d.getAssigneeNick() != null && !d.getAssigneeNick().isBlank()
+                          ? d.getAssigneeNick() : d.getAssigneeName());
+                  row.put("deadline", d.getDeadline() == null ? null : d.getDeadline().toString());
+              }
+              options.add(row);
+          }
+          return options;
+      }
 
     /**
      * 机手接单：仅被派机手本人可操作，待接单 -> 进行中。
@@ -314,6 +448,22 @@ public class DispatchService {
             log.info("[A-19] 标记超时派单 {} 条，操作人={}", overdue.size(), operator);
         }
         return overdue.size();
+    }
+
+    /**
+     * 定时超时检查：派单超时不能只靠“有人打开页面”才触发，否则超期单会长期占用农机。
+     * 每 1 分钟刷新一次；currentOperator() 对无安全上下文返回 system/scheduled。
+     */
+    @Scheduled(cron = "0 */1 * * * ?", zone = "Asia/Shanghai")
+    public void autoMarkTimeout() {
+        try {
+            int count = markTimeout();
+            if (count > 0) {
+                log.info("[A-19] 定时超时检查：标记超时派单 {} 条", count);
+            }
+        } catch (Exception e) {
+            log.warn("[A-19] 定时超时检查失败：{}", e.getMessage());
+        }
     }
 
     /**

@@ -69,6 +69,7 @@ public interface TrajectoryLiveMapper {
                    ) lp ON TRUE
              WHERE t.status = 0
                AND t.area IS NULL
+               AND COALESCE(t.paused, false) = false
                AND (CAST(#{phone,jdbcType=VARCHAR} AS varchar) IS NULL OR t.phone_number = #{phone})
              ORDER BY lp.device_time DESC NULLS LAST, t.start_time DESC NULLS LAST
             """)

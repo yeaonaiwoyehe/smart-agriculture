@@ -6,10 +6,11 @@
     >
       <template #actions>
         <!-- S14.53C-6D：写操作后端依赖 field:square:*（sys_menu 未落地，非管理员必 403），按钮仅管理员可见 -->
-        <el-button v-if="adminUser" :icon="Plus" @click="openCreate">新增地块</el-button>
-        <el-button v-if="adminUser" :icon="Upload" @click="importVisible = true">导入地块</el-button>
+        <el-button v-if="adminUser" type="primary" :icon="Upload" @click="importVisible = true">Excel 导入（推荐）</el-button>
+        <el-button v-if="adminUser" :icon="Plus" @click="openCreate">精确新增（高级）</el-button>
+        <el-button v-if="adminUser" :icon="OfficeBuilding" @click="openRegionManager">片区管理</el-button>
         <!-- 地块 AI 助手：finance/未识别角色整页不加载地块数据，入口一并关闭 -->
-        <el-button v-if="!blocked" type="primary" :icon="MagicStick" @click="agentVisible = true">地块 AI 助手</el-button>
+        <el-button v-if="!blocked" :icon="MagicStick" @click="agentVisible = true">地块 AI 助手</el-button>
       </template>
     </PageHeader>
 
@@ -22,26 +23,28 @@
       <template #default><el-button size="small" type="primary" @click="loadLands">重试</el-button></template>
     </el-alert>
 
-    <div v-if="!blocked" class="grid cols-4">
-      <StatCard label="地块总数" :value="summary?.total ?? '—'" unit="块" icon="MapLocation" foot="当前账号可见地块" />
-      <StatCard label="总面积" :value="summary?.area.toFixed(1) ?? '—'" unit="亩" icon="DataLine" foot="当前账号可见地块" />
+    <div v-if="!blocked" class="grid cols-3">
+      <StatCard label="地块总数" :value="overview?.total ?? '—'" unit="块" icon="MapLocation" :foot="hasFilter ? '当前筛选结果' : '当前账号可见地块'" />
+      <StatCard label="总面积" :value="overview ? overview.area.toFixed(2) : '—'" unit="亩" icon="DataLine" :foot="hasFilter ? '当前筛选结果' : '当前账号可见地块'" />
       <StatCard label="一地一码覆盖率"
-        :value="summary?.total ? (summary.codedCount / summary.total * 100).toFixed(2) : '—'"
-        unit="%" icon="CircleCheck" foot="当前账号可见地块" />
-      <StatCard label="待作业地块" :value="summary?.demoCount ? summary.pendingCount : '—'"
-        unit="块" icon="Warning" tone="amber" :foot="summary?.demoCount ? '按模拟作业状态统计' : '暂无地块作业状态'" />
+        :value="overview?.total ? (overview.codedCount / overview.total * 100).toFixed(2) : '—'"
+        unit="%" icon="CircleCheck" :foot="hasFilter ? '当前筛选结果' : '当前账号可见地块'" />
     </div>
 
     <div v-if="!blocked" class="filter-bar mt-3">
-      <el-input v-model="keyword" placeholder="搜索名称 / 编码 / 地址" clearable style="width: 242px" />
-      <el-select v-model="district" placeholder="片区" style="width: 118px">
-        <el-option label="全部" value="" />
-        <el-option v-for="d in summary?.districts ?? []" :key="d" :label="d" :value="d" />
+      <el-input v-model="keyword" placeholder="搜索名称 / 编码 / 地址 / 片区" clearable style="width: 250px" />
+      <el-select v-model="district" placeholder="片区" clearable style="width: 158px">
+        <el-option label="全部片区" value="" />
+        <el-option v-for="d in overview?.districts ?? []" :key="d.name" :label="`${d.name}（${d.plotCount}块 / ${d.area.toFixed(2)}亩）`" :value="d.name" />
       </el-select>
       <div class="grow" />
+      <span v-if="hasFilter" class="filter-hint" data-testid="ledger-filter-result">
+        筛选结果：{{ overview?.total ?? 0 }} 块 · {{ (overview?.area ?? 0).toFixed(2) }} 亩
+      </span>
       <span class="filter-hint">已选 {{ selectedRows.length }} 块</span>
       <el-button :disabled="selectedRows.length !== 1" @click="batchSplit">拆分</el-button>
       <el-button :disabled="selectedRows.length !== 2" @click="batchMerge">合并</el-button>
+      <el-button v-if="adminUser" :disabled="!selectedRows.length" @click="openAssignRegion">调整片区</el-button>
     </div>
 
     <div v-if="!blocked" class="land-grid">
@@ -63,7 +66,8 @@
         </div>
       </PanelCard>
 
-      <PanelCard v-loading="loading" title="地块台账" :sub="`共 ${landPageTotal} 块`" tight>
+      <PanelCard v-loading="loading" title="地块台账"
+        :sub="`共 ${landPageTotal} 块${hasFilter ? ` · 筛选合计 ${(overview?.area ?? 0).toFixed(2)} 亩` : ''}`" tight>
         <el-table
           :data="lands"
           size="small"
@@ -82,20 +86,11 @@
           <el-table-column label="名称" min-width="108" show-overflow-tooltip>
             <template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template>
           </el-table-column>
-          <el-table-column label="村/片区" min-width="98">
-            <template #default="{ row }">
-              <div v-if="row.village" class="name-cell">{{ row.village }}</div>
-              <div class="sub-cell">{{ row.district }}</div>
-            </template>
-          </el-table-column>
+      <el-table-column label="片区" min-width="98">
+        <template #default="{ row }"><span class="cell-main">{{ row.district || '未分片区' }}</span></template>
+      </el-table-column>
           <el-table-column label="面积（亩）" width="77" align="right">
             <template #default="{ row }"><span class="num ledger-number">{{ row.area === null ? '—' : row.area.toFixed(3) }}</span></template>
-          </el-table-column>
-          <el-table-column label="分组归属" min-width="132">
-            <template #default="{ row }">
-              <div class="sub-cell">行政村：{{ villageGroupLabel(row) }}</div>
-              <div class="sub-cell">片区：{{ regionGroupLabel(row) }}</div>
-            </template>
           </el-table-column>
           <el-table-column label="操作" width="150">
             <template #default="{ row }">
@@ -131,9 +126,6 @@
         :description="boundaryResult.inBounds === null
           ? '后端未返回是否可作业判定'
           : boundaryResult.inBounds ? '该点可用于作业核算' : '该点不在可作业范围内'" />
-      <p class="hint" style="font-size: 11.5px; margin: 8px 0 0">
-        只读接口 GET /landPlot/boundary/check，后端按当前账号校验地块归属，不写入任何核算结果。
-      </p>
       <template #footer>
         <el-button @click="boundaryVisible = false">关闭</el-button>
         <el-button type="primary" :loading="boundaryLoading" @click="submitBoundary">开始检查</el-button>
@@ -150,7 +142,7 @@
         <div class="detail-head">
           <div style="min-width: 0">
             <div class="detail-title">{{ detail.name }}</div>
-            <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.address || '地址未填写' }} · {{ detail.village || '—' }} · 当前版本 {{ detail.version || '—' }}</div>
+      <div class="detail-sub mono">{{ detail.code || '未返回编码' }} · {{ detail.address || '地址未填写' }} · {{ detail.district || '未分片区' }}</div>
             <div v-if="detailLoading" class="hint" role="status">补充信息加载中…</div>
           </div>
           <StatusTag v-if="detail.status" :status="detail.status" />
@@ -158,7 +150,7 @@
           <el-button size="small" :icon="CopyDocument" class="copy-btn" @click="copyCode">复制一地一码</el-button>
         </div>
 
-        <div class="detail-grid">
+        <div class="detail-grid land-detail-card">
           <div v-if="detail.raw.address" class="detail-field"><div class="detail-label">地址</div><div class="detail-value">{{ detail.raw.address }}</div></div>
           <div v-if="detail.owner" class="detail-field"><div class="detail-label">权属</div><div class="detail-value">{{ detail.owner }}</div></div>
           <div v-if="detail.soil" class="detail-field"><div class="detail-label">土壤类型</div><div class="detail-value">{{ detail.soil }}</div></div>
@@ -167,7 +159,7 @@
           <div v-if="detail.quality" class="detail-field"><div class="detail-label">质量要求</div><div class="detail-value">{{ detail.quality }}</div></div>
           <div v-if="detail.updatedAt" class="detail-field"><div class="detail-label">更新时间</div><div class="detail-value">{{ detail.updatedAt }}</div></div>
           <div class="detail-field"><div class="detail-label">核算面积</div><div class="detail-value">{{ detail.area === null ? '—' : detail.area.toFixed(3) + ' 亩' }}</div></div>
-          <div class="detail-field"><div class="detail-label">分组归属</div><div class="detail-value">{{ detailGroupText }}</div></div>
+      <div class="detail-field"><div class="detail-label">片区</div><div class="detail-value">{{ detail.district || '未分片区' }}</div></div>
         </div>
 
         <div v-if="detail.image" class="detail-photo mt-3">
@@ -198,76 +190,8 @@
           :show-legend="false"
           class="mt-3"
         />
-
-        <el-tabs v-model="detailTab" class="mt-3">
-          <el-tab-pane label="基础信息" name="base">
-            <div class="grid cols-2">
-              <div class="mini-metric"><div class="v num">{{ detail.workCount === null ? '—' : detail.workCount }}</div><div class="l">累计作业次数</div></div>
-              <div class="mini-metric"><div class="v num">{{ detail.lastWork || '—' }}</div><div class="l">最近作业日期</div></div>
-              <div class="mini-metric"><div class="v num">{{ detail.version || '—' }}</div><div class="l">当前版本</div></div>
-            </div>
-          </el-tab-pane>
-          <el-tab-pane v-if="adminUser" label="历史版本" name="history">
-            <div v-if="boundaryHistoryLoading && !boundaryHistory.length" class="empty" role="status">边界版本加载中…</div>
-            <el-alert v-if="boundaryHistoryError" :title="boundaryHistoryError" type="error" :closable="false" />
-            <el-table v-if="boundaryHistory.length" :data="boundaryHistory" size="small">
-              <el-table-column prop="id" label="边界版本" min-width="86" />
-              <el-table-column prop="areaMu" label="面积（亩）" min-width="90" />
-              <el-table-column prop="changedBy" label="操作人" min-width="86" />
-              <el-table-column prop="changedAt" label="变更时间" min-width="160" />
-              <el-table-column label="操作" width="100">
-                <template #default="{ row }">
-                  <el-button link type="primary" @click="adjustBoundary(row)">查看对比</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-            <el-button v-if="hasMoreBoundaryVersions" text size="small" :loading="boundaryHistoryLoading" @click="loadBoundaryVersions(true)">加载更多</el-button>
-            <div v-if="mergeHistoryLoading" class="empty" role="status">合并来源加载中…</div>
-            <el-alert v-else-if="mergeHistoryError" :title="mergeHistoryError" type="error" :closable="false" />
-            <el-table v-else-if="mergeHistory.length" :data="mergeHistory" size="small">
-              <el-table-column label="合并前地块" min-width="130">
-                <template #default="{ row }">{{ row.snapshot.land_name }}</template>
-              </el-table-column>
-              <el-table-column label="原编码" min-width="150">
-                <template #default="{ row }">{{ row.snapshot.plot_code || row.sourceId }}</template>
-              </el-table-column>
-              <el-table-column prop="createdAt" label="合并时间" min-width="150" />
-            </el-table>
-            <el-timeline>
-              <el-timeline-item v-for="h in detail.history" :key="h.version" :timestamp="h.at" placement="top">
-                <div class="strong" style="font-size: 12.5px">{{ h.version }} · {{ h.user }}</div>
-                <div class="hint" style="font-size: 11.5px">{{ h.note }}</div>
-              </el-timeline-item>
-            </el-timeline>
-            <div v-if="!boundaryHistoryLoading && !boundaryHistoryError && !boundaryHistory.length && !mergeHistoryLoading && !mergeHistoryError && !mergeHistory.length && !detail.history.length" class="empty">
-              暂无历史记录
-            </div>
-          </el-tab-pane>
-          <el-tab-pane label="作业记录" name="orders" lazy>
-            <!-- S14.53C-6D：作业记录数据源无片区数据范围，仅管理员加载；team_leader 显示明确暂不可用 -->
-            <template v-if="adminUser">
-              <el-alert v-if="landOrdersError" :title="landOrdersError" :closable="false" type="error" show-icon />
-              <div v-else-if="landOrdersLoading" class="empty" role="status">作业记录加载中…</div>
-              <el-table v-else-if="landOrders.length" :data="landOrders" size="small">
-                <el-table-column prop="id" label="作业单号" width="132" />
-                <el-table-column label="作业面积" width="86">
-                  <template #default="{ row }"><span class="num">{{ row.effectiveArea == null ? '—' : row.effectiveArea + ' 亩' }}</span></template>
-                </el-table-column>
-                <el-table-column prop="operatorName" label="农机手" min-width="76" />
-                <el-table-column label="状态" width="76">
-                  <template #default="{ row }"><StatusTag :status="row.status" /></template>
-                </el-table-column>
-              </el-table>
-              <div v-else class="empty">该地块暂无作业记录</div>
-              <el-pagination v-if="landOrdersTotal > landOrdersPageSize" v-model:current-page="landOrdersPage"
-                :page-size="landOrdersPageSize" :total="landOrdersTotal" layout="prev, pager, next" small />
-            </template>
-            <div v-else class="empty">作业记录暂不可用：数据源接口未提供片区数据范围，无法确认记录归属，不加载展示。</div>
-          </el-tab-pane>
-        </el-tabs>
       </div>
       <template #footer>
-        <el-button @click="defaultsTarget = detail">作业配置</el-button>
         <el-button @click="adjustBoundary()">边界微调</el-button>
         <el-button @click="splitCurrent">拆分地块</el-button>
         <el-button type="primary" @click="mergeCurrent">合并地块</el-button>
@@ -277,10 +201,20 @@
     <el-dialog v-model="importVisible" title="导入地块" width="520px">
       <div class="upload-zone">
         <el-icon :size="26"><UploadFilled /></el-icon>
-        <div class="upload-title">{{ fileName || '支持 GeoJSON(.geojson/.json) 或 Shapefile ZIP(.zip)' }}</div>
-        <div class="hint" style="font-size: 11px">单文件不超过 10MB；确认后先由后端预检（dryRun），预检通过才写入地块</div>
-        <input ref="fileInput" type="file" accept=".zip,.json,.geojson" hidden @change="onFilePicked" />
+        <div class="upload-title">{{ fileName || '支持 Excel(.xlsx/.xls) 批量导入（推荐）' }}</div>
+        <div class="hint" style="font-size: 11px">单文件不超过 10MB；示例已预填「河北师范大学」演示地块，可直接导入；规则/不规则写法见「更多示例」；确认后先预检（dryRun），预检通过才写入地块</div>
+        <input ref="fileInput" type="file" accept=".xlsx,.xls,.zip,.json,.geojson" hidden @change="onFilePicked" />
         <el-button size="small" class="mt-2" @click="pickFile">选择文件</el-button>
+      </div>
+      <div class="import-sample">
+        <el-icon :size="13"><Download /></el-icon>
+        <span class="hint">没有现成文件？下载示例：</span>
+        <a class="primary" :href="sampleExcelUrl" download="地块导入示例.xlsx">Excel 示例（河北师范大学）</a>
+        <span class="sample-sep">|</span>
+        <span class="hint">进阶：</span>
+        <a :href="sampleGeoJsonUrl" download="地块导入示例.geojson">GeoJSON</a>
+        <span class="sample-sep">/</span>
+        <a :href="sampleShapefileUrl" download="地块导入示例-Shapefile.zip">Shapefile ZIP</a>
       </div>
       <div v-if="importPreview" class="hint-line mt-2">
         <el-icon :size="13"><InfoFilled /></el-icon>
@@ -306,56 +240,171 @@
       </template>
     </el-dialog>
 
-    <!-- 新增 / 编辑地块：字段与后端 LandPlotVO 校验注解一致，file 为后端必填参数 -->
-    <el-dialog v-model="formVisible" :title="formMode === 'create' ? '新增地块' : '编辑地块'" width="580px" :close-on-click-modal="false">
+    <!-- 精确新增/编辑地块：普通新增请优先用 Excel 导入；本表单面向 WKT 边界/影像/权属等专业信息 -->
+    <el-dialog v-model="formVisible" :title="formMode === 'create' ? '精确新增地块（高级）' : '编辑地块'" width="620px" :close-on-click-modal="false">
+      <el-alert v-if="formMode === 'create'" type="info" :closable="false" show-icon class="land-form-tip">
+        <template #title>普通新增/批量录入，推荐用 Excel 导入（更简单）</template>
+        <template #default>
+          一行一块地：填地块编号、名称、地址、中心点+面积即可；本表单用于精确边界 WKT、权属等专业数据。
+          <el-button link type="primary" size="small" @click="switchToExcelImport">改用 Excel 导入 →</el-button>
+        </template>
+      </el-alert>
       <el-alert v-if="formError" type="error" :closable="false" show-icon :title="formError" style="margin-bottom: 10px" />
       <el-form label-width="92px">
         <el-form-item label="地块名称" required><el-input v-model="landForm.landName" maxlength="50" placeholder="如：示范田-13 规则矩形" /></el-form-item>
         <el-form-item label="地块类型" required><el-input v-model="landForm.landType" placeholder="后端取值示例：新增 / 插花地" /></el-form-item>
+        <el-form-item label="所属片区" required>
+          <div style="width: 100%">
+            <el-select v-model="landForm.deptId" placeholder="请选择所属片区" style="width: 100%" :loading="regionLoading">
+              <el-option v-for="r in regions" :key="r.deptId" :label="r.deptName" :value="r.deptId" />
+            </el-select>
+          </div>
+        </el-form-item>
         <el-form-item label="地块地址" required>
           <div style="width: 100%">
             <AddressCascade ref="addressCascadeRef" v-model="landForm.address" />
+            <el-input v-model="landForm.villageName" maxlength="30" placeholder="村名，如：张家庄村" style="margin-top: 8px" />
             <div v-if="legacyAddress && !landForm.address" class="hint" style="margin-top: 4px">
-              历史地址：{{ legacyAddress }}（后端未保存行政区划编码，重新选择将覆盖原地址）
+              历史地址：{{ legacyAddress }}
             </div>
           </div>
         </el-form-item>
         <el-form-item label="地块面积" required>
-          <el-input-number v-model="landForm.landArea" :min="0.01" :precision="2" :step="0.5" style="width: 160px" />
-          <span class="hint" style="margin-left: 8px">亩，必须大于 0</span>
-        </el-form-item>
-        <el-form-item label="边界 WKT" required>
           <div style="width: 100%">
-            <el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" />
-            <div class="hint" style="margin-top: 4px; line-height: 1.6">
-              边界只圈耕种地块本身：沿田埂或路肩内侧走线，机耕道、生产路、沟渠、树带以及相邻地块都不要圈进来；
-              地块有缺角、被道路切开的，就按实际形状多点描边，不要为了好画直接框成矩形。
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+              <el-input-number v-model="landForm.landArea" :min="0.01" :precision="2" :step="0.5" style="width: 160px" />
+              <span class="hint">亩，必须大于 0</span>
+              <el-button link type="primary" size="small" @click="calcAreaFromBoundary()">按边界算面积</el-button>
             </div>
           </div>
         </el-form-item>
-        <el-form-item label="中心点 WKT" required><el-input v-model="landForm.centerPoint" placeholder="POINT(lng lat)" /></el-form-item>
-        <el-form-item label="测量方法" required><el-input v-model="landForm.measurementMethod" placeholder="如：无人机测绘 / RTK 打点" /></el-form-item>
-        <el-form-item label="所属者" required><el-input v-model="landForm.ownerName" placeholder="权属人姓名" /></el-form-item>
-        <el-form-item label="所属者电话" required><el-input v-model="landForm.ownerPhone" maxlength="20" placeholder="联系电话" /></el-form-item>
-        <el-form-item label="地块影像" :required="formMode === 'create'">
-          <input ref="formFileInput" type="file" accept="image/*" style="display: none" @change="onPickFormFile" />
-          <el-button :icon="Picture" @click="formFileInput?.click()">选择图片</el-button>
-          <span class="hint" style="margin-left: 8px">{{ formFileName || (formMode === 'create' ? '新增需上传地块影像' : '不选则保留原图') }}</span>
-        </el-form-item>
+        <el-collapse v-model="advancedOpen" class="land-advanced">
+          <el-collapse-item name="advanced">
+            <template #title>
+              <span class="adv-title">高级信息：边界 WKT / 中心点 / 测量方法 / 权属</span>
+              <span class="adv-sub">（可点「地图描边」自动生成，不用手写 WKT）</span>
+            </template>
+            <el-form-item label="边界 WKT" required>
+              <div style="width: 100%">
+                <div class="wkt-row">
+                  <el-input v-model="landForm.boundary" type="textarea" :rows="3" placeholder="POLYGON((lng lat, lng lat, ...))" style="flex: 1" @blur="calcAreaFromBoundary(true)" />
+                  <el-button :icon="MapLocation" @click="openDrawBoundary">地图描边</el-button>
+                </div>
+                <div class="hint" style="margin-top: 4px; line-height: 1.6">
+                  推荐点「地图描边」：在卫星图上沿田块边界依次点选，自动回填 WKT 与中心点；也可粘贴已有测绘 WKT。
+                </div>
+              </div>
+            </el-form-item>
+            <el-form-item label="中心点 WKT" required><el-input v-model="landForm.centerPoint" placeholder="POINT(lng lat)" /></el-form-item>
+            <el-form-item label="测量方法" required><el-input v-model="landForm.measurementMethod" placeholder="默认：人工录入；可改为地图描边 / 无人机测绘 / RTK 打点" /></el-form-item>
+            <el-form-item label="所属者" required><el-input v-model="landForm.ownerName" placeholder="权属人姓名" /></el-form-item>
+            <el-form-item label="所属者电话" required><el-input v-model="landForm.ownerPhone" maxlength="20" placeholder="联系电话" /></el-form-item>
+          </el-collapse-item>
+        </el-collapse>
       </el-form>
-      <div class="hint-line">
-        <el-icon :size="13"><InfoFilled /></el-icon>
-        <span>校验规则与后端 LandPlotVO 一致；后端新增/修改均要求 multipart 的 landPlot(JSON) 与 file 两个参数。</span>
-      </div>
       <template #footer>
         <el-button @click="formVisible = false">取消</el-button>
         <el-button type="primary" :loading="formSaving" @click="submitLandForm">{{ formMode === 'create' ? '确认新增' : '保存修改' }}</el-button>
       </template>
     </el-dialog>
 
+    <el-dialog v-model="drawVisible" title="地图描边生成边界" width="900px" append-to-body destroy-on-close :close-on-click-modal="false">
+      <div class="draw-hint">
+        <el-icon :size="14"><InfoFilled /></el-icon>
+        <span>在卫星图上沿地块边界依次点击，双击结束，再点右侧「回填到表单」；边界 WKT、中心点和按边界计算的亩数会自动写入表单。</span>
+      </div>
+      <iframe :src="drawUrl" class="draw-frame" title="地图描边工具" />
+    </el-dialog>
+
     <el-drawer v-model="agentVisible" :size="520" :with-header="false">
       <AgentSidePanel agent-id="MA-05" title="地块 AI 助手" desc="基于地块主数据回答，不修改正式数据" :height="660" />
     </el-drawer>
+
+    <!-- 片区管理：统一为组织部门（田野通下二级部门），和地块/账号的片区数据权限同一口径 -->
+    <el-drawer v-model="regionManagerVisible" title="片区管理" :size="860" destroy-on-close>
+      <div class="region-toolbar">
+        <el-button type="primary" :icon="Plus" @click="openRegionForm()">新增片区</el-button>
+      </div>
+      <el-table :data="regions" v-loading="regionLoading" size="small" style="width: 100%">
+        <el-table-column prop="deptName" label="片区名称" min-width="130" />
+        <el-table-column label="负责人" width="90">
+          <template #default="{ row }">{{ row.leader || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="联系电话" width="128">
+          <template #default="{ row }"><span class="mono">{{ row.phone || '—' }}</span></template>
+        </el-table-column>
+        <el-table-column prop="orderNum" label="排序" width="62" />
+        <el-table-column label="状态" width="70">
+          <template #default="{ row }">
+            <span class="tag" :class="row.status === '0' ? 'green' : 'gray'">{{ row.status === '0' ? '正常' : '停用' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="地块" width="78">
+          <template #default="{ row }">{{ row.plotCount }} 块</template>
+        </el-table-column>
+        <el-table-column label="面积" width="96">
+          <template #default="{ row }">{{ row.plotArea.toFixed(2) }} 亩</template>
+        </el-table-column>
+        <el-table-column label="账号" width="68">
+          <template #default="{ row }">{{ row.userCount }} 个</template>
+        </el-table-column>
+        <el-table-column label="操作" width="118" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="openRegionForm(row)">编辑</el-button>
+            <el-button link type="danger" size="small" @click="removeRegionRow(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
+
+    <el-dialog v-model="regionFormVisible" :title="regionForm.deptId ? '编辑片区' : '新增片区'" width="460px" destroy-on-close>
+      <el-form :model="regionForm" label-width="88px">
+        <el-form-item label="片区名称" required>
+          <el-input v-model="regionForm.deptName" maxlength="30" show-word-limit placeholder="如：城东片区" />
+        </el-form-item>
+        <el-form-item label="负责人">
+          <div style="width: 100%">
+            <el-select v-model="regionForm.leader" filterable clearable placeholder="请选择队长角色账号" :loading="teamLeaderLoading" style="width: 100%" @change="onLeaderChange">
+              <el-option v-for="l in leaderOptions" :key="l.userId" :label="l.legacy ? `${l.name}（历史填写，建议改选队长账号）` : `${l.name}（${l.phone || '未填手机号'}${l.deptName ? ' · ' + l.deptName : ''}）`" :value="l.name" />
+            </el-select>
+            <div class="hint" style="margin-top: 4px">只能从队长角色账号中选择；选中后联系电话自动带出，不需要手填。</div>
+          </div>
+        </el-form-item>
+        <el-form-item label="联系电话">
+          <el-input v-model="regionForm.phone" maxlength="20" disabled placeholder="选择负责人后自动带出" />
+        </el-form-item>
+        <el-form-item label="排序">
+          <el-input-number v-model="regionForm.orderNum" :min="0" :max="999" />
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-radio-group v-model="regionForm.status">
+            <el-radio value="0">正常</el-radio>
+            <el-radio value="1">停用</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="regionFormVisible = false">取消</el-button>
+        <el-button type="primary" :loading="regionSaving" @click="submitRegionForm">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="assignVisible" title="调整所属片区" width="480px" destroy-on-close>
+      <div class="assign-tip">
+        已选 {{ selectedRows.length }} 块地块：{{ selectedRows.map((r) => r.name).join('、') }}
+      </div>
+      <el-form label-width="84px" style="margin-top: 14px">
+        <el-form-item label="目标片区" required>
+          <el-select v-model="assignDeptId" placeholder="请选择片区" style="width: 100%" :loading="regionLoading">
+            <el-option v-for="r in regions" :key="r.deptId" :label="`${r.deptName}（当前 ${r.plotCount} 块）`" :value="r.deptId" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="assignVisible = false">取消</el-button>
+        <el-button type="primary" :loading="assigning" @click="submitAssignRegion">确认调整</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -363,11 +412,19 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, InfoFilled, MagicStick, Picture, Plus, Upload } from '@element-plus/icons-vue'
+import { CopyDocument, Download, InfoFilled, MagicStick, MapLocation, OfficeBuilding, Picture, Plus, Upload } from '@element-plus/icons-vue'
 import AddressCascade from '@/components/AddressCascade.vue'
 import {
   getLandLedgerPage,
-  getLandLedgerSummary,
+  getLandLedgerOverview,
+    listLandRegions,
+    listLandTeamLeaders,
+    createLandRegion,
+  updateLandRegion,
+  deleteLandRegion,
+  assignLandRegion,
+  listLandVillages,
+  createLandVillage,
   listLandsForMap,
   getLand,
   getPlotWorkOrders,
@@ -377,11 +434,12 @@ import {
   removeLand,
   getLandMergeSources,
   getLandBoundaryVersions,
-  checkLandBoundary,
-  listLandGroupAssignments
+  checkLandBoundary
 } from '@/services/api'
 // S14.53C-6D：三角色数据范围收敛
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
+import { areaMuFromWkt } from '@/utils/plotArea'
+import { useUserStore } from '@/stores/user'
 
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -403,15 +461,57 @@ const mapLoading = ref(false)
 const mapError = ref('')
 let mapRequest = 0
 const summaryError = ref('')
-const summary = ref(null)
 const landPageTotal = ref(0)
 const keyword = ref('')
 const district = ref('')
+const overview = ref(null)
+const hasFilter = computed(() => !!(keyword.value.trim() || district.value))
 const page = ref(1)
 const pageSize = 8
 let pageRequest = 0
 let summaryRequest = 0
 let filterTimer
+
+/* ---------- 片区管理（统一到组织部门片区） ---------- */
+const regionManagerVisible = ref(false)
+const regions = ref([])
+const regionLoading = ref(false)
+const regionFormVisible = ref(false)
+const regionSaving = ref(false)
+const regionForm = reactive({ deptId: '', deptName: '', leader: '', phone: '', orderNum: 0, status: '0' })
+const teamLeaders = ref([])
+const teamLeaderLoading = ref(false)
+const regionOriginal = ref({ leader: '', phone: '' })
+const leaderOptions = computed(() => {
+  const list = teamLeaders.value.map((u) => ({
+    userId: u.userId || `leader-${u.name}-${u.phone}`,
+    name: u.name,
+    phone: u.phone,
+    deptName: u.deptName,
+    legacy: false
+  }))
+  // 兼容旧数据：仅当表单仍是打开时的历史负责人/电话（且不是队长账号）时，保留历史选项；
+  // 避免改选队长账号的过渡瞬间把新选值误判成历史值。
+  const isOriginalLegacy = Boolean(regionForm.leader)
+    && regionOriginal.value.leader === regionForm.leader
+    && regionOriginal.value.phone === regionForm.phone
+  if (isOriginalLegacy && !list.some((l) => l.name === regionForm.leader && l.phone === regionForm.phone)) {
+    list.unshift({
+      userId: '__legacy_leader__',
+      name: regionForm.leader,
+      phone: regionForm.phone,
+      deptName: '',
+      legacy: true
+    })
+  }
+  return list
+})
+const assignVisible = ref(false)
+const assigning = ref(false)
+const assignDeptId = ref('')
+const villages = ref([])
+const villageLoading = ref(false)
+const villageCreating = ref(false)
 const selectedLandId = ref('')
 
 /* ---------- S14.53C-6D：三角色数据范围收敛 ----------
@@ -452,7 +552,8 @@ let mergeHistoryRequest = 0
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
-const detailTab = ref('base')
+// 「基础信息」页签已删除（累计作业次数/最近作业日期/当前版本 三个空指标），默认展示作业记录
+const detailTab = ref('orders')
 const landOrders = ref([])
 const landOrdersTotal = ref(0)
 const landOrdersPage = ref(1)
@@ -468,6 +569,10 @@ const fileName = ref('')
 const fileInput = ref(null)
 const pickedFile = ref(null)
 const importPreview = ref(null)
+// 导入弹窗内的可下载示例文件（放在 public/，构建后随站点静态资源发布）
+const sampleExcelUrl = `${import.meta.env.BASE_URL || '/'}land-plots-example.xlsx`
+const sampleGeoJsonUrl = `${import.meta.env.BASE_URL || '/'}land-plots-example.geojson`
+const sampleShapefileUrl = `${import.meta.env.BASE_URL || '/'}land-plots-example.zip`
 const agentVisible = ref(false)
 
 /* ---------- 地块分组归属与边界检查（S14.3A，只读） ----------
@@ -475,7 +580,6 @@ const agentVisible = ref(false)
  * GET /landPlot/boundary/check     点位定位判断（INSIDE/BOUNDARY/OUTSIDE/EXCLUDED/UNAVAILABLE）
  * 以上均失败即抛错展示真实原因，不做兜底假数据。
  */
-const detailGroupText = ref('—')
 
 const boundaryVisible = ref(false)
 const boundaryLoading = ref(false)
@@ -511,7 +615,7 @@ async function submitBoundary() {
 }
 
 /* ---------- 新增 / 编辑 / 删除（S13.4）----------
- * 契约：POST/PUT /landPlot 均为 multipart：landPlot(JSON 字符串) + file(必填)
+ * 契约：POST/PUT /landPlot 均为 multipart：landPlot(JSON 字符串) + file(可选；地块影像不再强制)
  * 字段来自 LandPlotVO：landName/landType/address/boundary/landArea/centerPoint/measurementMethod/ownerName/ownerPhone
  * 详情接口 GET /landPlot/{id} 返回 LandPlot 实体；实体 @JsonInclude(NON_NULL)，所属者等字段为空时不会出现在响应中，
  * 有值时原样回填，无值时需用户重新填写。
@@ -520,52 +624,106 @@ const formVisible = ref(false)
 const formMode = ref('create')
 const formSaving = ref(false)
 const formError = ref('')
-const formFileInput = ref(null)
-const formFile = ref(null)
-const formFileName = ref('')
+const advancedOpen = ref([])
+const drawVisible = ref(false)
+const drawUrl = `${import.meta.env.BASE_URL || '/'}plot_draw.html`
 const editingId = ref('')
 const addressCascadeRef = ref(null)
 // 后端 LandPlotVO 只保存 address 文本，不含行政区划编码；旧地址无法反解，编辑时原样保留
 const legacyAddress = ref('')
-const landForm = reactive({
-  landName: '', landType: '', address: '', landArea: null,
-  boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
+const store = useUserStore()
+  const landForm = reactive({
+    landName: '', landType: '', deptId: '', address: '', villageName: '', landArea: null,
+    boundary: '', centerPoint: '', measurementMethod: '人工录入', ownerName: '', ownerPhone: ''
 })
 
 function resetLandForm() {
   Object.assign(landForm, {
-    landName: '', landType: '', address: '', landArea: null,
-    boundary: '', centerPoint: '', measurementMethod: '', ownerName: '', ownerPhone: ''
+    landName: '', landType: '', deptId: '', address: '', villageName: '', landArea: null,
+    boundary: '', centerPoint: '', measurementMethod: '人工录入', ownerName: '', ownerPhone: ''
   })
-  formFile.value = null
-  formFileName.value = ''
+  advancedOpen.value = []
   formError.value = ''
   editingId.value = ''
   legacyAddress.value = ''
   addressCascadeRef.value?.reset()
 }
-function openCreate() {
-  formMode.value = 'create'
-  resetLandForm()
+  async function openCreate() {
+    formMode.value = 'create'
+    resetLandForm()
+    advancedOpen.value = []
   formVisible.value = true
-}
-async function openEdit(row) {
-  formMode.value = 'edit'
-  resetLandForm()
+  await Promise.all([loadRegions(), loadVillages()])
+  // 默认归到当前账号所属片区（若是有效片区）；用户可自行改选
+  const currentDeptId = String(store.deptId ?? '')
+  const match = regions.value.find((r) => String(r.deptId) === currentDeptId)
+    if (match) landForm.deptId = match.deptId
+  }
+
+  function switchToExcelImport() {
+    formVisible.value = false
+    importVisible.value = true
+  }
+
+  function openDrawBoundary() {
+    drawVisible.value = true
+  }
+
+  // 地图描边子页面回填：plot_draw.html 通过 postMessage 回传边界 WKT 与中心点
+  function onPlotWktMessage(event) {
+    if (event.origin !== window.location.origin) return
+    const data = event.data || {}
+    if (data.type !== 'agrinav-plot-wkt' || !data.boundary) return
+    landForm.boundary = data.boundary
+    if (data.center) landForm.centerPoint = data.center
+    // 地图描边回传的亩数优先；没有则按 WKT 现场计算，避免用户还要手填面积
+    let area = Number(data.areaMu)
+    if (!Number.isFinite(area) || area <= 0) {
+      const auto = areaMuFromWkt(data.boundary)
+      area = auto || 0
+    }
+    if (area > 0) landForm.landArea = Number(area.toFixed(2))
+    if (!landForm.measurementMethod || landForm.measurementMethod === '人工录入') {
+      landForm.measurementMethod = '地图描边'
+    }
+    advancedOpen.value = ['advanced']
+    drawVisible.value = false
+    ElMessage.success(`已回填边界、中心点，并按边界计算面积：${landForm.landArea || '—'} 亩`)
+  }
+
+  // 粘贴/修改边界 WKT 后，按边界重新计算亩数；silent=true 用于输入框失焦自动更新
+  function calcAreaFromBoundary(silent = false) {
+    const area = areaMuFromWkt(landForm.boundary)
+    if (area == null || area <= 0) {
+      if (!silent) ElMessage.warning('请先填写有效的边界 WKT（POLYGON((经度 纬度, ...))）')
+      return null
+    }
+    landForm.landArea = Number(area.toFixed(2))
+    if (!silent) ElMessage.success(`已按边界计算面积：${landForm.landArea} 亩`)
+    return landForm.landArea
+  }
+  async function openEdit(row) {
+    formMode.value = 'edit'
+    resetLandForm()
+    advancedOpen.value = ['advanced']
   editingId.value = row.id
   formVisible.value = true
+  await Promise.all([loadRegions(), loadVillages()])
   try {
     const d = await getLand(row.id)
     const raw = d?.raw || {}
+    const regionMatch = regions.value.find((r) => r.deptName === (row.district || d?.district || ''))
     Object.assign(landForm, {
       landName: raw.landName || d?.name || '',
       landType: raw.landType || d?.landType || '',
+      // 详情实体带 deptId；缺失时按台账行的片区名称匹配；都缺则留空让用户选择
+      deptId: raw.deptId != null && raw.deptId !== '' ? String(raw.deptId) : (regionMatch?.deptId || ''),
       address: '',
       landArea: d?.area ?? null,
       // 后端详情返回 WKT 原文，编辑时原样回填，避免重新构造几何
       boundary: d?.boundaryWkt || '',
       centerPoint: raw.centerPoint || '',
-      measurementMethod: raw.measurementMethod || '',
+        measurementMethod: raw.measurementMethod || '人工录入',
       // 详情接口有值时回填所属者与电话；为空时字段不会返回，由用户重新填写
       ownerName: raw.ownerName || '',
       ownerPhone: raw.ownerPhone || ''
@@ -576,14 +734,10 @@ async function openEdit(row) {
     formError.value = '地块详情加载失败：' + (error?.payload?.msg || error?.message || '未知错误')
   }
 }
-function onPickFormFile(e) {
-  const file = e?.target?.files?.[0] || null
-  formFile.value = file
-  formFileName.value = file ? file.name : ''
-}
 function validateLandForm() {
   if (!landForm.landName.trim()) return '请填写地块名称'
   if (!landForm.landType.trim()) return '请填写地块类型'
+  if (!landForm.deptId) return '请选择所属片区'
   const cascadeAddress = landForm.address.trim()
   if (!cascadeAddress && !legacyAddress.value.trim()) return '请选择地块地址（至少选择省 / 市 / 区县）'
   if (cascadeAddress && (addressCascadeRef.value?.getDepth?.() || 0) < 3) return '地块地址至少需选择到区县一级'
@@ -593,20 +747,24 @@ function validateLandForm() {
   if (!landForm.measurementMethod.trim()) return '请填写测量方法'
   if (!landForm.ownerName.trim()) return '请填写所属者'
   if (!landForm.ownerPhone.trim()) return '请填写所属者联系电话'
-  // 新增必须带影像；编辑可以不带——只改名称/面积/边界时不必重新上传（后端 file 已改为可选）
-  if (formMode.value === 'create' && !formFile.value) return '新增地块需要上传地块影像（后端 file 必填）'
   return ''
 }
-async function submitLandForm() {
-  if (formSaving.value) return
-  const err = validateLandForm()
-  if (err) { formError.value = err; return }
+  async function submitLandForm() {
+    if (formSaving.value) return
+    const err = validateLandForm()
+    if (err) {
+      if (/边界|中心点|测量方法|所属者/.test(err)) advancedOpen.value = ['advanced']
+      formError.value = err
+      return
+    }
   formSaving.value = true
   formError.value = ''
   const payload = {
     landName: landForm.landName.trim(),
     landType: landForm.landType.trim(),
-    address: landForm.address.trim() || legacyAddress.value.trim(),
+    deptId: landForm.deptId,
+    // 地址 = 省市区县 + 手填村名；旧数据没有新地址时回退历史地址
+    address: [landForm.address.trim(), landForm.villageName.trim()].filter(Boolean).join('') || legacyAddress.value.trim(),
     landArea: Number(landForm.landArea),
     boundary: landForm.boundary.trim(),
     centerPoint: landForm.centerPoint.trim(),
@@ -618,8 +776,8 @@ async function submitLandForm() {
   if (formMode.value === 'edit') payload.id = editingId.value
   try {
     const msg = formMode.value === 'create'
-      ? await createLand(payload, formFile.value)
-      : await updateLand(payload, formFile.value)
+      ? await createLand(payload)
+      : await updateLand(payload)
     ElMessage.success(msg || (formMode.value === 'create' ? '地块已新增' : '地块已更新'))
     formVisible.value = false
     await loadLands()
@@ -647,65 +805,6 @@ async function removeLandRow(row) {
     const m = error?.payload?.msg || error?.message || '未知错误'
     ElMessage.error(/403|无权限|Forbidden|权限/i.test(m) ? `无权限（field:square:delete）：${m}` : `删除失败：${m}`)
   }
-}
-
-/* 列表分组列：仅对当前页地块（pageSize=8，远小于后端 1000 上限）批量查真实归属。
- * GET /landPlot/groups/assignments 只返回已归组记录，未返回即“未分组”；失败显示“—”并提示，不推测。
- * S14.54B：该接口不按 group_type 过滤，同一地块可能同时返回行政村与片区两条记录；
- * 因此按 groupType 分别落两张 Map，禁止再用单张 Map.set 让后到的一条随机覆盖前一条。 */
-const villageNameById = ref(new Map())
-const regionNameById = ref(new Map())
-const groupMapLoading = ref(false)
-const groupMapError = ref('')
-
-async function loadPageGroupNames(rows) {
-  const ids = (rows || []).map((r) => r.id).filter(Boolean)
-  if (!ids.length) {
-    villageNameById.value = new Map()
-    regionNameById.value = new Map()
-    groupMapError.value = ''
-    return
-  }
-  if (ids.length > 1000) {
-    villageNameById.value = new Map()
-    regionNameById.value = new Map()
-    groupMapError.value = '当前页地块数超过 1000，无法查询分组'
-    return
-  }
-  groupMapLoading.value = true
-  groupMapError.value = ''
-  try {
-    const list = await listLandGroupAssignments(ids)
-    const villageMap = new Map()
-    const regionMap = new Map()
-    for (const item of list) {
-      const id = String(item.plotId)
-      if (item.groupType === 'VILLAGE') villageMap.set(id, item.groupName || '')
-      else if (item.groupType === 'REGION') regionMap.set(id, item.groupName || '')
-    }
-    villageNameById.value = villageMap
-    regionNameById.value = regionMap
-  } catch (e) {
-    villageNameById.value = new Map()
-    regionNameById.value = new Map()
-    groupMapError.value = e?.message || '未知错误'
-  } finally {
-    groupMapLoading.value = false
-  }
-}
-
-watch(lands, (rows) => { loadPageGroupNames(rows) }, { immediate: true })
-
-function villageGroupLabel(row) {
-  if (groupMapLoading.value) return '…'
-  if (groupMapError.value) return '—'
-  return villageNameById.value.get(String(row.id)) || '未分组'
-}
-
-function regionGroupLabel(row) {
-  if (groupMapLoading.value) return '…'
-  if (groupMapError.value) return '—'
-  return regionNameById.value.get(String(row.id)) || '未分组'
 }
 
 function isValidMapPoint(point) {
@@ -771,16 +870,19 @@ async function loadLandPage() {
   }
 }
 
-async function loadLandSummary() {
+async function loadLandOverview() {
   if (blocked.value) return // S14.53C-6D：finance/未识别角色零请求
   const request = ++summaryRequest
   summaryError.value = ''
   try {
-    const result = await getLandLedgerSummary()
-    if (request === summaryRequest) summary.value = result
+    const result = await getLandLedgerOverview({
+      keyword: keyword.value.trim(),
+      district: district.value
+    })
+    if (request === summaryRequest) overview.value = result
   } catch (e) {
     if (request !== summaryRequest) return
-    summary.value = null
+    overview.value = null
     summaryError.value = `地块统计加载失败：${e.message}`
   }
 }
@@ -788,12 +890,190 @@ async function loadLandSummary() {
 function loadLands() {
   // 地图独立发起，不阻塞台账与统计；写操作后调用本函数即可同时刷新三块数据
   loadMapLands()
-  return Promise.all([loadLandPage(), loadLandSummary()])
+  return Promise.all([loadLandPage(), loadLandOverview()])
+}
+
+/* ---------- 片区管理（统一到组织部门片区） ---------- */
+async function loadRegions() {
+  regionLoading.value = true
+  try {
+    regions.value = await listLandRegions()
+  } catch (e) {
+    ElMessage.error(`片区列表加载失败：${e?.message || '未知错误'}`)
+  } finally {
+    regionLoading.value = false
+  }
+}
+
+async function loadTeamLeaders(force = false) {
+  if (!force && teamLeaders.value.length) return
+  teamLeaderLoading.value = true
+  try {
+    teamLeaders.value = await listLandTeamLeaders()
+  } catch (e) {
+    ElMessage.error(`队长账号加载失败：${e?.message || '未知错误'}`)
+  } finally {
+    teamLeaderLoading.value = false
+  }
+}
+
+async function loadVillages() {
+  villageLoading.value = true
+  try {
+    villages.value = await listLandVillages()
+  } catch (e) {
+    ElMessage.error(`行政村列表加载失败：${e?.message || '未知错误'}`)
+  } finally {
+    villageLoading.value = false
+  }
+}
+
+async function promptAddVillage() {
+  let value
+  try {
+    const res = await ElMessageBox.prompt('请输入行政村名称（2-30 个字符）', '新增行政村', {
+      confirmButtonText: '新增并选择',
+      cancelButtonText: '取消',
+      inputPattern: /^.{2,30}$/,
+      inputErrorMessage: '行政村名称长度需为 2-30 位'
+    })
+    value = String(res.value || '').trim()
+  } catch {
+    return
+  }
+  villageCreating.value = true
+  try {
+    const created = await createLandVillage(value)
+    await loadVillages()
+    const found = villages.value.find((v) => v.name === created.name) || villages.value.find((v) => v.name === value)
+    if (found) landForm.villageCode = found.code
+    ElMessage.success('行政村已新增')
+  } catch (e) {
+    ElMessage.error(`新增行政村失败：${e?.message || '未知错误'}`)
+  } finally {
+    villageCreating.value = false
+  }
+}
+
+function openRegionManager() {
+  regionManagerVisible.value = true
+  loadRegions()
+  loadTeamLeaders(true)
+}
+
+function openRegionForm(row) {
+  const target = row || {}
+  regionForm.deptId = target.deptId ? String(target.deptId) : ''
+  regionForm.deptName = target.deptName || ''
+  regionForm.leader = target.leader || ''
+  regionForm.phone = target.phone || ''
+  regionForm.orderNum = Number(target.orderNum ?? 0) || 0
+  regionForm.status = target.status || '0'
+  regionOriginal.value = { leader: regionForm.leader, phone: regionForm.phone }
+  loadTeamLeaders()
+  regionFormVisible.value = true
+}
+
+function onLeaderChange(name) {
+  // 优先匹配真实队长账号，其次才是历史值，确保选中后电话立即自动带出
+  const picked = leaderOptions.value.find((l) => !l.legacy && l.name === name)
+    || leaderOptions.value.find((l) => l.name === name)
+  regionForm.phone = picked ? (picked.phone || '') : ''
+}
+
+async function submitRegionForm() {
+  if (!String(regionForm.deptName || '').trim()) {
+    ElMessage.warning('请填写片区名称')
+    return
+  }
+  const leaderText = String(regionForm.leader || '').trim()
+  const phoneText = String(regionForm.phone || '').trim()
+  if (leaderText) {
+    const matched = teamLeaders.value.some((l) => l.name === leaderText && l.phone === phoneText)
+    const legacyUnchanged = Boolean(regionForm.deptId)
+      && regionOriginal.value.leader === leaderText && regionOriginal.value.phone === phoneText
+    if (!matched && !legacyUnchanged) {
+      ElMessage.warning('负责人请从队长角色账号中选择')
+      return
+    }
+    if (!phoneText) {
+      ElMessage.warning('所选队长账号未填写手机号，请先在账号管理中补充')
+      return
+    }
+  } else if (phoneText) {
+    ElMessage.warning('请先选择负责人，联系电话会自动带出')
+    return
+  }
+  regionSaving.value = true
+  try {
+    const payload = {
+      deptName: regionForm.deptName.trim(),
+      leader: String(regionForm.leader || '').trim(),
+      phone: String(regionForm.phone || '').trim(),
+      orderNum: Number(regionForm.orderNum) || 0,
+      status: regionForm.status || '0'
+    }
+    if (regionForm.deptId) await updateLandRegion(regionForm.deptId, payload)
+    else await createLandRegion(payload)
+    ElMessage.success(regionForm.deptId ? '片区已保存' : '片区已新增')
+    regionFormVisible.value = false
+    await loadRegions()
+    await Promise.all([loadLandPage(), loadLandOverview()])
+  } catch (e) {
+    ElMessage.error(`保存失败：${e?.message || '未知错误'}`)
+  } finally {
+    regionSaving.value = false
+  }
+}
+
+async function removeRegionRow(row) {
+  if (!row?.deptId) return
+  try {
+    await ElMessageBox.confirm(
+      `确认删除片区「${row.deptName}」？\n该片区下有 ${row.plotCount} 块地块、${row.userCount} 个账号；有地块或账号时系统会拒绝删除。`,
+      '删除片区',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  try {
+    await deleteLandRegion(row.deptId)
+    ElMessage.success('片区已删除')
+    await loadRegions()
+    await Promise.all([loadLandPage(), loadLandOverview()])
+  } catch (e) {
+    ElMessage.error(`删除失败：${e?.message || '未知错误'}`)
+  }
+}
+
+async function openAssignRegion() {
+  if (!adminUser.value || !selectedRows.value.length) return
+  assignDeptId.value = ''
+  assignVisible.value = true
+  if (!regions.value.length) await loadRegions()
+}
+
+async function submitAssignRegion() {
+  if (!assignDeptId.value) {
+    ElMessage.warning('请选择目标片区')
+    return
+  }
+  assigning.value = true
+  try {
+    await assignLandRegion(assignDeptId.value, selectedRows.value.map((r) => String(r.id)))
+    ElMessage.success('已调整所属片区')
+    assignVisible.value = false
+    await Promise.all([loadLandPage(), loadLandOverview(), loadRegions()])
+  } catch (e) {
+    ElMessage.error(`调整失败：${e?.message || '未知错误'}`)
+  } finally {
+    assigning.value = false
+  }
 }
 
 const route = useRoute()
 
 onMounted(async () => {
+  window.addEventListener('message', onPlotWktMessage)
   if (blocked.value) return // S14.53C-6D：finance/未识别角色不发起任何地块请求
   await loadLands()
   // 从地图点进来时带 ?focus=<地块id>：自动打开该地块详情
@@ -814,12 +1094,13 @@ onMounted(async () => {
   }
 })
 
-watch([keyword, district], () => {
+  watch([keyword, district], () => {
   clearTimeout(filterTimer)
   pageRequest++
   loading.value = true
   filterTimer = setTimeout(() => {
     filterTimer = undefined
+    loadLandOverview()
     if (page.value === 1) loadLandPage()
     else page.value = 1
   }, 250)
@@ -830,6 +1111,7 @@ watch(page, () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('message', onPlotWktMessage)
   clearTimeout(filterTimer)
   pageRequest++
   summaryRequest++
@@ -861,17 +1143,15 @@ async function openDetail(row) {
   mergeHistoryLoading.value = false
   mergeHistoryError.value = ''
   selectedLandId.value = row.id
-  detailTab.value = 'base'
+  detailTab.value = 'orders'
   detail.value = row
   detailVisible.value = true
   detailLoading.value = true
-  detailGroupText.value = '加载中…'
   landOrders.value = []
   landOrdersTotal.value = 0
   landOrdersPage.value = 1
   landOrdersLoading.value = false
   landOrdersError.value = ''
-  loadDetailGroup(row.id, request)
   try {
     const loaded = await getLand(row.id)
     if (request !== detailRequest) return
@@ -879,6 +1159,7 @@ async function openDetail(row) {
       ...loaded,
       code: row.code || loaded.code,
       village: row.village || loaded.village,
+      district: row.district || loaded.district,
       crop: row.demo ? row.crop : loaded.crop,
       grade: row.grade || loaded.grade,
       price: row.price ?? loaded.price,
@@ -894,16 +1175,6 @@ async function openDetail(row) {
     }
   } finally {
     if (request === detailRequest) detailLoading.value = false
-  }
-}
-
-async function loadDetailGroup(id, request) {
-  try {
-    const [assignment] = await listLandGroupAssignments([id])
-    if (request !== detailRequest) return
-    detailGroupText.value = assignment ? `${assignment.groupName}（${assignment.groupCode}）` : '未归组'
-  } catch (e) {
-    if (request === detailRequest) detailGroupText.value = '分组加载失败'
   }
 }
 
@@ -1149,6 +1420,97 @@ async function confirmImport() {
   color: var(--text-1);
   font-weight: 550;
 }
+.import-sample {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--brand-600);
+}
+.import-sample .hint {
+  font-size: 11px;
+}
+.import-sample a {
+  color: var(--brand-600);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.import-sample a:hover {
+  color: var(--brand-700, var(--brand-600));
+}
+.import-sample a.primary {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  background: var(--brand-600);
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+}
+.import-sample a.primary:hover {
+  color: #fff;
+  filter: brightness(0.95);
+}
+.import-sample .sample-sep {
+  color: var(--border-strong);
+}
+.land-form-tip {
+  margin-bottom: 10px;
+}
+.land-advanced {
+  margin-top: 4px;
+  border-top: 1px dashed var(--border);
+  border-bottom: 0;
+}
+.land-advanced :deep(.el-collapse-item__header) {
+  height: auto;
+  min-height: 42px;
+  line-height: 1.5;
+  padding: 6px 0;
+  background: transparent;
+}
+.land-advanced :deep(.el-collapse-item__wrap) {
+  border-bottom: 0;
+}
+.adv-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.adv-sub {
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-weight: 400;
+}
+.wkt-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  width: 100%;
+}
+.draw-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.draw-frame {
+  width: 100%;
+  height: 62vh;
+  min-height: 440px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: block;
+}
 .detail-photo {
   position: relative;
 }
@@ -1194,5 +1556,44 @@ async function confirmImport() {
 .imp-err {
   color: var(--danger-600, #c0392b);
   font-size: 10px;
+}
+.region-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.region-toolbar .el-alert {
+  flex: 1;
+  min-width: 0;
+}
+.assign-tip {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+/* 地块详情信息卡：让基础字段成组呈现，避免"表格感"散落 */
+.land-detail-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-2, #f7faf8);
+  border: 1px solid var(--border, #e4ece7);
+}
+.land-detail-card .detail-field {
+  padding: 6px 0;
+}
+.land-detail-card .detail-label {
+  font-size: 11px;
+  letter-spacing: 0.2px;
+}
+.land-detail-card .detail-value {
+  font-size: 13px;
+  line-height: 1.5;
 }
 </style>

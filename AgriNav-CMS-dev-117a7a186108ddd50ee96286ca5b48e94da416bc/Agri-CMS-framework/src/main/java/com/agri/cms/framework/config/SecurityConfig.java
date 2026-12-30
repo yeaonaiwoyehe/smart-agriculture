@@ -108,14 +108,15 @@ public class SecurityConfig {
                 .authorizeHttpRequests((requests) -> {
                     permitAllUrl.getUrls().forEach(url -> requests.requestMatchers(url).permitAll());
                     // 对于登录login 注册register 验证码captchaImage 允许匿名访问
-                    requests.requestMatchers("/login", "/loginByPassword", "/register", "/captcha", "/landPlot/**", "/captchaQR", "/captchaImage", "/validateQR", "/render", "/loginOAuth", "/loginWechatMobile",
+                    // 注意：不再放行 /landPlot/**（此前整组地块接口匿名可达，靠 service 内 getUserId 兜底，过于宽松）
+                    requests.requestMatchers("/login", "/loginByPassword", "/register", "/captcha", "/captchaQR", "/captchaImage", "/validateQR", "/render", "/loginOAuth", "/loginWechatMobile",
                                     "/loginWithoutSecret", "/loginQR", "/validate", "/system/user/check/**", "/system/user/bind").permitAll()
                             // 静态资源，可匿名访问
                             .requestMatchers(HttpMethod.GET, "/", "/*.html", "/**.html", "/**.css", "/**.js", "/profile/**").permitAll()
                             .requestMatchers("/websocket/**").permitAll()
                             // 实时语音识别 WS 端点，握手阶段由 AsrHandshakeInterceptor 自行校验 JWT
                             .requestMatchers("/llm/asr/ws").permitAll()
-                            .requestMatchers("/swagger-ui.html", "/v3/api-docs/**", "/swagger-ui/**", "/druid/**").permitAll()
+                            // Swagger 与 Druid 控制台不再匿名开放（生产环境 Druid 监控台也关闭）
                             // 除上面外的所有请求全部需要鉴权认证
                             .anyRequest().authenticated();
                 })

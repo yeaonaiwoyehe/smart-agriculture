@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
+import { ensureLiveReporting, stopLiveSession } from '@/utils/liveSession'
 import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import AppTabBar from '@/components/AppTabBar.vue'
@@ -9,7 +10,7 @@ import type { Plot, Settlement, Task } from '@/types'
 import type { SettlementSummary } from '@/mock/settlement'
 import type { TaskCounts } from '@/mock/task'
 import type { WorkStats } from '@/mock/work'
-import { fetchTaskList, fetchTaskCounts, claimTask } from '@/api/task'
+import { fetchTaskList, fetchTaskCounts } from '@/api/task'
 import { fetchWorkStats } from '@/api/work'
 import { fetchSettlementList, fetchSettlementSummary } from '@/api/settlement'
 import { fetchPlotById, fetchPlots } from '@/api/user'
@@ -21,7 +22,7 @@ import { formatArea, formatMoney, formatDuration, formatTime } from '@/utils/for
 import SfDialog from '@/components/SfDialog.vue'
 import { confirmAction, askWorkStartOptions, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import { showDialog } from '@/utils/dialog'
-import { goAgent, go } from '@/utils/nav'
+import { goAgent, go, openNavigation as openMapNavigation } from '@/utils/nav'
 
 const app = useAppStore()
 const user = useUserStore()
@@ -40,6 +41,8 @@ const selectedTaskId = ref('')
 let timer: ReturnType<typeof setInterval> | null = null
 
 const isWorking = computed(() => work.current?.status === 1)
+/** 作业中但已暂停：作业单保留，计时冻结，可继续作业 */
+const isPaused = computed(() => work.current?.status === 1 && work.current.paused === true)
 /** 首页可选任务：待接收 + 待作业（进行中的作业由 work.current 展示） */
 const selectableTasks = computed(() =>
   tasks.value.filter((t) => t.status === 'pending' || t.status === 'claimed')
@@ -54,18 +57,31 @@ const currentTask = computed(() => {
   )
 })
 const heroStatus = computed(() => {
+  if (isPaused.value) return '已暂停'
   if (isWorking.value) return '作业中'
   if (!currentTask.value) return '今日空闲'
-  return currentTask.value.status === 'pending' ? '待接收' : '待作业'
+  // 取消「接收」环节：派单即待作业
+  return '待作业'
 })
 const currentPlot = computed<Plot | null>(() => {
   const id = work.current?.plotId || currentTask.value?.plot.plotId
-  return plots.value.find((p) => p.plotId === id) || null
+  return plots.value.find((p) => String(p.plotId) === String(id)) || null
 })
-const lastPaid = computed(() => settlements.value.find((s) => s.status === 'paid') || null)
+// 待结算：只统计未付款结算单；已付款的不能再算进「待结算」
+const pendingSettlements = computed(() => settlements.value.filter((s) => s.status === 'pending'))
+const pendingArea = computed(
+  () => Math.round(pendingSettlements.value.reduce((sum, s) => sum + (s.totalArea || 0), 0) * 100) / 100
+)
 const elapsed = computed(() => {
   if (!work.current || work.current.status !== 1) return 0
-  return Math.max(0, (nowTs.value - new Date(work.current.startTime.replace(' ', 'T')).getTime()) / 1000)
+  const start = new Date(work.current.startTime.replace(' ', 'T')).getTime()
+  const pausedMs = (work.current.pausedSeconds || 0) * 1000
+  if (work.current.paused) {
+    // 暂停中：计时冻结在暂停开始时刻，暂停时长不计入
+    const pauseAt = work.current.pausedAt ? new Date(work.current.pausedAt.replace(' ', 'T')).getTime() : nowTs.value
+    return Math.max(0, (pauseAt - start - pausedMs) / 1000)
+  }
+  return Math.max(0, (nowTs.value - start - pausedMs) / 1000)
 })
 
 const todayLabel = computed(() => {
@@ -92,6 +108,7 @@ const quick = [
 ]
 
 onShow(() => {
+  void ensureLiveReporting()
   void load()
 })
 
@@ -112,24 +129,29 @@ async function load() {
       fetchTaskCounts()
         .then((v) => (counts.value = v))
         .catch(() => (counts.value = { pending: 0, claimed: 0, working: 0, done: 0, timeout: 0 })),
-      fetchWorkStats().then((v) => (workStats.value = v)),
-      fetchSettlementSummary().then((v) => (summary.value = v)),
-      fetchSettlementList().then((v) => (settlements.value = v)),
-      fetchPlots().then((v) => (plots.value = v))
+      fetchWorkStats().then((v) => (workStats.value = v)).catch(() => {}),
+      // 下面几个都是非关键数据：单项失败不应让整页显示 request:fail、其他数据也不渲染
+      fetchSettlementSummary().then((v) => (summary.value = v)).catch(() => {}),
+      fetchSettlementList().then((v) => (settlements.value = v)).catch(() => {}),
+      fetchPlots().then((v) => (plots.value = v)).catch(() => {})
     ]
     await Promise.all(jobs)
     // 补拉：收集所有可能用到但不在列表里的地块 ID
-    const needIds = new Set<number>()
+    const needIds = new Set<string | number>()
     if (work.current?.plotId) needIds.add(work.current.plotId)
     tasks.value.forEach((t) => needIds.add(t.plot.plotId))
-    const missingIds = [...needIds].filter((id) => id > 0 && !plots.value.some((p) => p.plotId === id))
+    const missingIds = [...needIds].filter(
+      (id) => id !== '' && id !== 0 && !plots.value.some((p) => String(p.plotId) === String(id))
+    )
     if (missingIds.length) {
       const fetched = await Promise.all(missingIds.map((id) => fetchPlotById(id).catch(() => null)))
       fetched.forEach((p) => {
         if (p) plots.value.push(p)
       })
     }
-    if (!user.profile || !user.profile.phoneNumber) await user.loadProfile()
+    if (!user.profile || !user.profile.phoneNumber) {
+      await user.loadProfile().catch(() => {})
+    }
     await app.refreshUnread()
     startTick()
   } catch (e) {
@@ -179,7 +201,7 @@ function selectTask(t: Task) {
 
 /** 优先用地块列表里补拉到的真实地块名 */
 function plotNameOf(t: Task) {
-  return plots.value.find((p) => p.plotId === t.plot.plotId)?.plotName || t.plot.plotName
+  return plots.value.find((p) => String(p.plotId) === String(t.plot.plotId))?.plotName || t.plot.plotName
 }
 
 async function handleStart() {
@@ -211,19 +233,7 @@ async function handleStart() {
   })
   if (!ok) return
 
-  // 待接收的派单必须先接收（待接收 → 待作业），才能开工
-  if (task.status === 'pending') {
-    showLoading('接收任务中')
-    try {
-      await claimTask(task.id)
-    } catch (e) {
-      hideLoading()
-      toast(errorMessage(e, '接收任务失败'))
-      return
-    }
-    hideLoading()
-  }
-
+  // 取消「接收」环节：派单即生效，不再自动调用接收接口
   const workOptions = await askWorkStartOptions()
   if (!workOptions) return
 
@@ -258,6 +268,22 @@ async function handleStart() {
   }
 }
 
+/** 首页直接继续暂停中的作业：恢复计时与实时上报，继续累加同一张作业单 */
+async function handleResume() {
+  if (!work.current || !isPaused.value) return
+  showLoading('继续作业中')
+  try {
+    await work.resume(work.current.trajectoryInfoId)
+    await ensureLiveReporting()
+    hideLoading()
+    toast('已继续作业')
+    void load()
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '继续作业失败'))
+  }
+}
+
 async function handleFinish() {
   if (!work.current || work.current.status !== 1) return
   const ok = await confirmAction({
@@ -270,6 +296,8 @@ async function handleFinish() {
   showLoading('提交中')
   try {
     const finished = await work.finish(work.current.trajectoryInfoId)
+    // 作业结束：停止全局实时上报
+    stopLiveSession()
     if (!app.mockEnabled) {
       hideLoading()
       showDialog({
@@ -314,12 +342,11 @@ function navigateToPlot() {
     toast('暂无地块位置，请稍后重试')
     return
   }
-  uni.openLocation({
+  openMapNavigation({
     latitude: plot.center.latitude,
     longitude: plot.center.longitude,
     name: plot.plotName,
-    address: plot.address,
-    fail: () => toast('当前环境不支持地图导航')
+    address: plot.address
   })
 }
 
@@ -354,7 +381,7 @@ function openSync() {
           <view class="hero-status">
             <view
               class="sync-dot"
-              :class="{ 'sync-dot--pending': !isWorking && currentTask, 'sync-dot--off': !app.online }"
+              :class="{ 'sync-dot--pending': isPaused || (!isWorking && currentTask), 'sync-dot--off': !app.online }"
             />
             <text>{{ heroStatus }}</text>
           </view>
@@ -363,7 +390,7 @@ function openSync() {
               <text>切换任务</text>
               <SfIcon name="chevron" :size="22" color="#c8f45a" />
             </view>
-            <text class="tiny muted">{{ isWorking ? 'GPS 轨迹采集中' : '今日作业' }}</text>
+            <text class="tiny muted">{{ isPaused ? '作业已暂停 · 计时冻结' : isWorking ? 'GPS 轨迹采集中' : '今日作业' }}</text>
           </view>
         </view>
 
@@ -409,11 +436,11 @@ function openSync() {
             </view>
             <view class="stat-label">完成 / 总任务</view>
           </view>
-          <view class="stat stat--link" @tap="go('/pages/task/index?tab=pending')">
-            <view class="stat-num" :style="{ color: counts.pending > 0 ? '#b8730a' : '' }">
-              {{ counts.pending }}<text class="stat-num-unit">个</text>
+          <view class="stat stat--link" @tap="go('/pages/task/index?tab=todo')">
+            <view class="stat-num" :style="{ color: counts.claimed > 0 ? '#b8730a' : '' }">
+              {{ counts.claimed }}<text class="stat-num-unit">个</text>
             </view>
-            <view class="stat-label">待接收</view>
+            <view class="stat-label">待作业</view>
           </view>
         </view>
       </view>
@@ -481,9 +508,9 @@ function openSync() {
           />
         </view>
         <view class="task-actions">
-          <view class="btn btn--primary grow" @tap="go('/pages/work/index')">
-            <SfIcon name="satellite" :size="34" color="#ffffff" />
-            <text>进入控制台</text>
+          <view class="btn btn--primary grow" @tap="isPaused ? handleResume() : go('/pages/work/index')">
+            <SfIcon :name="isPaused ? 'play' : 'satellite'" :size="34" color="#ffffff" />
+            <text>{{ isPaused ? '继续作业' : '进入控制台' }}</text>
           </view>
           <view class="btn btn--ghost" @tap="navigateToPlot">
             <SfIcon name="navigation" :size="34" color="#10231b" />
@@ -504,8 +531,8 @@ function openSync() {
               <text>{{ currentTask.unitPrice }} 元/亩</text>
             </view>
           </view>
-          <text class="status" :class="currentTask.status === 'claimed' ? 'status--todo' : 'status--pending'">
-            {{ currentTask.status === 'claimed' ? '已接收' : '待接收' }}
+          <text class="status status--todo">
+            待作业
           </text>
         </view>
         <view class="task-hero-map">
@@ -544,12 +571,12 @@ function openSync() {
             ¥{{ formatMoney(summary?.pendingAmount || 0) }}
           </view>
           <text class="settle-sub">
-            {{ formatArea(summary?.totalArea || 0) }} 亩 · {{ settlements.filter((s) => s.status === 'pending').length }} 个结算单
+            {{ formatArea(pendingArea) }} 亩 · {{ pendingSettlements.length }} 个结算单
           </text>
         </view>
         <view style="text-align: right">
-          <text class="settle-last">上月已到账</text>
-          <text class="settle-last-amount">¥{{ formatMoney(lastPaid?.totalAmount || 0) }}</text>
+          <text class="settle-last">累计已到账</text>
+          <text class="settle-last-amount">¥{{ formatMoney(summary?.paidAmount || 0) }}</text>
           <view class="settle-more">
             <text>查看明细</text>
             <SfIcon name="chevron" :size="22" color="#c8f45a" />
@@ -626,8 +653,8 @@ function openSync() {
             <view class="grow">
               <view class="ts-item-top">
                 <text class="ts-item-name">{{ plotNameOf(t) }}</text>
-                <text class="ts-chip" :class="t.status === 'pending' ? 'ts-chip--wait' : 'ts-chip--ok'">
-                  {{ t.status === 'pending' ? '待接收' : '待作业' }}
+                <text class="ts-chip ts-chip--ok">
+                  待作业
                 </text>
               </view>
               <view class="ts-item-meta">

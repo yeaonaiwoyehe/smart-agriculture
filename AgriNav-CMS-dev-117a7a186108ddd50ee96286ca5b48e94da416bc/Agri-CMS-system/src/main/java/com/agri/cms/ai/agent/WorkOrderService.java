@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -68,6 +69,7 @@ public class WorkOrderService {
     private final AgentTaskClaimMapper claimMapper;
     /** 农活任务：完工时把对应任务置为已完成，自动释放地块 */
     private final FarmWorkInfoMapper farmWorkMapper;
+    private final com.agri.cms.system.mapper.WorkDispatchMapper dispatchMapper;
 
     public WorkOrderService(TrajectoryInfoMapper trajectoryInfoMapper,
                             WorkOrderGeoMapper geoMapper,
@@ -76,7 +78,8 @@ public class WorkOrderService {
                             FarmWorkLandPlotMapper farmWorkLandPlotMapper,
                             ReceiptGenerator receiptGenerator,
                             AgentTaskClaimMapper claimMapper,
-                            FarmWorkInfoMapper farmWorkMapper) {
+                            FarmWorkInfoMapper farmWorkMapper,
+                            com.agri.cms.system.mapper.WorkDispatchMapper dispatchMapper) {
         this.trajectoryInfoMapper = trajectoryInfoMapper;
         this.geoMapper = geoMapper;
         this.landPlotMapper = landPlotMapper;
@@ -85,6 +88,7 @@ public class WorkOrderService {
         this.receiptGenerator = receiptGenerator;
         this.claimMapper = claimMapper;
         this.farmWorkMapper = farmWorkMapper;
+        this.dispatchMapper = dispatchMapper;
     }
 
     /**
@@ -141,12 +145,13 @@ public class WorkOrderService {
             return fail(null, "作业类型 " + workTypeId + " 不存在或已停用，请选择有效类型。");
         }
 
-        // 防止同一用户同时存在多个进行中作业单
+        // 防止同一用户同时存在多个进行中作业单（暂停中的单也保留占用，需继续或结束后再开新单）
         TrajectoryInfo active = findActiveWorkOrder(userId);
         if (active != null) {
+            String state = Boolean.TRUE.equals(active.getPaused()) ? "暂停中" : "进行中";
             return fail(active.getTrajectoryInfoId(),
-                    "您已有一个进行中的作业单（" + active.getTrajectoryInfoId()
-                            + "），请先结束当前作业再开始新的作业。");
+                    "您已有一个" + state + "的作业单（" + active.getTrajectoryInfoId()
+                            + "），请先继续或结束当前作业再开始新的作业。");
         }
 
         // 开始点超界提醒（仅提醒，不阻止开始）
@@ -218,12 +223,17 @@ public class WorkOrderService {
         // 结束点超界提醒
         String boundaryWarning = checkBoundary(info.getPlotId(), longitude, latitude);
 
-        info.setEndTime(LocalDateTime.now(WORK_ZONE));
+        LocalDateTime now = LocalDateTime.now(WORK_ZONE);
+        // 若当前处于暂停中，先把最后一段暂停时长累计进去，避免结束等待时间被算进作业时长
+        finalizePause(info, now);
+        info.setEndTime(now);
         info.setStatus(STATUS_FINISHED);
         // area 保持待核算，由后续轨迹核算流程回填，不在此估算
         trajectoryInfoMapper.updateById(info);
         // 完工即释放地块：把绑定的农活任务置为已完成
         completeBoundFarmWork(info.getFarmWorkId());
+        // 同步关闭派单：否则 App 首页「当前作业」仍显示「已接收」、Web 派单列表停在「已接单」
+        completeBoundDispatch(info.getFarmWorkId());
 
         String receiptNo = receiptGenerator.next();
         log.info("[A-12] 用户 {} 结束作业单 {}，回执 {}，超界提醒={}",
@@ -394,6 +404,96 @@ public class WorkOrderService {
     }
 
     /**
+     * 暂停作业：作业单保持进行中（不结束、不核算），保留已上报轨迹；
+     * 暂停期间不计入作业时长，也不再接收实时轨迹点，可随时继续作业。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WorkOrderResult pauseWork(String workOrderId, String userId, String username) {
+        if (workOrderId == null || workOrderId.isBlank()) {
+            return fail(null, "缺少作业单号，无法暂停。");
+        }
+        TrajectoryInfo info = trajectoryInfoMapper.selectById(workOrderId);
+        if (info == null) {
+            return fail(workOrderId, "未找到作业单 " + workOrderId + "，请核对单号。");
+        }
+        if (!isOwner(info, userId, username)) {
+            return fail(workOrderId, "该作业单不属于您，无法暂停。");
+        }
+        if (info.getStatus() == null || info.getStatus() != STATUS_IN_PROGRESS) {
+            return fail(workOrderId, "该作业单已结束，无法暂停。");
+        }
+        if (Boolean.TRUE.equals(info.getPaused())) {
+            return fail(workOrderId, "当前作业已暂停，无需重复暂停。");
+        }
+        info.setPaused(true);
+        info.setPausedAt(LocalDateTime.now(WORK_ZONE));
+        if (info.getPausedSeconds() == null) {
+            info.setPausedSeconds(0L);
+        }
+        trajectoryInfoMapper.updateById(info);
+        log.info("[A-12] 用户 {} 暂停作业单 {}", username, workOrderId);
+        return new WorkOrderResult(true,
+                "作业已暂停。作业单 " + workOrderId + " 保留，已上报轨迹不会丢失；暂停期间不计入作业时长，可随时继续作业。",
+                workOrderId, workOrderId, STATUS_IN_PROGRESS, "已暂停", null, null);
+    }
+
+    /**
+     * 继续作业：把当前暂停段计入累计暂停时长，之后恢复计时与实时轨迹上报；
+     * 仍然累加同一张作业单与同一批轨迹点。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public WorkOrderResult resumeWork(String workOrderId, String userId, String username) {
+        if (workOrderId == null || workOrderId.isBlank()) {
+            return fail(null, "缺少作业单号，无法继续作业。");
+        }
+        TrajectoryInfo info = trajectoryInfoMapper.selectById(workOrderId);
+        if (info == null) {
+            return fail(workOrderId, "未找到作业单 " + workOrderId + "，请核对单号。");
+        }
+        if (!isOwner(info, userId, username)) {
+            return fail(workOrderId, "该作业单不属于您，无法继续。");
+        }
+        if (info.getStatus() == null || info.getStatus() != STATUS_IN_PROGRESS) {
+            return fail(workOrderId, "该作业单已结束，无法继续。");
+        }
+        if (!Boolean.TRUE.equals(info.getPaused())) {
+            return fail(workOrderId, "当前作业未暂停，无需继续。");
+        }
+        LocalDateTime now = LocalDateTime.now(WORK_ZONE);
+        long total = info.getPausedSeconds() == null ? 0L : info.getPausedSeconds();
+        if (info.getPausedAt() != null) {
+            total += Math.max(0L, Duration.between(info.getPausedAt(), now).getSeconds());
+        }
+        info.setPausedSeconds(total);
+        info.setPaused(false);
+        trajectoryInfoMapper.updateById(info);
+        log.info("[A-12] 用户 {} 继续作业单 {}，累计暂停 {} 秒", username, workOrderId, total);
+        return new WorkOrderResult(true,
+                "已继续作业。作业单 " + workOrderId + "，暂停时长已从本次作业时长中扣除。",
+                workOrderId, workOrderId, STATUS_IN_PROGRESS, "作业中", null, null);
+    }
+
+    private boolean isOwner(TrajectoryInfo info, String userId, String username) {
+        if (info.getCreatedBy() != null && info.getCreatedBy().equals(userId)) {
+            return true;
+        }
+        return username != null && username.equals(info.getPhoneNumber());
+    }
+
+    /** 结束时若仍处于暂停中，把最后一段暂停时长累计进去 */
+    private void finalizePause(TrajectoryInfo info, LocalDateTime now) {
+        if (!Boolean.TRUE.equals(info.getPaused())) {
+            return;
+        }
+        long total = info.getPausedSeconds() == null ? 0L : info.getPausedSeconds();
+        if (info.getPausedAt() != null) {
+            total += Math.max(0L, Duration.between(info.getPausedAt(), now).getSeconds());
+        }
+        info.setPausedSeconds(total);
+        info.setPaused(false);
+    }
+
+    /**
      * 管理员强制结束作业单：机手失联、设备损坏等无法自行完工时使用。
      *
      * 与机手自己完工的区别：多记录一个强制原因（force_end_reason），便于事后追溯；
@@ -411,7 +511,9 @@ public class WorkOrderService {
         if (info.getStatus() == null || info.getStatus() != STATUS_IN_PROGRESS) {
             return fail(workOrderId, "该作业单已结束，无需重复操作。");
         }
-        info.setEndTime(LocalDateTime.now(WORK_ZONE));
+        LocalDateTime now = LocalDateTime.now(WORK_ZONE);
+        finalizePause(info, now);
+        info.setEndTime(now);
         info.setStatus(STATUS_FINISHED);
         info.setForceEndReason(reason == null || reason.isBlank() ? "管理员强制结束" : reason.trim());
         trajectoryInfoMapper.updateById(info);
@@ -464,6 +566,33 @@ public class WorkOrderService {
             // 绑定属于增强信息，失败不能拖累开工
             log.warn("[A-12] 作业单绑定农活任务失败，本次不绑定，plotId={}", plotId, ignored);
             return null;
+        }
+    }
+
+    /**
+     * 完工后把绑定的派单置为「已完成」。
+     *
+     * 原先 App 结束作业只改作业单与农活状态，派单一直停在 ACCEPTED，导致：
+     * App 首页「当前作业」不消失、Web 派单列表仍显示已接单、完成率把它算成在途。
+     */
+    private void completeBoundDispatch(String farmWorkId) {
+        if (farmWorkId == null || farmWorkId.isBlank()) {
+            return;
+        }
+        try {
+            int updated = dispatchMapper.update(null,
+                    new LambdaUpdateWrapper<com.agri.cms.system.domain.WorkDispatch>()
+                            .set(com.agri.cms.system.domain.WorkDispatch::getStatus,
+                                    com.agri.cms.system.domain.WorkDispatch.STATUS_COMPLETED)
+                            .set(com.agri.cms.system.domain.WorkDispatch::getCompleteTime,
+                                    java.time.LocalDateTime.now(WORK_ZONE))
+                            .eq(com.agri.cms.system.domain.WorkDispatch::getFarmWorkId, farmWorkId)
+                            .in(com.agri.cms.system.domain.WorkDispatch::getStatus, java.util.List.of(
+                                    com.agri.cms.system.domain.WorkDispatch.STATUS_ACCEPTED,
+                                    com.agri.cms.system.domain.WorkDispatch.STATUS_DISPATCHED)));
+            log.info("[A-12] 作业单完工，农活 {} 对应派单置为已完成，更新 {} 行", farmWorkId, updated);
+        } catch (RuntimeException failure) {
+            log.warn("[A-12] 农活 {} 对应派单关闭失败，需人工处理", farmWorkId, failure);
         }
     }
 

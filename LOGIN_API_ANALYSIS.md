@@ -610,13 +610,13 @@ tencent:
     secret-key: ${SMS_SECRET_KEY:}
 sms:
   sdk-app-id: ${SMS_SDK_APP_ID:}
-  sign-name: ${SMS_SIGN:田界智航APP}     # 生产默认签名
+  sign-name: ${SMS_SIGN:田野通APP}     # 生产默认签名
   template-id: ${SMS_TEMPLATE_ID:}
   mock:
     enabled: ${SMS_MOCK_ENABLED:true}
 ```
 
-> dev 与 pro 的 `sign-name` 默认值不同（dev 为空、pro 为"田界智航APP"），`secret-id/secret-key/sdk-app-id/template-id` 默认均为空，必须通过环境变量注入。
+> dev 与 pro 的 `sign-name` 默认值不同（dev 为空、pro 为"田野通APP"），`secret-id/secret-key/sdk-app-id/template-id` 默认均为空，必须通过环境变量注入。
 
 ### 10.3 要让"手机号 + 短信验证码"真正生效，需要
 

@@ -28,9 +28,10 @@ export interface UserProfile {
   totalIncome?: number
 }
 
-/** 地块（对齐 land_plot） */
+/** 地块（对齐 land_plot）
+ * plotId 用字符串保存：后端是 19 位雪花 ID，转 Number 会丢精度导致按 id 查不到地块 */
 export interface Plot {
-  plotId: number
+  plotId: string | number
   plotName: string
   plotNo: string
   address: string
@@ -74,7 +75,7 @@ export type WorkStatus = 0 | 1 | 2 | 3
 export interface WorkOrder {
   trajectoryInfoId: string
   taskId: string
-  plotId: number
+  plotId: string | number
   plotName: string
   address: string
   workType: string
@@ -91,6 +92,12 @@ export interface WorkOrder {
   totalPoints: number
   pendingPoints: number
   trajectory: Array<{ latitude: number; longitude: number; timestamp: number }>
+  /** 是否暂停中：暂停期间不上报轨迹点、不计入作业时长，可继续作业累加同一张单 */
+  paused?: boolean
+  /** 当前暂停开始时间（仅 paused=true 时有效） */
+  pausedAt?: string
+  /** 已累计暂停秒数（不含当前暂停段） */
+  pausedSeconds?: number
   receiptNo?: string
   unitPrice?: number
   amount?: number
@@ -100,7 +107,7 @@ export interface SettlementItem {
   /** 后端为雪花 ID 字符串，数值化会丢精度 */
   itemId: string | number
   trajectoryInfoId: string
-  plotId: number
+  plotId: string | number
   plotName: string
   workTypeName: string
   area: number
@@ -123,6 +130,11 @@ export interface Settlement {
   itemsCount: number
   createTime: string
   items?: SettlementItem[]
+  /** 0 正常结算单 / 1 补差结算单 */
+  settlementType?: number
+  /** 补差单对应的原结算单主键 */
+  sourceSettlementId?: string
+  remark?: string
 }
 
 export interface NotificationItem {

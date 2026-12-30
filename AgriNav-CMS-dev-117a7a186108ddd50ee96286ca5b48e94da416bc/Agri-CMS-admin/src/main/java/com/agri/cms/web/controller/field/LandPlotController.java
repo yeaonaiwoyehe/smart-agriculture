@@ -77,12 +77,21 @@ public class LandPlotController extends BaseController {
     public AjaxResult ledger(@RequestParam(defaultValue = "1") long current,
                              @RequestParam(defaultValue = "8") long size,
                              @RequestParam(defaultValue = "") String keyword,
-                             @RequestParam(required = false) String district) {
+                             @RequestParam(required = false) String district,
+                             @RequestParam(required = false) String village) {
         if (current < 1 || size < 1 || size > 100 || current > Long.MAX_VALUE / size) {
             return AjaxResult.error("分页参数超出范围");
         }
-        var page = landPlotService.getLedgerPage(getUserId(), current, size, keyword.trim(), district);
+        var page = landPlotService.getLedgerPage(getUserId(), current, size, keyword.trim(), district, village);
         return success(page.getRecords()).put("total", page.getTotal());
+    }
+
+    @GetMapping("/ledger/overview")
+    @Operation(summary = "地块台账概览：当前筛选条件下的数量/面积汇总及行政村、片区选项")
+    public AjaxResult ledgerOverview(@RequestParam(defaultValue = "") String keyword,
+                                     @RequestParam(required = false) String district,
+                                     @RequestParam(required = false) String village) {
+        return success(landPlotService.getLedgerOverview(getUserId(), keyword.trim(), district, village));
     }
 
     @GetMapping("/ledger/summary")
@@ -176,8 +185,9 @@ public class LandPlotController extends BaseController {
     @PostMapping
     public AjaxResult addField(
             @RequestParam("landPlot") @NotNull String json,
-            @RequestParam("file") MultipartFile file
-    ) {
+            // 地块影像改为可选：手工新增不再强制上传，Excel/GeoJSON 导入同样无影像
+            @RequestParam(value = "file", required = false) MultipartFile file
+            ) {
         LandPlotVO landPlotVO = JSON.to(LandPlotVO.class, json);
 
         validate(landPlotVO);
@@ -368,4 +378,3 @@ public class LandPlotController extends BaseController {
         }
     }
 }
-

@@ -58,7 +58,7 @@
       <el-button v-if="error.kind !== 'forbidden'" size="small" @click="load">重新加载</el-button>
     </div>
 
-    <PanelCard v-else title="审计记录" sub="按创建时间倒序 · 只读" flush>
+    <PanelCard v-else title="审计记录" flush>
       <div v-loading="loading">
         <el-table v-if="list.length" :data="list" size="small" style="width: 100%">
           <el-table-column label="时间" min-width="140">
@@ -106,7 +106,7 @@
 
     <!-- 意图分布 + 需要关注的问题：把审计日志变成可读的质量视图 -->
     <div class="grid mt-3 agent-insight" v-if="canUseMonitor && list.length">
-      <PanelCard title="意图分布" sub="当前页 · 按识别出的意图聚合">
+      <PanelCard title="意图分布">
         <div v-if="!intentStats.length" class="hint-line">当前页没有记录到意图（旧数据未落库）</div>
         <div v-else class="intent-list">
           <div v-for="item in intentStats" :key="item.intent" class="intent-row">

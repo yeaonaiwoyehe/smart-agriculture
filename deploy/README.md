@@ -1,4 +1,4 @@
-# AgriNav（田界智航）云端部署手册
+# AgriNav（田野通）云端部署手册
 
 单台 4核4G 轻量服务器，Docker Compose 一键编排。`deploy/` 目录已做成**自包含**（JAR、前端 dist、SQL 脚本都在里面），服务器只需上传这一个目录即可。
 

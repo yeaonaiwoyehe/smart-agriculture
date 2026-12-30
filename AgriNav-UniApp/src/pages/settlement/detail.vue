@@ -148,9 +148,10 @@ async function handleSubmitReview() {
       <view class="settle-hero">
         <view class="row-between">
           <view class="grow">
-            <text class="settle-label">结算单号</text>
+            <text class="settle-label">结算单号{{ settlement.settlementType === 1 ? '（补差单）' : '' }}</text>
             <view class="settle-no">{{ settlement.settlementNo }}</view>
             <text class="settle-period">{{ settlement.periodStart }} 至 {{ settlement.periodEnd }}</text>
+            <text v-if="settlement.remark" class="tiny muted" style="margin-top: 6rpx; display: block">{{ settlement.remark }}</text>
           </view>
           <text class="status" :class="statusClass(settlement.status)">
             {{ SETTLEMENT_STATUS_TEXT[settlement.status] }}

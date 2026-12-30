@@ -42,9 +42,6 @@
 
     <!-- S15.4 队长工作台：全部数据来自后端已按片区过滤的真实接口，逐模块错误隔离 -->
     <template v-if="tlUser">
-      <el-alert class="mt-3" type="info" :closable="false" show-icon
-        title="片区生产工作台"
-        :description="`当前展示所属片区（${districtScope}）的真实业务数据；统计范围由后端按当前账号片区过滤，全局指标与实时位置暂不可用。`" />
       <div class="grid stat-grid mt-3">
         <StatCard label="本片区地块" :value="leaderLandCount" unit="块" icon="MapLocation"
           :foot="leaderFoot('lands')" />
@@ -133,7 +130,7 @@
               <th>机手</th>
               <th>作业内容</th>
               <th>农机</th>
-              <th>接单时间</th>
+              <th>派单时间</th>
               <th>截止</th>
             </tr>
           </thead>
@@ -142,7 +139,7 @@
               <td class="wk-strong">{{ w.assigneeNick || w.assigneeName || '—' }}</td>
               <td :title="w.farmWorkName">{{ w.farmWorkName || '—' }}</td>
               <td>{{ w.machineName || '—' }}</td>
-              <td class="wk-mono">{{ (w.acceptTime || '').slice(5, 16) || '—' }}</td>
+              <td class="wk-mono">{{ (w.dispatchTime || w.acceptTime || '').slice(5, 16) || '—' }}</td>
               <td class="wk-mono">{{ (w.deadline || '').slice(5, 10) || '—' }}</td>
             </tr>
           </tbody>
@@ -160,10 +157,10 @@
             </ul>
           </el-alert>
         </div>
-        <FarmMap :lands="lands" :machines="machines" :heat="heatPoints" :height="300"
+        <FarmMap :lands="lands" :machines="machines" :height="300"
           @select-land="goLand" @select-machine="goMachine" />
-        <div v-if="!mapErrors.length && !lands.length && !machines.length && !heatPoints.length" class="pad-empty">
-          <el-empty description="暂无地块、农机或热力数据" :image-size="70" />
+        <div v-if="!mapErrors.length && !lands.length && !machines.length" class="pad-empty">
+          <el-empty description="暂无地块或农机数据" :image-size="70" />
         </div>
       </PanelCard>
     </div>
@@ -230,20 +227,11 @@ function leaderFoot(key) {
     report: leaderData.value?.report?.error
   }
   if (errors[key]) return '接口不可用'
-  const notes = {
-    lands: '后端按片区 deptId 过滤',
-    machines: '后端按片区成员过滤',
-    tasks: '后端按片区成员过滤',
-    dispatch: '本片区机手派单统计',
-    review: '后端按片区手机号过滤',
-    report: '后端按片区手机号过滤'
-  }
-  return notes[key] || ''
+  return ''
 }
 
 const lands = computed(() => data.value?.lands?.list || [])
 const machines = computed(() => data.value?.machines?.list || [])
-const heatPoints = computed(() => data.value?.heat?.points || [])
 
 function fmtNumber(value, digits = 1) {
   if (value === null || value === undefined || value === '') return '—'
@@ -325,7 +313,6 @@ const moduleErrors = computed(() => {
     { key: 'lands', label: '地块', error: data.value.lands?.error },
     { key: 'landCount', label: '地块总数', error: data.value.lands?.countError },
     { key: 'machines', label: '农机', error: data.value.machines?.error },
-    { key: 'heat', label: '热力', error: data.value.heat?.error },
     { key: 'area', label: '地块总面积', error: data.value.totalArea?.error },
     { key: 'completion', label: '作业完成率', error: data.value.completionRate?.error },
     { key: 'active', label: '用户活跃率', error: data.value.activeRate?.error },
@@ -334,7 +321,7 @@ const moduleErrors = computed(() => {
   return items.filter((i) => i.error)
 })
 
-const mapErrors = computed(() => moduleErrors.value.filter((i) => ['lands', 'machines', 'heat'].includes(i.key)))
+const mapErrors = computed(() => moduleErrors.value.filter((i) => ['lands', 'machines'].includes(i.key)))
 
 const mapSub = computed(() => {
   if (!data.value) return '地图加载中'
@@ -342,9 +329,9 @@ const mapSub = computed(() => {
   // 展示条数与总数分别声明；总数未知时明确写“未知”，不伪造数字
   const total = data.value?.lands?.total
   const totalText = (total === null || total === undefined) ? '未知' : String(total)
-  // S14.53C-6B：team_leader 农机/热力按角色门禁不加载，副标题只声明地块范围，避免“0 台/0 个”误导
-  if (tlUser.value) return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块（片区数据范围，农机与热力暂不展示）`
-  return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机 · ${heatPoints.value.length} 个热力点`
+  // S14.53C-6B：team_leader 农机按角色门禁不加载，副标题只声明地块范围，避免“0 台”误导
+  if (tlUser.value) return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块`
+  return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机`
 })
 
 /* ---- 今日运营条：管理者视角看"团队现在卡在哪"，不是"我有什么待办" ---- */
@@ -384,8 +371,8 @@ async function loadOps() {
 }
 
 const opsItems = computed(() => [
-  { key: 'dispatched', label: '待接单', value: ops.value.dispatched, unit: '单', tone: 'amber', path: '/dispatch', hint: '已派发但机手还没接，需要催办' },
-  { key: 'working', label: '机手作业中', value: ops.value.working, unit: '单', tone: 'green', path: '/monitor', hint: '已认领、正在田间作业' },
+  // 取消「接收」环节：派单即生效，不再有「待接单」指标
+  { key: 'working', label: '机手作业中', value: ops.value.working, unit: '单', tone: 'green', path: '/monitor', hint: '已派单、正在田间作业' },
   { key: 'timeout', label: '超时未完成', value: ops.value.timeout, unit: '单', tone: 'red', path: '/dispatch', hint: '超过截止时间仍未完成' },
   { key: 'alertPending', label: '待处理异常', value: ops.value.alertPending, unit: '条', tone: 'red', path: '/monitor', hint: '机手上报的异常还没处置' },
   { key: 'review', label: '待复核', value: ops.value.reviewPending, unit: '单', tone: 'blue', path: '/workorders', hint: '面积/轨迹争议等复核申请' }
@@ -447,11 +434,10 @@ async function load() {
   try {
     if (tlUser.value) {
       leaderData.value = await getLeaderDashboard()
-      // 队长地图复用地块列表（后端按片区过滤）；农机/热力无片区范围，传空数组避免误导。
+      // 队长地图复用地块列表（后端按片区过滤）；农机无片区范围，传空数组避免误导。
       data.value = {
         lands: { list: leaderData.value.lands?.list || [], total: leaderData.value.lands?.total },
-        machines: { list: [] },
-        heat: { points: [] }
+        machines: { list: [] }
       }
     } else {
       data.value = await getDashboard()
@@ -470,8 +456,8 @@ async function load() {
 function goLand(land) {
   router.push(land?.id ? `/lands?focus=${land.id}` : '/lands')
 }
-function goMachine(machine) {
-  router.push(machine?.id ? `/machines?focus=${machine.id}` : '/machines')
+function goMachine() {
+  router.push('/machines')
 }
 
 onMounted(load)

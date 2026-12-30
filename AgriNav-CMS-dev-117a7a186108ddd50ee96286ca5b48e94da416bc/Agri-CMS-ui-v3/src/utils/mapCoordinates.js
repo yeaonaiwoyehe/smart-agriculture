@@ -29,3 +29,17 @@ export function wgs84ToGcj02([lng, lat]) {
   const dLng = transformLng(lng - 105, lat - 35) * 180 / (A / sqrtMagic * Math.cos(radLat) * PI)
   return [lng + dLng, lat + dLat]
 }
+
+/**
+ * GCJ-02（高德底图）→ WGS-84（平台存储 / 面积核算）。
+ * 偏移量本身很小，用不动点迭代 3 次即可把反变换误差压到厘米级，
+ * 避免在"边界微调 / 拆分"里把点拖偏 1–3 米。
+ */
+export function gcj02ToWgs84([lng, lat]) {
+  let wgs = [lng, lat]
+  for (let i = 0; i < 3; i += 1) {
+    const [gLng, gLat] = wgs84ToGcj02(wgs)
+    wgs = [wgs[0] + (lng - gLng), wgs[1] + (lat - gLat)]
+  }
+  return wgs
+}

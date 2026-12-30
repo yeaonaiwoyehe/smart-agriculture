@@ -5,6 +5,7 @@
     <template v-else>
     <PageHeader title="权限与审计" desc="用户、角色与操作审计">
       <template #actions>
+        <el-button @click="goAgentMonitor">Agent 运行监控</el-button>
         <el-button :icon="Refresh" :loading="currentLoading" @click="reloadCurrent">刷新</el-button>
       </template>
     </PageHeader>
@@ -23,13 +24,15 @@
             <el-option label="停用" value="1" />
           </el-select>
           <!-- 部门筛选来自后端 /system/user/deptTree，按 deptId 过滤（含下级部门，由后端 SQL 决定） -->
+          <!-- default-expand-all：一下拉就能看到子公司/片区，不用先点开"田野通" -->
           <el-tree-select v-model="userFilters.deptId" :data="userDeptTree" node-key="id"
-            :props="{ label: 'label', children: 'children' }" check-strictly clearable
+            :props="{ label: 'label', children: 'children' }" default-expand-all check-strictly clearable
             placeholder="所属部门" style="width: 190px" :loading="userDeptLoading" @change="apply('users')" />
           <el-button type="primary" @click="apply('users')">查询</el-button>
           <el-button @click="resetUsers">重置</el-button>
+          <el-button type="primary" plain :icon="Plus" @click="openUserCreate">新增用户</el-button>
           <span v-if="userDeptError" class="filter-hint">{{ userDeptError }}</span>
-          <span class="filter-hint grow">数据范围由角色决定；支持编辑昵称、手机号、部门、角色与状态</span>
+          <span class="filter-hint grow">数据范围由角色决定；支持新增、编辑、删除、重置密码与查询</span>
         </div>
 
         <div v-if="state.users.error" class="state-block">
@@ -57,10 +60,12 @@
               <el-table-column label="登录IP" min-width="120">
                 <template #default="{ row }"><span class="mono">{{ row.loginIp || '—' }}</span></template>
               </el-table-column>
-              <el-table-column label="操作" width="130" fixed="right">
+              <el-table-column label="操作" width="230" fixed="right">
                 <template #default="{ row }">
                   <el-button link type="primary" size="small" @click="openUserEdit(row)">编辑</el-button>
                   <el-button link type="primary" size="small" @click="openUserDetail(row)">详情</el-button>
+                  <el-button v-if="!isSystemAdminRow(row)" link type="warning" size="small" @click="resetUserPassword(row)">重置密码</el-button>
+                  <el-button v-if="!isSystemAdminRow(row)" link type="danger" size="small" @click="removeUserRow(row)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -120,22 +125,21 @@
                 <span v-else>后端未返回已分配岗位</span>
               </el-descriptions-item>
             </el-descriptions>
-            <p class="drawer-tip">
-              角色/岗位取自 GET /system/user/{userId} 的 roleIds/postIds 与同响应中的角色、岗位列表精确匹配；
-              本页不推断关联关系，也不展示 password、delFlag 等内部字段。
-            </p>
           </div>
         </el-drawer>
 
-        <!-- 编辑用户：PUT /system/user，仅提交基础信息、部门与角色（密码不在此修改） -->
-        <el-drawer v-model="userEdit.visible" title="编辑用户" size="520px" destroy-on-close>
+        <!-- 新增/编辑用户：POST /system/user 或 PUT /system/user -->
+        <el-drawer v-model="userEdit.visible" :title="userEdit.mode === 'create' ? '新增用户' : '编辑用户'" size="520px" destroy-on-close>
           <div v-loading="userEdit.loading">
             <el-alert v-if="userEdit.error" :type="alertType(userEdit.error)" :closable="false" show-icon
               :title="userEdit.error.message" style="margin-bottom: 12px" />
             <el-form ref="userEditFormRef" :model="userEdit.form" :rules="userEditRules"
               label-width="92px" size="default">
-              <el-form-item label="用户账号">
-                <el-input v-model="userEdit.form.userName" disabled />
+              <el-form-item label="用户账号" prop="userName">
+                <el-input v-model="userEdit.form.userName" :disabled="userEdit.mode !== 'create'" maxlength="30" placeholder="登录账号，如 zhangsan" />
+              </el-form-item>
+              <el-form-item v-if="userEdit.mode === 'create'" label="初始密码" prop="password">
+                <el-input v-model="userEdit.form.password" type="password" show-password maxlength="20" placeholder="6-20 位登录密码" autocomplete="new-password" />
               </el-form-item>
               <el-form-item label="用户昵称" prop="nickName">
                 <el-input v-model="userEdit.form.nickName" maxlength="30" show-word-limit />
@@ -148,7 +152,7 @@
               </el-form-item>
               <el-form-item label="所属部门" prop="deptId">
                 <el-tree-select v-model="userEdit.form.deptId" :data="userDeptTree" node-key="id"
-                  :props="{ label: 'label', children: 'children' }" check-strictly clearable
+                  :props="{ label: 'label', children: 'children' }" default-expand-all check-strictly clearable
                   placeholder="请选择部门" style="width: 100%" :loading="userDeptLoading" />
               </el-form-item>
               <el-form-item label="角色" prop="roleIds">
@@ -172,10 +176,6 @@
                 </el-radio-group>
               </el-form-item>
             </el-form>
-            <p class="drawer-tip">
-              保存调用 PUT /system/user；后端会按 roleIds 重建角色关联，因此角色为必填项。
-              用户账号是登录名，此处只读；密码请在「重置密码」等专用入口处理。
-            </p>
           </div>
           <template #footer>
             <el-button @click="userEdit.visible = false">取消</el-button>
@@ -198,7 +198,8 @@
           </el-select>
           <el-button type="primary" @click="apply('roles')">查询</el-button>
           <el-button @click="resetRoles">重置</el-button>
-          <span class="filter-hint grow">菜单授权保存已接入（updateRole + menuIds）；角色新增、基础信息编辑与数据范围调整暂未开放</span>
+          <el-button type="primary" plain :icon="Plus" @click="openRoleCreate">新增角色</el-button>
+          <span class="filter-hint grow">支持新增、编辑、删除角色与配置菜单权限；超级管理员角色受保护不可编辑/删除</span>
         </div>
 
         <div v-if="state.roles.error" class="state-block">
@@ -219,11 +220,13 @@
               <el-table-column label="状态" width="90" align="center">
                 <template #default="{ row }"><StatusTag :status="row.statusLabel" /></template>
               </el-table-column>
-              <el-table-column label="操作" width="210">
+              <el-table-column label="操作" width="300" fixed="right">
                 <template #default="{ row }">
                   <el-button link type="primary" size="small" @click="openRoleDialog(row, true)">查看权限</el-button>
                   <el-button link type="success" size="small" @click="openRoleDialog(row, false)">配置权限</el-button>
                   <el-button link type="primary" size="small" @click="openRoleDetail(row)">详情</el-button>
+                  <el-button v-if="!isSuperAdminRole(row)" link type="primary" size="small" @click="openRoleEdit(row)">编辑</el-button>
+                  <el-button v-if="!isSuperAdminRole(row)" link type="danger" size="small" @click="removeRoleRow(row)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -262,11 +265,6 @@
               </el-descriptions-item>
               <el-descriptions-item label="备注">{{ roleDetail.data.remark || '—' }}</el-descriptions-item>
             </el-descriptions>
-            <p class="drawer-tip">
-              菜单授权明细以「查看权限」矩阵为准（来源 /system/menu/roleMenuTreeselect）。
-              /system/role/{roleId} 的 menuIds、deptIds 在本环境恒为空，不作为授权数量展示；
-              超级管理员（admin）不受菜单限制。
-            </p>
 
             <div class="drawer-sub-title">已分配用户（{{ roleDetail.users.total ?? 0 }}）</div>
             <div v-if="roleDetail.users.error" class="state-block">
@@ -305,35 +303,60 @@
         </el-drawer>
       </el-tab-pane>
 
-      <!-- ==================== 部门管理（只读，S14.11B） ==================== -->
-      <el-tab-pane label="部门管理" name="dept">
-        <!-- 首次进入该页签才挂载，避免在其它页签时也发起部门请求 -->
-        <DeptPanel v-if="loaded.dept" ref="deptPanelRef" />
-      </el-tab-pane>
+      <!-- 新增/编辑角色（基础信息 + 数据范围；菜单权限在「配置权限」中维护） -->
+      <el-dialog v-model="roleForm.visible" :title="roleForm.mode === 'create' ? '新增角色' : '编辑角色'" width="520px" destroy-on-close>
+        <el-alert v-if="roleForm.error" :type="alertType(roleForm.error)" :closable="false" show-icon
+          :title="roleForm.error.message" style="margin-bottom: 12px" />
+        <el-form ref="roleFormRef" :model="roleForm.form" :rules="roleFormRules" label-width="96px">
+          <el-form-item label="角色名称" prop="roleName">
+            <el-input v-model="roleForm.form.roleName" maxlength="30" show-word-limit placeholder="如：片区队长" />
+          </el-form-item>
+          <el-form-item label="权限字符" prop="roleKey">
+            <el-input v-model="roleForm.form.roleKey" maxlength="100" placeholder="如：team_leader（英文/数字/下划线）" />
+          </el-form-item>
+          <el-form-item label="显示顺序" prop="roleSort">
+            <el-input-number v-model="roleForm.form.roleSort" :min="0" :max="999" />
+          </el-form-item>
+          <el-form-item label="数据范围" prop="dataScope">
+            <el-select v-model="roleForm.form.dataScope" style="width: 100%">
+              <el-option label="全部数据权限" value="1" />
+              <el-option label="自定数据权限" value="2" />
+              <el-option label="本部门数据权限" value="3" />
+              <el-option label="本部门及以下数据权限" value="4" />
+              <el-option label="仅本人数据权限" value="5" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="状态" prop="status">
+            <el-radio-group v-model="roleForm.form.status">
+              <el-radio value="0">正常</el-radio>
+              <el-radio value="1">停用</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="备注">
+            <el-input v-model="roleForm.form.remark" type="textarea" :rows="2" maxlength="500" show-word-limit />
+          </el-form-item>
+        </el-form>
+        <p class="drawer-tip">
+          {{ roleForm.mode === 'create' ? '新增后默认无菜单权限，请点击列表中的「配置权限」分配菜单与按钮。' : '保存基础信息与数据范围；菜单权限保持不变，仍可在「配置权限」中修改。' }}
+        </p>
+        <template #footer>
+          <el-button @click="roleForm.visible = false">取消</el-button>
+          <el-button type="primary" :loading="roleForm.saving" @click="submitRoleForm">保存</el-button>
+        </template>
+      </el-dialog>
 
-      <!-- ==================== 岗位管理（只读，S14.11C） ==================== -->
-      <el-tab-pane label="岗位管理" name="post">
-        <!-- 首次进入该页签才挂载，避免在其它页签时也发起岗位请求 -->
-        <PostPanel v-if="loaded.post" ref="postPanelRef" />
-      </el-tab-pane>
-
-      <!-- ==================== 个人中心（只读，S14.11E） ==================== -->
+      <!-- ==================== 个人中心 ==================== -->
       <el-tab-pane label="个人中心" name="profile">
         <!-- 首次进入该页签才挂载，避免在其它页签时也发起个人资料请求 -->
         <ProfilePanel v-if="loaded.profile" ref="profilePanelRef" />
       </el-tab-pane>
 
-      <!-- ==================== 通知公告（只读，S14.11D） ==================== -->
+      <!-- ==================== 通知公告 ==================== -->
       <el-tab-pane label="通知公告" name="notice">
         <!-- 首次进入该页签才挂载，避免在其它页签时也发起公告请求 -->
         <NoticePanel v-if="loaded.notice" ref="noticePanelRef" />
       </el-tab-pane>
 
-      <!-- ==================== 系统字典（/system/dict，只读，S14.11A） ==================== -->
-      <el-tab-pane label="系统字典" name="sysdict">
-        <!-- 首次进入该页签才挂载，避免在其它页签时也发起字典请求 -->
-        <SystemDictPanel v-if="loaded.sysdict" ref="sysDictPanelRef" />
-      </el-tab-pane>
 
       <!-- ==================== 业务字典（field 模块：作物 / 作业项） ==================== -->
       <el-tab-pane label="业务字典" name="dict">
@@ -341,22 +364,8 @@
         <BusinessDictPanel v-if="loaded.dict" ref="dictPanelRef" />
       </el-tab-pane>
 
-      <!-- ==================== 参数配置（S14.16A，只读） ==================== -->
-      <el-tab-pane label="参数配置" name="config">
-        <!-- 首次进入该页签才挂载，避免在其它页签时也发起参数请求 -->
-        <SystemConfigPanel v-if="loaded.config" ref="configPanelRef" />
-      </el-tab-pane>
 
-      <el-tab-pane label="在线用户" name="online">
-        <!-- S14.21B：只读面板，GET /monitor/online/list（权限 monitor:online:list），无强退写操作 -->
-        <OnlineUsersPanel v-if="loaded.online" ref="onlinePanelRef" />
-      </el-tab-pane>
 
-      <el-tab-pane label="服务器监控" name="server">
-        <!-- S14.50B：只读面板，GET /monitor/server + /monitor/cache + getNames（权限 monitor:server:list / monitor:cache:list），
-             无缓存键/值浏览、无清理写操作；仅超管可见（页签门禁 + 后端权限双重）。 -->
-        <ServerMonitorPanel v-if="loaded.server" ref="serverPanelRef" />
-      </el-tab-pane>
 
       <!-- ==================== 登录日志 ==================== -->
       <el-tab-pane label="登录日志" name="login">
@@ -499,7 +508,7 @@
                 <div class="card stat"><div class="stat-label">越权告警数</div><div class="stat-value">{{ numText(state.audit.snapshot.summary?.violationCount) }}</div></div>
               </div>
 
-              <PanelCard class="mt-3" title="用户权限分配" sub="只读 · 来自 /permission/audit" flush>
+              <PanelCard class="mt-3" title="用户权限分配" flush>
                 <el-table v-if="state.audit.snapshot.userPermissions.length" :data="state.audit.snapshot.userPermissions" size="small" style="width: 100%">
                   <el-table-column prop="userName" label="用户账号" min-width="110" />
                   <el-table-column prop="nickName" label="昵称" min-width="100" />
@@ -518,7 +527,7 @@
                 <el-empty v-else description="暂无数据" />
               </PanelCard>
 
-              <PanelCard class="mt-3" title="角色概况" sub="只读 · 角色与实际用户数" flush>
+              <PanelCard class="mt-3" title="角色概况" flush>
                 <el-table v-if="state.audit.snapshot.roles.length" :data="state.audit.snapshot.roles" size="small" style="width: 100%">
                   <el-table-column prop="roleName" label="角色名称" min-width="140" />
                   <el-table-column prop="roleKey" label="权限字符" min-width="140">
@@ -532,7 +541,7 @@
                 <el-empty v-else description="暂无数据" />
               </PanelCard>
 
-              <PanelCard class="mt-3" title="越权告警" sub="只读 · 来自智能体审计记录中的权限拒绝" flush>
+              <PanelCard class="mt-3" title="越权告警" flush>
                 <el-table v-if="state.audit.snapshot.violations.length" :data="state.audit.snapshot.violations" size="small" style="width: 100%">
                   <el-table-column label="时间" min-width="140">
                     <template #default="{ row }"><span class="mono">{{ row.createTime || '—' }}</span></template>
@@ -563,78 +572,6 @@
         </template>
       </el-tab-pane>
 
-      <!-- ==================== Agent 调用日志 ==================== -->
-      <el-tab-pane label="Agent 调用日志" name="agent">
-        <div class="filter-bar">
-          <el-input v-model="agentFilters.userName" placeholder="用户账号" clearable style="width: 150px"
-            :prefix-icon="Search" @keyup.enter="apply('agent')" />
-          <el-input v-model="agentFilters.intent" placeholder="意图" clearable style="width: 130px"
-            @keyup.enter="apply('agent')" />
-          <el-select v-model="agentFilters.status" style="width: 140px" @change="apply('agent')">
-            <el-option label="全部状态" value="" />
-            <el-option label="已回复" value="REPLY" />
-            <el-option label="待确认" value="NEED_CONFIRM" />
-            <el-option label="待补充参数" value="NEED_PARAMS" />
-            <el-option label="失败" value="FAILED" />
-          </el-select>
-          <el-select v-model="agentFilters.side" style="width: 120px" @change="apply('agent')">
-            <el-option label="全部端" value="" />
-            <el-option label="农机端" value="ag" />
-            <el-option label="管理端" value="ma" />
-          </el-select>
-          <el-date-picker v-model="agentFilters.dateRange" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss"
-            start-placeholder="开始时间" end-placeholder="结束时间" style="width: 330px" />
-          <el-button type="primary" @click="apply('agent')">查询</el-button>
-          <el-button @click="resetAgent">重置</el-button>
-        </div>
-
-        <div v-if="state.agent.error" class="state-block">
-          <el-alert :type="alertType(state.agent.error)" :closable="false" show-icon :title="state.agent.error.message" />
-          <el-button v-if="state.agent.error.kind !== 'forbidden'" size="small" @click="loadAgent">重新加载</el-button>
-        </div>
-        <PanelCard v-else flush>
-          <div v-loading="state.agent.loading">
-            <el-table v-if="state.agent.list.length" :data="state.agent.list" size="small" style="width: 100%">
-              <el-table-column label="时间" min-width="140">
-                <template #default="{ row }"><span class="mono">{{ row.createTime || '—' }}</span></template>
-              </el-table-column>
-              <el-table-column prop="user" label="用户" min-width="100" />
-              <el-table-column label="端" width="86" align="center">
-                <template #default="{ row }">{{ sideText(row.side) }}</template>
-              </el-table-column>
-              <el-table-column prop="intent" label="意图" min-width="110">
-                <template #default="{ row }">{{ row.intent || '—' }}</template>
-              </el-table-column>
-              <el-table-column prop="question" label="用户问题" min-width="200" show-overflow-tooltip />
-              <el-table-column label="工具" min-width="120">
-                <template #default="{ row }">{{ row.toolName || '—' }}</template>
-              </el-table-column>
-              <el-table-column label="状态" width="110" align="center">
-                <template #default="{ row }"><StatusTag :status="row.statusLabel" /></template>
-              </el-table-column>
-              <el-table-column label="耗时" width="90" align="right">
-                <template #default="{ row }"><span class="mono">{{ msText(row.costMs) }}</span></template>
-              </el-table-column>
-              <el-table-column label="回执号" min-width="120">
-                <template #default="{ row }"><span class="mono">{{ row.receiptNo || '—' }}</span></template>
-              </el-table-column>
-              <el-table-column prop="reply" label="回复" min-width="200" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.reply || '—' }}</template>
-              </el-table-column>
-              <el-table-column prop="error" label="错误信息" min-width="180" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.error || '—' }}</template>
-              </el-table-column>
-            </el-table>
-            <el-empty v-else-if="!state.agent.loading" description="暂无数据" />
-          </div>
-          <div v-if="state.agent.total !== null" class="panel-pager">
-            <el-pagination v-model:current-page="state.agent.page" v-model:page-size="state.agent.size"
-              :page-sizes="[10, 20, 50]" :total="state.agent.total"
-              layout="total, sizes, prev, pager, next" size="small"
-              @current-change="loadAgent" @size-change="onSize('agent')" />
-          </div>
-        </PanelCard>
-      </el-tab-pane>
     </el-tabs>
 
     <el-drawer v-model="operDetailOpen" size="420px" title="操作日志详情">
@@ -648,7 +585,6 @@
         <div class="detail-row"><span class="detail-label">耗时</span><span class="mono">{{ msText(operDetail.costTime) }}</span></div>
         <div class="detail-row"><span class="detail-label">请求地址</span><span class="mono break">{{ operDetail.operUrl || '—' }}</span></div>
         <div class="detail-row"><span class="detail-label">错误信息</span><span class="break">{{ operDetail.errorMsg || '—' }}</span></div>
-        <div class="hint-line mt-3">请求参数可能含敏感信息，本页不展示 operParam。</div>
       </template>
       <el-empty v-else description="暂无数据" />
     </el-drawer>
@@ -679,30 +615,25 @@
 
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { Refresh, Search } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { isAdminUser } from '@/stores/permission'
+import { useRouter } from 'vue-router'
 import {
   listSysUsers, listSysRoles, listLoginLogs, listOperationLogs,
-  getPermissionAuditSnapshot, listAgentAuditLogs,
+  getPermissionAuditSnapshot,
   getSysUserDetail, listSysUserDeptTree, classifyApiError,
   getSysRoleDetail, listRoleAllocatedUsers
 } from '@/services/api'
 import { roleMenuTreeselect } from '@/api/system/menu'
-import { getRole, updateRole } from '@/api/system/role'
-import { updateUser } from '@/api/system/user'
-import { ElMessage } from 'element-plus'
+import { addRole, delRole, getRole, updateRole } from '@/api/system/role'
+import { addUser, delUser, resetUserPwd, updateUser } from '@/api/system/user'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import BusinessDictPanel from '@/views/system/BusinessDictPanel.vue'
-import SystemDictPanel from '@/views/system/SystemDictPanel.vue'
-import SystemConfigPanel from '@/views/system/SystemConfigPanel.vue'
-import DeptPanel from '@/views/system/DeptPanel.vue'
-import PostPanel from '@/views/system/PostPanel.vue'
 import NoticePanel from '@/views/system/NoticePanel.vue'
 import ProfilePanel from '@/views/system/ProfilePanel.vue'
-import OnlineUsersPanel from '@/views/system/OnlineUsersPanel.vue'
-import ServerMonitorPanel from '@/views/system/ServerMonitorPanel.vue'
 
 const BUSINESS_TYPES = [
   { value: 0, label: '其他' },
@@ -717,6 +648,7 @@ const BUSINESS_TYPES = [
   { value: 9, label: '清空数据' }
 ]
 
+const router = useRouter()
 const tab = ref('users')
 const isAdmin = computed(() => isAdminUser())
 
@@ -726,7 +658,6 @@ const state = reactive({
   roles: listState(),
   login: listState(),
   oper: listState(),
-  agent: listState(),
   audit: { loading: false, error: null, snapshot: null }
 })
 
@@ -789,25 +720,40 @@ const roleOptions = ref([])
 const roleOptionsLoading = ref(false)
 
 const userEditRules = {
+  userName: [
+    { required: true, message: '登录账号不能为空', trigger: 'blur' },
+    { pattern: /^[a-zA-Z0-9_]{2,30}$/, message: '账号为 2-30 位字母、数字或下划线', trigger: 'blur' }
+  ],
+  password: [
+    {
+      validator: (_rule, value, callback) => {
+        if (userEdit.mode === 'create' && !value) return callback(new Error('请设置初始密码'))
+        if (value && (value.length < 6 || value.length > 20)) return callback(new Error('密码长度 6-20 位'))
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ],
   nickName: [
     { required: true, message: '昵称不能为空', trigger: 'blur' },
     { max: 30, message: '昵称不能超过 30 个字符', trigger: 'blur' }
   ],
   phonenumber: [{ max: 11, message: '手机号不能超过 11 位', trigger: 'blur' }],
   email: [{ type: 'email', message: '邮箱格式不正确', trigger: 'blur' }],
+  deptId: [{ required: true, message: '请选择所属部门', trigger: 'change' }],
   // 后端 updateUser 会先删后建角色关联，空数组会把用户角色清空，因此必填
   roleIds: [{ type: 'array', required: true, message: '至少选择一个角色', trigger: 'change' }]
 }
 
 function emptyUserEditForm() {
   return {
-    userId: '', userName: '', nickName: '', phonenumber: '', email: '',
+    userId: '', userName: '', password: '', nickName: '', phonenumber: '', email: '',
     sex: '2', status: '0', deptId: '', roleIds: [], postIds: []
   }
 }
 
 const userEdit = reactive({
-  visible: false, loading: false, saving: false, error: null, form: emptyUserEditForm()
+  visible: false, mode: 'edit', loading: false, saving: false, error: null, form: emptyUserEditForm()
 })
 
 async function loadRoleOptions() {
@@ -825,6 +771,7 @@ async function loadRoleOptions() {
 
 async function openUserEdit(row) {
   userEdit.visible = true
+  userEdit.mode = 'edit'
   userEdit.error = null
   userEdit.loading = true
   userEdit.form = emptyUserEditForm()
@@ -852,6 +799,19 @@ async function openUserEdit(row) {
   }
 }
 
+function isSystemAdminRow(row) {
+  return String(row?.id ?? '') === '1' || row?.userName === 'admin'
+}
+
+async function openUserCreate() {
+  userEdit.mode = 'create'
+  userEdit.visible = true
+  userEdit.error = null
+  userEdit.loading = false
+  userEdit.form = emptyUserEditForm()
+  await Promise.all([loadRoleOptions(), userDeptTree.value.length ? Promise.resolve() : loadUserDeptTree()])
+}
+
 async function submitUserEdit() {
   if (!userEditFormRef.value) return
   try {
@@ -862,8 +822,7 @@ async function submitUserEdit() {
   userEdit.saving = true
   userEdit.error = null
   try {
-    await updateUser({
-      userId: userEdit.form.userId,
+    const base = {
       userName: userEdit.form.userName,
       nickName: userEdit.form.nickName,
       phonenumber: userEdit.form.phonenumber,
@@ -873,8 +832,14 @@ async function submitUserEdit() {
       deptId: userEdit.form.deptId || null,
       roleIds: userEdit.form.roleIds,
       postIds: userEdit.form.postIds
-    })
-    ElMessage.success('用户信息已保存')
+    }
+    if (userEdit.mode === 'create') {
+      await addUser({ ...base, password: userEdit.form.password })
+      ElMessage.success('用户已新增')
+    } else {
+      await updateUser({ ...base, userId: userEdit.form.userId })
+      ElMessage.success('用户信息已保存')
+    }
     userEdit.visible = false
     await loadUsers()
   } catch (err) {
@@ -884,10 +849,56 @@ async function submitUserEdit() {
   }
 }
 
+async function resetUserPassword(row) {
+  if (!row?.id) return
+  let value
+  try {
+    const res = await ElMessageBox.prompt(
+      `请输入用户「${row.userName || row.nickName || row.id}」的新密码（6-20 位）`,
+      '重置密码',
+      {
+        confirmButtonText: '确认重置',
+        cancelButtonText: '取消',
+        inputType: 'password',
+        inputPattern: /^.{6,20}$/,
+        inputErrorMessage: '密码长度需为 6-20 位'
+      }
+    )
+    value = res.value
+  } catch {
+    return
+  }
+  try {
+    await resetUserPwd(row.id, value)
+    ElMessage.success('密码已重置')
+  } catch (err) {
+    ElMessage.error(toError(err).message || '重置密码失败')
+  }
+}
+
+async function removeUserRow(row) {
+  if (!row?.id) return
+  try {
+    await ElMessageBox.confirm(
+      `确认删除用户「${row.nickName || row.userName || row.id}」？删除后该账号无法登录，历史业务数据保留。`,
+      '删除用户',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await delUser(row.id)
+    ElMessage.success('用户已删除')
+    await loadUsers()
+  } catch (err) {
+    ElMessage.error(toError(err).message || '删除用户失败')
+  }
+}
+
 const roleFilters = reactive({ roleName: '', roleKey: '', status: '' })
 const loginFilters = reactive({ userName: '', ipaddr: '', status: '', dateRange: [] })
 const operFilters = reactive({ title: '', operName: '', businessType: '', status: '', dateRange: [] })
-const agentFilters = reactive({ userName: '', intent: '', status: '', side: '', dateRange: [] })
 
 const operDetailOpen = ref(false)
 const operDetail = ref(null)
@@ -975,10 +986,6 @@ function numText(value) {
 function msText(value) {
   return value === null || value === undefined || value === '' ? '—' : `${value} ms`
 }
-function sideText(side) {
-  return { ag: '农机端', ma: '管理端' }[side] || side || '—'
-}
-
 /** 筛选条件统一转查询参：只带后端契约字段，日期区间转为 beginTime/endTime。 */
 function queryOf(filters, st) {
   const { dateRange, ...rest } = filters
@@ -1018,7 +1025,6 @@ function loadUsers() { return runList('users', () => listSysUsers(queryOf(userFi
 function loadRoles() { return runList('roles', () => listSysRoles(queryOf(roleFilters, state.roles))) }
 function loadLogin() { return runList('login', () => listLoginLogs(queryOf(loginFilters, state.login))) }
 function loadOper() { return runList('oper', () => listOperationLogs(queryOf(operFilters, state.oper))) }
-function loadAgent() { return runList('agent', () => listAgentAuditLogs(queryOf(agentFilters, state.agent))) }
 
 async function loadAudit() {
   const st = state.audit
@@ -1153,36 +1159,148 @@ async function savePerm() {
   }
 }
 
+/* ---------------- 角色新增 / 编辑 / 删除（基础信息与数据范围） ---------------- */
+const roleFormRef = ref(null)
+const roleForm = reactive({
+  visible: false,
+  mode: 'create',
+  saving: false,
+  error: null,
+  base: null,
+  form: { roleId: '', roleName: '', roleKey: '', roleSort: 1, dataScope: '1', status: '0', remark: '' }
+})
+const roleFormRules = {
+  roleName: [
+    { required: true, message: '角色名称不能为空', trigger: 'blur' },
+    { max: 30, message: '角色名称不能超过 30 个字符', trigger: 'blur' }
+  ],
+  roleKey: [
+    { required: true, message: '权限字符不能为空', trigger: 'blur' },
+    { pattern: /^[a-zA-Z][a-zA-Z0-9_]{0,99}$/, message: '权限字符以字母开头，仅含字母、数字、下划线', trigger: 'blur' }
+  ],
+  dataScope: [{ required: true, message: '请选择数据范围', trigger: 'change' }]
+}
+
+function emptyRoleForm() {
+  return { roleId: '', roleName: '', roleKey: '', roleSort: 1, dataScope: '1', status: '0', remark: '' }
+}
+
+function openRoleCreate() {
+  roleForm.mode = 'create'
+  roleForm.base = null
+  roleForm.error = null
+  roleForm.saving = false
+  roleForm.form = emptyRoleForm()
+  roleForm.visible = true
+}
+
+async function openRoleEdit(row) {
+  if (!row?.id) return
+  try {
+    const roleRes = await getRole(row.id)
+    const role = roleRes?.data || {}
+    roleForm.mode = 'edit'
+    roleForm.base = role
+    roleForm.error = null
+    roleForm.saving = false
+    roleForm.form = {
+      roleId: String(role.roleId ?? row.id),
+      roleName: role.roleName || row.roleName || '',
+      roleKey: role.roleKey || row.roleKey || '',
+      roleSort: Number(role.roleSort ?? row.roleSort ?? 0) || 0,
+      dataScope: role.dataScope || '1',
+      status: role.status || '0',
+      remark: role.remark || ''
+    }
+    roleForm.visible = true
+  } catch (err) {
+    ElMessage.error(err?.msg || err?.message || '加载角色信息失败')
+  }
+}
+
+async function submitRoleForm() {
+  if (!roleFormRef.value) return
+  try {
+    await roleFormRef.value.validate()
+  } catch {
+    return
+  }
+  roleForm.saving = true
+  roleForm.error = null
+  try {
+    const payload = {
+      roleName: roleForm.form.roleName.trim(),
+      roleKey: roleForm.form.roleKey.trim(),
+      roleSort: Number(roleForm.form.roleSort) || 0,
+      status: roleForm.form.status || '0',
+      dataScope: roleForm.form.dataScope || '1',
+      remark: roleForm.form.remark || ''
+    }
+    if (roleForm.mode === 'create') {
+      await addRole({ ...payload, menuIds: [] })
+      ElMessage.success('角色已新增，请点击「配置权限」分配菜单')
+    } else {
+      await updateRole({
+        ...(roleForm.base || {}),
+        ...payload,
+        roleId: roleForm.form.roleId,
+        // menuIds 传 null：仅更新基础信息，后端保留原有菜单权限
+        menuIds: null
+      })
+      ElMessage.success('角色已保存')
+    }
+    roleForm.visible = false
+    roleOptions.value = []
+    await loadRoles()
+  } catch (err) {
+    roleForm.error = toError(err)
+  } finally {
+    roleForm.saving = false
+  }
+}
+
+async function removeRoleRow(row) {
+  if (!row?.id) return
+  try {
+    await ElMessageBox.confirm(
+      `确认删除角色「${row.roleName}」？若该角色下仍有用户则无法删除，请先调整用户角色。`,
+      '删除角色',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await delRole(row.id)
+    ElMessage.success('角色已删除')
+    roleOptions.value = []
+    await loadRoles()
+  } catch (err) {
+    ElMessage.error(err?.msg || err?.message || '删除角色失败')
+  }
+}
+
+function goAgentMonitor() {
+  router.push('/agent/monitor')
+}
+
 /* ---------------- 按需加载 ---------------- */
 const dictPanelRef = ref(null)
-const sysDictPanelRef = ref(null)
-const configPanelRef = ref(null)
-const deptPanelRef = ref(null)
-const postPanelRef = ref(null)
 const noticePanelRef = ref(null)
 const profilePanelRef = ref(null)
-const onlinePanelRef = ref(null)
-const serverPanelRef = ref(null)
 const loaders = {
   users: loadUsers,
   roles: loadRoles,
   login: loadLogin,
   oper: loadOper,
   audit: loadAudit,
-  agent: loadAgent,
-  // 部门、岗位、公告、个人中心、系统字典、业务字典与参数配置由子面板自身在挂载时加载，这里保持占位，避免 ensure 调用空函数报错。
-  dept: () => {},
-  post: () => {},
+  // 公告、个人中心与业务字典由子面板自身在挂载时加载，这里保持占位，避免 ensure 调用空函数报错。
   notice: () => {},
   profile: () => {},
-  sysdict: () => {},
   dict: () => {},
-  config: () => {},
-  online: () => {},
-  // S14.50B：服务器监控由 ServerMonitorPanel 自身在挂载时加载，这里保持占位
   server: () => {}
 }
-const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, agent: false, dept: false, post: false, notice: false, profile: false, sysdict: false, dict: false, config: false, online: false, server: false })
+const loaded = reactive({ users: false, roles: false, login: false, oper: false, audit: false, notice: false, profile: false, dict: false })
 
 function ensure(key) {
   if (!isAdminUser() || loaded[key]) return
@@ -1218,10 +1336,6 @@ function resetOper() {
   Object.assign(operFilters, { title: '', operName: '', businessType: '', status: '', dateRange: [] })
   apply('oper')
 }
-function resetAgent() {
-  Object.assign(agentFilters, { userName: '', intent: '', status: '', side: '', dateRange: [] })
-  apply('agent')
-}
 
 /* ---------------- 顶部刷新 ---------------- */
 const currentLoading = computed(() => {
@@ -1230,14 +1344,6 @@ const currentLoading = computed(() => {
 })
 function reloadCurrent() {
   if (!isAdminUser()) return
-  if (tab.value === 'dept') {
-    deptPanelRef.value?.reloadAll?.()
-    return
-  }
-  if (tab.value === 'post') {
-    postPanelRef.value?.reloadAll?.()
-    return
-  }
   if (tab.value === 'notice') {
     noticePanelRef.value?.reloadAll?.()
     return
@@ -1246,20 +1352,8 @@ function reloadCurrent() {
     profilePanelRef.value?.reloadAll?.()
     return
   }
-  if (tab.value === 'sysdict') {
-    sysDictPanelRef.value?.reloadAll?.()
-    return
-  }
   if (tab.value === 'dict') {
     dictPanelRef.value?.reloadAll?.()
-    return
-  }
-  if (tab.value === 'config') {
-    configPanelRef.value?.reloadAll?.()
-    return
-  }
-  if (tab.value === 'server') {
-    serverPanelRef.value?.reloadAll?.()
     return
   }
   loaders[tab.value]()

@@ -19,11 +19,15 @@ import com.agri.cms.system.domain.dto.LandPlotQueryDTO;
 import com.agri.cms.system.domain.record.LandPlotRecord;
 import com.agri.cms.system.domain.vo.HeatmapDataVO;
 import com.agri.cms.system.domain.vo.LandLedgerDistrict;
+import com.agri.cms.system.domain.vo.LandLedgerGroupStat;
+import com.agri.cms.system.domain.vo.LandLedgerOverview;
 import com.agri.cms.system.domain.vo.LandLedgerRow;
 import com.agri.cms.system.domain.vo.LandPlotVO;
 import com.agri.cms.system.mapper.LandPlotMapper;
 import com.agri.cms.system.mapper.LandPlotSplitMapper;
 import com.agri.cms.system.mapper.LandPlotMergeMapper;
+import com.agri.cms.system.mapper.RegionManageMapper;
+import com.agri.cms.system.mapper.VillageManageMapper;
 import com.agri.cms.system.mapper.GeoJsonLandPlotImportMapper;
 import com.agri.cms.system.mapper.EffectivePointBufferMapper;
 import com.agri.cms.system.service.ILandAddressService;
@@ -101,6 +105,12 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     @Resource
     private EffectivePointBufferMapper effectivePointBufferMapper;
 
+    @Resource
+    private RegionManageMapper regionManageMapper;
+
+    @Resource
+    private VillageManageMapper villageManageMapper;
+
     @Override
     @Transactional
     public List<LandPlot> getLandPlotByCreatorName(Long userId, Long current, Long size) {
@@ -120,12 +130,53 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
     }
 
     @Override
-    public IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district) {
+    public IPage<LandLedgerRow> getLedgerPage(Long userId, long current, long size, String keyword, String district, String village) {
         LoginScope scope = LoginScope.current();
         boolean fullScope = scope.isFullScope();
         Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
-        return landPlotMapper.selectLedgerPage(new Page<>(current, size), userId.toString(), keyword, district,
+        return landPlotMapper.selectLedgerPage(new Page<>(current, size), userId.toString(), keyword, district, village,
                 importMapper.hasCodeTable(), landPlotMapper.hasDemoProfiles(), fullScope, deptId);
+    }
+
+    @Override
+    public LandLedgerOverview getLedgerOverview(Long userId, String keyword, String district, String village) {
+        LoginScope scope = LoginScope.current();
+        boolean fullScope = scope.isFullScope();
+        Long deptId = scope.isTeamLeader() ? scope.getDeptId() : null;
+        boolean codes = importMapper.hasCodeTable();
+        boolean profiles = landPlotMapper.hasDemoProfiles();
+        Map<String, Object> totals = landPlotMapper.selectLedgerTotals(userId.toString(), keyword, district, village,
+                codes, profiles, fullScope, deptId);
+        LandLedgerOverview overview = new LandLedgerOverview();
+        overview.setTotal(longValue(totals, "total"));
+        overview.setArea(doubleValue(totals, "area"));
+        overview.setCodedCount(longValue(totals, "codedCount"));
+        overview.setDemoCount(longValue(totals, "demoCount"));
+        overview.setPendingCount(longValue(totals, "pendingCount"));
+        List<LandLedgerGroupStat> villages = landPlotMapper.selectLedgerVillageStats(userId.toString(), fullScope, deptId);
+        List<LandLedgerGroupStat> districts = landPlotMapper.selectLedgerDistrictStats(userId.toString(), fullScope, deptId);
+        overview.setVillages(villages);
+        overview.setDistricts(districts);
+        return overview;
+    }
+
+    private static Long longValue(Map<String, Object> map, String key) {
+        Object value = mapValue(map, key);
+        return value == null ? 0L : ((Number) value).longValue();
+    }
+
+    private static Double doubleValue(Map<String, Object> map, String key) {
+        Object value = mapValue(map, key);
+        return value == null ? 0D : ((Number) value).doubleValue();
+    }
+
+    private static Object mapValue(Map<String, Object> map, String key) {
+        if (map == null) return null;
+        if (map.containsKey(key)) return map.get(key);
+        for (Map.Entry<String, Object> entry : map.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(key)) return entry.getValue();
+        }
+        return null;
     }
 
     @Override
@@ -137,12 +188,25 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 landPlotMapper.hasDemoProfiles(), fullScope, deptId);
     }
 
+    /** 校验表单提交的所属片区：必须是田野通下未删除的二级片区（sys_dept） */
+    private Long resolveRegionDeptId(Long deptId) {
+        if (deptId == null) return null;
+        if (regionManageMapper.selectRegion(deptId) == null) {
+            throw new LandPlotException("所属片区不存在或已删除，请重新选择所属片区");
+        }
+        return deptId;
+    }
+
     @Override
     @Transactional
     public AjaxResult updateLandPlot(LandPlotVO landPlotVO, MultipartFile file) {
         AjaxResult params = AjaxResult.success();
         LandPlot landPlot = new LandPlot();
         BeanUtils.copyProperties(landPlotVO, landPlot);
+        String villageCode = landPlotVO.getVillageCode() == null ? null : landPlotVO.getVillageCode().trim();
+        if (StringUtils.isNotBlank(villageCode) && villageManageMapper.villageName(villageCode) == null) {
+            throw new LandPlotException("所属行政村不存在或已删除，请重新选择所属行政村");
+        }
         try {
             // 检查重复性(排除自身ID)
             if (StringUtils.isNotBlank(landPlot.getLandName()) && StringUtils.isNotBlank(landPlot.getAddress())) {
@@ -157,15 +221,27 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 }
             }
 
-            landPlot.setBoundary(new Polygon(landPlotVO.getBoundary()));
-            landPlot.setUpdateBy(SecurityUtils.getUserId().toString());
+        landPlot.setBoundary(new Polygon(landPlotVO.getBoundary()));
+        if (landPlotVO.getDeptId() != null) {
+            landPlot.setDeptId(resolveRegionDeptId(landPlotVO.getDeptId()));
+        }
+        landPlot.setUpdateBy(SecurityUtils.getUserId().toString());
             landPlot.setUpdateTime(LocalDateTime.now());
-            if (file != null) {
+            if (file != null && !file.isEmpty()) {
                 String image = FileUploadUtils.uploadMinio(file);
                 landPlot.setImage(image);
                 params.put("url", image);
             }
             params.put("data", saveOrUpdate(landPlot));
+            // 行政村归组：villageCode 为 null 时保持原归属；为空串时清空（台账按地址兜底）；非空时写入/覆盖
+            if (landPlotVO.getVillageCode() != null) {
+                if (villageCode.isEmpty()) {
+                    villageManageMapper.unassignVillage(landPlot.getId());
+                } else {
+                    villageManageMapper.assignVillage(landPlot.getId(), villageCode,
+                            String.valueOf(SecurityUtils.getUserId()));
+                }
+            }
             return params;
         } catch (SQLException | IOException e) {
             throw new LandPlotException(LandPlotConstants.LAND_PLOT_UPDATE_EXCEPTION, e);
@@ -178,17 +254,34 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
         AjaxResult params = AjaxResult.success();
         LandPlot landPlot = new LandPlot();
         BeanUtils.copyProperties(landPlotVO, landPlot);
+        String villageCode = landPlotVO.getVillageCode() == null ? null : landPlotVO.getVillageCode().trim();
+        if (StringUtils.isNotBlank(villageCode) && villageManageMapper.villageName(villageCode) == null) {
+            throw new LandPlotException("所属行政村不存在或已删除，请重新选择所属行政村");
+        }
         try {
             landPlot.setBoundary(new Polygon(landPlotVO.getBoundary()));
             landPlot.setCenterPoint(new org.postgis.Point(landPlotVO.getCenterPoint()));
             landPlot.setIsDeleted(Constants.NOT_DELETED);
-                        landPlot.setCreateBy(SecurityUtils.getUserId().toString());
-            landPlot.setDeptId(SecurityUtils.getDeptId());
+            landPlot.setCreateBy(SecurityUtils.getUserId().toString());
+            // 新增地块：优先使用表单选择的片区；未选择时默认取当前账号所属片区（仅当它是有效片区）
+            Long requestedDeptId;
+            if (landPlotVO.getDeptId() != null) {
+                requestedDeptId = resolveRegionDeptId(landPlotVO.getDeptId());
+            } else {
+                Long currentDeptId = SecurityUtils.getDeptId();
+                requestedDeptId = currentDeptId != null && regionManageMapper.selectRegion(currentDeptId) != null
+                        ? currentDeptId : null;
+            }
+            landPlot.setDeptId(requestedDeptId);
             landPlot.setUpdateBy(SecurityUtils.getUserId().toString());
             landPlot.setUpdateTime(LocalDateTime.now());
             landPlot.setCreateTime(LocalDateTime.now());
-            String image = FileUploadUtils.uploadMinio(file);
-            landPlot.setImage(image);
+            // 地块影像改为可选：没有上传时 image 留空，不再强制新增必须带图
+            if (file != null && !file.isEmpty()) {
+                String image = FileUploadUtils.uploadMinio(file);
+                landPlot.setImage(image);
+                params.put("url", image);
+            }
 
             // 判断地名和地址名称，除去本身的重复
             handleRepeat(landPlot);
@@ -197,6 +290,12 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 throw new LandPlotException(LandPlotConstants.LAND_PLOT_ADD_EXCEPTION);
             }
             params.put("data", landPlot);
+
+            // 行政村归组：写入所选行政村；之后台账按村筛选/统计使用该归属
+            if (StringUtils.isNotBlank(villageCode)) {
+                villageManageMapper.assignVillage(landPlot.getId(), villageCode,
+                        String.valueOf(SecurityUtils.getUserId()));
+            }
 
             // 补地块编码：编码单独存在 land_plot_import_code 表，原先只有导入/合并/拆分
             // 才会写入，手工新建的地块在台账一直显示「—」。这里统一补 DK-{id}（幂等）。
@@ -214,13 +313,13 @@ public class LandPlotServiceImpl extends ServiceImpl<LandPlotMapper, LandPlot> i
                 landPlotExcludeService.batchSave(landPlotExcludes, landPlot.getId());
             }
 
-            // 添加到redis
+            // 添加到redis：Spring Data Geo Point 构造为 (longitude, latitude)，WKT 为 POINT(lng lat)
             String point = landPlotVO.getCenterPoint();
+            String lngText = point.substring(point.indexOf("(") + 1, point.indexOf(" "));
+            String latText = point.substring(point.indexOf(" ") + 1, point.indexOf(")"));
             redisCache.setCacheGeoValue(
                     Constants.LAND_PLOT_GEO_KEY,
-                    new Point(Double.parseDouble(point.substring(point.indexOf(" ") + 1,
-                            point.indexOf(")"))), Double.parseDouble(point.substring(point.indexOf("(") + 1,
-                            point.indexOf(" ")))),
+                    new Point(Double.parseDouble(lngText), Double.parseDouble(latText)),
                     landPlot.getId()
             );
             checkPathService.initSingleLandPlot(landPlot.getId());

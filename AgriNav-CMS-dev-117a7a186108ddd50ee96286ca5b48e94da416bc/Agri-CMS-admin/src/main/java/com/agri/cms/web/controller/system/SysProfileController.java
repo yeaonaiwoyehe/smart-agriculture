@@ -117,7 +117,7 @@ public class SysProfileController extends BaseController {
 
     /**
      * App 资料页「所属作业队」下拉数据：
-     * 公司（田界智航农业公司，deptId=200）下启用的片区/作业队列表。
+     * 公司（田野通，deptId=200）下启用的片区/作业队列表。
      * 直接走 mapper 查询、不经 @DataScope 切面，保证机手也能拉到全量队组。
      */
     @GetMapping("/teams")
@@ -144,6 +144,17 @@ public class SysProfileController extends BaseController {
     @Operation(summary = "更新所属作业队")
     @PutMapping("/dept")
     public AjaxResult updateDept(@RequestBody Map<String, Object> body) {
+        // 片区/作业队参与数据权限（队长按 dept 看本片区派单），管理角色不能在个人中心自行改队，
+        // 避免队长把自己切到别的片区越权看数据；机手可选择自己的作业队。
+        try {
+            if (SecurityUtils.hasRole("admin") || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader") || SecurityUtils.hasRole("finance")) {
+                return error("所属片区/作业队由管理员统一调整，个人中心不能自行修改");
+            }
+        } catch (Exception ignored) {
+            // 角色判断失败时按无权限处理，继续走下方正常流程前先收紧
+            return error("当前账号不能自行修改所属片区/作业队");
+        }
         Object raw = body.get("deptId");
         if (raw == null) {
             return error("请选择作业队");

@@ -5,7 +5,15 @@ import { setUnauthorizedHandler } from '@/utils/request'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permission'
 import { useAppStore } from '@/stores/app'
+import { isFinance, isTeamLeader } from '@/stores/permission'
 import { authTrace } from '@/utils/authTrace'
+
+// 默认落地页：财务落到内部结算管理、队长落到作业调度管理；其余角色回运营总览
+function landingPath() {
+  if (isFinance()) return '/settlement'
+  if (isTeamLeader()) return '/dispatch'
+  return '/dashboard'
+}
 
 // 无权限提示节流：同一路径 5 秒内只提示一次，避免重复弹窗
 let lastDeniedPath = ''
@@ -150,7 +158,7 @@ router.beforeEach(async (to, _from, next) => {
       // P11：优先回到用户原本要访问的目标路由，避免一律回到首页。
       const target = typeof to.query.redirect === 'string' && to.query.redirect.startsWith('/') && !to.query.redirect.startsWith('//')
         ? to.query.redirect
-        : '/dashboard'
+        : landingPath()
       if (authTrace) authTrace('[AUTH-TRACE] beforeEach(/login): redirect', 'hasRedirectParam=', typeof to.query.redirect === 'string', 'targetIsDashboard=', target === '/dashboard')
       next({ path: target, replace: true })
     } catch (err) {
@@ -203,8 +211,8 @@ router.beforeEach(async (to, _from, next) => {
         lastDeniedPath = to.fullPath
         lastDeniedAt = now
       }
-      if (authTrace) authTrace('[AUTH-TRACE] beforeEach(guarded): canAccess FALSE -> /dashboard')
-      next({ path: '/dashboard', replace: true })
+      if (authTrace) authTrace('[AUTH-TRACE] beforeEach(guarded): canAccess FALSE -> ' + landingPath())
+      next({ path: landingPath(), replace: true })
       return
     }
     if (authTrace) authTrace('[AUTH-TRACE] beforeEach(guarded): PASS -> next()')

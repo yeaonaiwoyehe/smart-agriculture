@@ -23,8 +23,11 @@ public class BatchDispatchRequest {
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime deadline;
 
-    /** 备注（可选） */
-    private String remark;
+      /** 备注（可选） */
+      private String remark;
+
+      /** 指定农机 ID（agricultural_machinery.id）：批量派单同一台农机绑定本批全部任务 */
+      private String machineId;
 
     public List<String> getFarmWorkIds() {
         return farmWorkIds;
@@ -54,7 +57,15 @@ public class BatchDispatchRequest {
         return remark;
     }
 
-    public void setRemark(String remark) {
-        this.remark = remark;
-    }
-}
+      public void setRemark(String remark) {
+          this.remark = remark;
+      }
+
+      public String getMachineId() {
+          return machineId;
+      }
+
+      public void setMachineId(String machineId) {
+          this.machineId = machineId;
+      }
+  }

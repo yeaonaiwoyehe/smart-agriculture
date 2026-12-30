@@ -18,17 +18,20 @@
 <body>
 <div id="map"></div>
 <div id="panel">
-  <b>耕地描点工具</b><br>
-  在卫星图上沿田块边界依次点击，双击结束。<br>
-  <button id="clear">清空当前</button>
-  <button id="save">生成当前多边形 WKT</button>
-  <div id="info">点数：0</div>
-  <pre id="out">（暂无）</pre>
+    <b>耕地描点工具</b><br>
+    在卫星图上沿田块边界依次点击，双击结束；完成后点「回填到表单」，边界和中心点会自动写入新增地块表单。
+    <span style="color:#888">（高德坐标会转为平台使用的 WGS84，近似误差 1–3 米）</span><br>
+    <button id="clear">清空当前</button>
+    <button id="save">生成当前多边形 WKT</button>
+    <button id="apply" style="background:#1F6F54;color:#fff;border:0;border-radius:4px;">回填到表单</button>
+    <div id="info">点数：0</div>
+    <div id="area">近似面积：—</div>
+    <pre id="out">（暂无）</pre>
 </div>
 <script>
 var map = new AMap.Map('map', {
   zoom: 16,
-  center: [114.83, 38.03],
+  center: [114.515, 37.998],
   viewMode: '2D',
   layers: [
     new AMap.TileLayer.Satellite(),
@@ -48,6 +51,12 @@ function refresh() {
       strokeColor: '#ff0000', strokeWeight: 2, fillColor: '#ff0000', fillOpacity: 0.25
     });
     map.add(poly);
+  }
+  if (pts.length >= 3) {
+    var area = ringAreaMu(pts.map(gcj02ToWgs84));
+    document.getElementById('area').innerText = '近似面积：' + area.toFixed(2) + ' 亩（回填时自动带入）';
+  } else {
+    document.getElementById('area').innerText = '近似面积：—';
   }
 }
 
@@ -69,12 +78,76 @@ document.getElementById('clear').onclick = function () {
 };
 document.getElementById('save').onclick = makeWKT;
 
-function makeWKT() {
-  if (pts.length < 3) { document.getElementById('out').innerText = '至少需要 3 个点'; return; }
-  var ring = pts.concat([pts[0]]);
-  var wkt = 'POLYGON((' + ring.map(function (p) { return p[0] + ' ' + p[1]; }).join(',') + '))';
-  document.getElementById('out').innerText = wkt;
-}
+  function makeWKT() {
+    var wkt = buildWKT();
+    if (!wkt) return null;
+    document.getElementById('out').innerText = wkt;
+    return wkt;
+  }
+  function buildWKT() {
+    if (pts.length < 3) { document.getElementById('out').innerText = '至少需要 3 个点'; return null; }
+    var wgs = pts.map(gcj02ToWgs84);
+    var ring = wgs.concat([wgs[0]]);
+    var wkt = 'POLYGON((' + ring.map(function (p) { return p[0] + ' ' + p[1]; }).join(',') + '))';
+    return wkt;
+  }
+  function buildCenter() {
+    var lng = 0, lat = 0;
+    pts.map(gcj02ToWgs84).forEach(function (p) { lng += p[0]; lat += p[1]; });
+    return 'POINT(' + (lng / pts.length) + ' ' + (lat / pts.length) + ')';
+  }
+  // 高德底图是 GCJ-02，平台保存/面积核算按 WGS84；回填前做近似转换（误差 1–3 米）
+  function transformLat(x, y) {
+    var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0;
+    ret += (160.0 * Math.sin(y / 12.0 * Math.PI) + 320 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
+    return ret;
+  }
+  function transformLng(x, y) {
+    var ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
+    ret += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
+    return ret;
+  }
+  function gcj02ToWgs84(p) {
+    var lng = p[0], lat = p[1];
+    var a = 6378245.0, ee = 0.00669342162296594323;
+    var dLat = transformLat(lng - 105.0, lat - 35.0);
+    var dLng = transformLng(lng - 105.0, lat - 35.0);
+    var radLat = lat / 180.0 * Math.PI;
+    var magic = Math.sin(radLat);
+    magic = 1 - ee * magic * magic;
+    var sqrtMagic = Math.sqrt(magic);
+    dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * Math.PI);
+    dLng = (dLng * 180.0) / (a / sqrtMagic * Math.cos(radLat) * Math.PI);
+    var mgLat = lat + dLat;
+    var mgLng = lng + dLng;
+    return [lng * 2 - mgLng, lat * 2 - mgLat];
+  }
+  function ringAreaMu(wgs) {
+    var R = 6378137, total = 0;
+    for (var i = 0; i < wgs.length; i++) {
+      var p1 = wgs[i], p2 = wgs[(i + 1) % wgs.length];
+      var rad = Math.PI / 180;
+      total += (p2[0] - p1[0]) * rad * (2 + Math.sin(p1[1] * rad) + Math.sin(p2[1] * rad));
+    }
+    return Math.abs(total) * R * R / 2 / 666.6666667;
+  }
+  document.getElementById('apply').onclick = function () {
+    var wkt = buildWKT();
+    if (!wkt) return;
+    document.getElementById('out').innerText = wkt;
+    var center = buildCenter();
+    var areaMu = ringAreaMu(pts.map(gcj02ToWgs84));
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'agrinav-plot-wkt', boundary: wkt, center: center, areaMu: Number(areaMu.toFixed(2)) }, '*');
+      document.getElementById('info').innerText = '已回填到新增地块表单（点数：' + pts.length + '，面积：' + areaMu.toFixed(2) + ' 亩）';
+    } else {
+      document.getElementById('info').innerText = '当前不在新增表单内，请复制上方 WKT 手动粘贴';
+    }
+  };
 </script>
 </body>
 </html>

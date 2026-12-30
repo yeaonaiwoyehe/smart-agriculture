@@ -27,7 +27,8 @@ public class WorkOrderBoundaryIntegrationTest {
     // 任务绑定/完工释放依赖的 Mapper：边界测试不涉及，给 mock 即可
     private final AgentTaskClaimMapper claims=mock(AgentTaskClaimMapper.class);
     private final FarmWorkInfoMapper works=mock(FarmWorkInfoMapper.class);
-    private final WorkOrderService service=new WorkOrderService(orders,geo,plots,types,farmWorkPlots,receipts,claims,works);
+    private final com.agri.cms.system.mapper.WorkDispatchMapper dispatches=mock(com.agri.cms.system.mapper.WorkDispatchMapper.class);
+    private final WorkOrderService service=new WorkOrderService(orders,geo,plots,types,farmWorkPlots,receipts,claims,works,dispatches);
     @Before public void setup(){LandPlot plot=new LandPlot();plot.setId(1L);plot.setLandName("测试田");when(plots.lockForWork(1L)).thenReturn(plot);when(types.selectById(4001L)).thenReturn(new FieldWork());when(receipts.next()).thenReturn("TEST-RECEIPT");}
     @Test public void boundaryLocationStartsWorkWithoutFalseWarning(){when(geo.countPointInside(1L,114d,38d)).thenReturn(1);var result=service.startWork(1L,4001L,300,null,114d,38d,"42","15888888888");assertTrue(result.success());assertNull(result.boundaryWarning());verify(orders).insert(any(TrajectoryInfo.class));}
     @Test public void outsideWarningDoesNotChangeExistingStartPolicy(){when(geo.countPointInside(1L,114d,38d)).thenReturn(0);var result=service.startWork(1L,4001L,300,null,114d,38d,"42","15888888888");assertTrue(result.success());assertTrue(result.boundaryWarning().contains("超界"));}

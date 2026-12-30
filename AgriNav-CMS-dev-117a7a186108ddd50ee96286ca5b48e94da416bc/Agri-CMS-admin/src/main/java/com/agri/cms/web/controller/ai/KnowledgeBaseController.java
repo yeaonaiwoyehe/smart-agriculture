@@ -5,11 +5,13 @@ import com.agri.cms.ai.knowledge.KnowledgeDocument;
 import com.agri.cms.ai.knowledge.KnowledgeIndexService;
 import com.agri.cms.ai.knowledge.KnowledgeQaService;
 import com.agri.cms.ai.knowledge.KnowledgeRetrievalService;
+import com.agri.cms.ai.knowledge.KnowledgeUploadService;
 import com.agri.cms.ai.knowledge.trace.KnowledgeTraceService;
 import com.agri.cms.common.core.controller.BaseController;
 import com.agri.cms.common.core.domain.AjaxResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -35,20 +38,38 @@ public class KnowledgeBaseController extends BaseController {
     private final KnowledgeIndexService indexService;
     private final KnowledgeRetrievalService retrievalService;
     private final KnowledgeQaService knowledgeQaService;
-    private final FaqIndexService faqIndexService;
-    private final KnowledgeTraceService traceService;
+      private final FaqIndexService faqIndexService;
+      private final KnowledgeTraceService traceService;
+      private final KnowledgeUploadService uploadService;
 
     public KnowledgeBaseController(KnowledgeIndexService indexService,
                                    KnowledgeRetrievalService retrievalService,
-                                   KnowledgeQaService knowledgeQaService,
-                                   FaqIndexService faqIndexService,
-                                   KnowledgeTraceService traceService) {
+                                     KnowledgeQaService knowledgeQaService,
+                                     FaqIndexService faqIndexService,
+                                     KnowledgeTraceService traceService,
+                                     KnowledgeUploadService uploadService) {
         this.indexService = indexService;
         this.retrievalService = retrievalService;
         this.knowledgeQaService = knowledgeQaService;
-        this.faqIndexService = faqIndexService;
-        this.traceService = traceService;
-    }
+          this.faqIndexService = faqIndexService;
+          this.traceService = traceService;
+          this.uploadService = uploadService;
+      }
+
+      @Operation(summary = "上传知识文档（txt/md/docx/doc/pdf，自动解析并切片加入知识库）")
+      @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+      @PreAuthorize("@ss.hasAnyRoles('admin,company_admin')")
+      public AjaxResult upload(@RequestParam("file") MultipartFile file,
+                               @RequestParam(required = false) String title,
+                               @RequestParam(required = false) String category,
+                               @RequestParam(required = false) String source) {
+          try {
+              return AjaxResult.success("文档已上传并加入知识库",
+                      uploadService.upload(file, title, category, source));
+          } catch (IllegalArgumentException invalid) {
+              return AjaxResult.error(invalid.getMessage());
+          }
+      }
 
     @Operation(summary = "知识库统计")
     @GetMapping("/stats")

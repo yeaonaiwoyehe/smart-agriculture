@@ -86,6 +86,9 @@
         </if>
         <!-- 数据范围过滤 -->
         ${params.dataScope}
+        <!-- 固定排序：原来没有 ORDER BY，PostgreSQL 按物理顺序返回，编辑一行会生成新元组，
+             导致该行在列表里"换位置"。按 user_id 升序保证顺序稳定。 -->
+        ORDER BY u.user_id ASC
     </select>
 
     <select id="selectAllocatedList" parameterType="SysUser" resultMap="SysUserResult">

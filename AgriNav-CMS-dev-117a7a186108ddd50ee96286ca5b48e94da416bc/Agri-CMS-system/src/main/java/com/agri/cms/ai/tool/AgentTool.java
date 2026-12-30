@@ -68,6 +68,15 @@ public interface AgentTool {
     }
 
     /**
+     * 写操作登记确认前的预校验：返回非空字符串表示不能发起本次写操作，
+     * 框架会把它作为失败结果回给模型/用户（不登记确认令牌、不写入）。
+     * 适用于「目标对象不存在/无可派任务」这类需要提前拦下的语义校验。
+     */
+    default String validateForWrite(Map<String, Object> arguments) {
+        return null;
+    }
+
+    /**
      * 写操作的确认摘要，面向农机手的口语化文案（如"确认开始作业？地块：XX，类型：旋耕。"）。
      * 返回 null 时框架使用通用格式。
      */

@@ -27,8 +27,12 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Collectors;
 
 /**
  * 结算单 Service 实现
@@ -48,6 +52,37 @@ public class SettlementServiceImpl implements SettlementService {
     private WorkDispatchMapper workDispatchMapper;
     @Resource
     private DataScopeService dataScopeService;
+    @Resource
+    private com.agri.cms.system.mapper.SysUserMapper sysUserMapper;
+    @Resource
+    private com.agri.cms.system.mapper.SysRoleMapper sysRoleMapper;
+
+    @Override
+    public List<Map<String, Object>> listOperatorOptions() {
+        List<com.agri.cms.common.core.domain.entity.SysUser> users =
+                sysUserMapper.selectUserList(new com.agri.cms.common.core.domain.entity.SysUser());
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (com.agri.cms.common.core.domain.entity.SysUser user : users) {
+            try {
+                List<com.agri.cms.common.core.domain.entity.SysRole> roles =
+                        sysRoleMapper.selectRolePermissionByUserId(user.getUserId());
+                boolean operatorRole = roles != null && roles.stream()
+                        .anyMatch(r -> "operator".equals(r.getRoleKey()));
+                if (!operatorRole) {
+                    continue;
+                }
+                Map<String, Object> row = new HashMap<>();
+                row.put("userId", user.getUserId());
+                row.put("userName", user.getUserName());
+                row.put("nickName", user.getNickName());
+                row.put("phoneNumber", user.getPhonenumber());
+                rows.add(row);
+            } catch (RuntimeException ignored) {
+                // 单个账号角色读取失败不影响整个下拉
+            }
+        }
+        return rows;
+    }
 
     @Override
     public List<Settlement> selectList(Settlement query) {
@@ -141,14 +176,9 @@ public class SettlementServiceImpl implements SettlementService {
         if (periodStart == null || periodEnd == null || periodEnd.isBefore(periodStart)) {
             throw new IllegalArgumentException("结算周期不合法");
         }
-        // 防止同一机手、同一周期重复生成
-        LambdaQueryWrapper<Settlement> dup = new LambdaQueryWrapper<>();
-        dup.eq(Settlement::getPhoneNumber, phoneNumber)
-                .eq(Settlement::getPeriodStart, periodStart)
-                .eq(Settlement::getPeriodEnd, periodEnd);
-        if (settlementMapper.selectCount(dup) > 0) {
-            throw new IllegalStateException("该机手在该周期已存在结算单，请勿重复生成");
-        }
+        // 随时开单：不再限制同一机手同一周期只能生成一张结算单，
+        // 每次只结算尚未进入任何结算单（含补差单）的已完成作业单。
+        // 已结过但面积有变化的部分仍走「补差」流程，不在这里重复计费。
 
         // 取周期内该机手已完成的作业单（A-12 状态语义：status=1 已完成，只有完成态才能结算）
         LambdaQueryWrapper<TrajectoryInfo> tw = new LambdaQueryWrapper<>();
@@ -159,7 +189,20 @@ public class SettlementServiceImpl implements SettlementService {
                 .orderByAsc(TrajectoryInfo::getStartTime);
         List<TrajectoryInfo> workList = trajectoryInfoMapper.selectList(tw);
         if (workList.isEmpty()) {
-            throw new IllegalStateException("该周期内没有可结算的作业单");
+            throw new IllegalStateException("该机手当前没有未结清的作业，无需生成结算单（面积有变化请用「补差」）");
+        }
+        // 排除已进入任意结算单明细的作业单（不区分周期，避免跨周期重复结算）
+        List<String> workIds = workList.stream().map(TrajectoryInfo::getTrajectoryInfoId).toList();
+        Set<String> settledIds = settlementItemMapper.selectList(
+                        new LambdaQueryWrapper<SettlementItem>().in(SettlementItem::getTrajectoryInfoId, workIds))
+                .stream()
+                .map(SettlementItem::getTrajectoryInfoId)
+                .collect(Collectors.toSet());
+        workList = workList.stream()
+                .filter(info -> !settledIds.contains(info.getTrajectoryInfoId()))
+                .toList();
+        if (workList.isEmpty()) {
+            throw new IllegalStateException("该机手当前没有未结清的作业，无需生成结算单（面积有变化请用「补差」）");
         }
 
         Settlement settlement = new Settlement();
@@ -213,6 +256,139 @@ public class SettlementServiceImpl implements SettlementService {
 
         if (billed == 0) {
             throw new IllegalStateException("该周期内的作业单均无有效核算面积，无法结算");
+        }
+
+        settlement.setTotalArea(totalArea);
+        settlement.setTotalAmount(totalAmount.setScale(2, RoundingMode.HALF_UP));
+        settlementMapper.updateById(settlement);
+        return settlement;
+    }
+
+    /**
+     * 补差结算：复核采纳主张面积后，作业单有效面积可能大于已结算面积。
+     * 这里按「当前有效面积 × 当前单价」重算每张作业单应得金额，与同周期所有已生成结算单
+     * （含已付款单、历史补差单）的明细逐单比对，只把差额写成一张新的补差结算单。
+     *
+     * 设计原则：
+     * - 不修改任何已生成/已付款的结算单；
+     * - 逐单比对，避免整单重算导致金额口径混乱；
+     * - 无差额时拒绝生成，重复点击不会产生多张空单；
+     * - 差额为负（面积减少）时同样生成补差单（金额为负，视为冲减）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Settlement generateSupplement(Short periodType, LocalDate periodStart, LocalDate periodEnd,
+                                         String phoneNumber, String username) {
+        assertSettlementWritable();
+        if (periodStart == null || periodEnd == null || periodEnd.isBefore(periodStart)) {
+            throw new IllegalArgumentException("结算周期不合法");
+        }
+        if (phoneNumber == null || phoneNumber.isBlank()) {
+            throw new IllegalArgumentException("机手手机号必填");
+        }
+
+        // 找该机手同周期已有的结算单（正常单 + 历史补差单）
+        LambdaQueryWrapper<Settlement> existWrapper = new LambdaQueryWrapper<>();
+        existWrapper.eq(Settlement::getPhoneNumber, phoneNumber)
+                .eq(Settlement::getPeriodStart, periodStart)
+                .eq(Settlement::getPeriodEnd, periodEnd);
+        List<Settlement> existing = settlementMapper.selectList(existWrapper);
+        if (existing == null || existing.isEmpty()) {
+            throw new IllegalStateException("该机手在该周期还没有结算单，请先正常生成，再生成补差");
+        }
+        Settlement base = existing.stream()
+                .filter(s -> s.getSettlementType() == null || s.getSettlementType() == 0)
+                .findFirst()
+                .orElse(existing.get(0));
+
+        // 汇总同周期已结算的明细金额（按作业单）
+        List<Long> settlementIds = existing.stream().map(Settlement::getId).toList();
+        LambdaQueryWrapper<SettlementItem> itemWrapper = new LambdaQueryWrapper<>();
+        itemWrapper.in(SettlementItem::getSettlementId, settlementIds);
+        List<SettlementItem> billedItems = settlementItemMapper.selectList(itemWrapper);
+        Map<String, BigDecimal[]> billed = new HashMap<>();
+        for (SettlementItem item : billedItems) {
+            BigDecimal[] acc = billed.computeIfAbsent(item.getTrajectoryInfoId(),
+                    k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            if (item.getArea() != null) {
+                acc[0] = acc[0].add(item.getArea());
+            }
+            if (item.getAmount() != null) {
+                acc[1] = acc[1].add(item.getAmount());
+            }
+        }
+
+        // 取周期内该机手已完成的作业单（与 generate 同口径）
+        LambdaQueryWrapper<TrajectoryInfo> tw = new LambdaQueryWrapper<>();
+        tw.eq(TrajectoryInfo::getPhoneNumber, phoneNumber)
+                .eq(TrajectoryInfo::getStatus, (short) 1)
+                .ge(TrajectoryInfo::getStartTime, periodStart.atStartOfDay())
+                .le(TrajectoryInfo::getStartTime, periodEnd.atTime(23, 59, 59))
+                .orderByAsc(TrajectoryInfo::getStartTime);
+        List<TrajectoryInfo> workList = trajectoryInfoMapper.selectList(tw);
+
+        Settlement settlement = new Settlement();
+        settlement.setSettlementNo(generateSettlementNo());
+        settlement.setPeriodType(periodType);
+        settlement.setPeriodStart(periodStart);
+        settlement.setPeriodEnd(periodEnd);
+        settlement.setPhoneNumber(phoneNumber);
+        settlement.setStatus((short) 0);
+        settlement.setSettlementType((short) 1);
+        settlement.setSourceSettlementId(base.getId());
+        settlement.setRemark("补差结算：按复核采纳后的有效面积与已结算差额生成");
+        settlement.setCreateBy(username);
+        settlement.setCreateTime(LocalDateTime.now());
+        settlementMapper.insert(settlement);
+
+        BigDecimal totalArea = BigDecimal.ZERO;
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        int billedCount = 0;
+        for (TrajectoryInfo info : workList) {
+            // 尚未开过正常结算单的作业单不属于「补差」范围：由生成结算单负责首结，
+            // 否则会把新作业整单当成补差，混淆类型和金额
+            if (!billed.containsKey(info.getTrajectoryInfoId())) {
+                continue;
+            }
+            BigDecimal area = info.getArea() == null ? BigDecimal.ZERO : info.getArea();
+            if (area.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            BigDecimal unitPrice = resolveDispatchUnitPrice(info);
+            if (unitPrice == null) {
+                unitPrice = resolveUnitPrice(info.getWorkType(), area);
+            }
+            if (unitPrice == null) {
+                throw new IllegalStateException("作业类型 " + info.getWorkType() + " 未配置启用单价，无法补差");
+            }
+            BigDecimal expectedAmount = area.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal[] billedPair = billed.getOrDefault(info.getTrajectoryInfoId(),
+                    new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            BigDecimal deltaArea = area.subtract(billedPair[0]);
+            BigDecimal deltaAmount = expectedAmount.subtract(billedPair[1]);
+            if (deltaArea.compareTo(BigDecimal.ZERO) == 0 && deltaAmount.compareTo(BigDecimal.ZERO) == 0) {
+                continue;
+            }
+            SettlementItem item = new SettlementItem();
+            item.setSettlementId(settlement.getId());
+            item.setTrajectoryInfoId(info.getTrajectoryInfoId());
+            item.setPlotId(info.getPlotId());
+            item.setWorkType(info.getWorkType());
+            item.setArea(deltaArea);
+            item.setUnitPrice(unitPrice);
+            item.setAmount(deltaAmount);
+            item.setCreateTime(LocalDateTime.now());
+            settlementItemMapper.insert(item);
+
+            totalArea = totalArea.add(deltaArea);
+            totalAmount = totalAmount.add(deltaAmount);
+            billedCount++;
+        }
+
+        if (billedCount == 0) {
+            // 没有差额：把刚插入的空单删除，避免留下 0 元结算单
+            settlementMapper.deleteById(settlement.getId());
+            throw new IllegalStateException("当前有效面积与已结算金额一致，没有差价需要补差");
         }
 
         settlement.setTotalArea(totalArea);

@@ -26,6 +26,7 @@ public class ReviewRequest {
 
     private String phoneNumber;
 
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long plotId;
 
     private String workType;

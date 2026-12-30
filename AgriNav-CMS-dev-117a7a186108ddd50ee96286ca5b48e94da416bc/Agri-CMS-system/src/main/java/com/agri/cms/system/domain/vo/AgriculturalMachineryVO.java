@@ -226,6 +226,35 @@ public class AgriculturalMachineryVO {
 
     /** 作业状态：作业中 / 闲置（按该手机号是否存在进行中的作业单推导） */
     private String workStatus;
+    /** 所属片区 */
+    private Long deptId;
+    private String deptName;
+    /** 机手（按联系方式匹配机手账号） */
+    private String operatorName;
+
+    public Long getDeptId() {
+        return deptId;
+    }
+
+    public void setDeptId(Long deptId) {
+        this.deptId = deptId;
+    }
+
+    public String getDeptName() {
+        return deptName;
+    }
+
+    public void setDeptName(String deptName) {
+        this.deptName = deptName;
+    }
+
+    public String getOperatorName() {
+        return operatorName;
+    }
+
+    public void setOperatorName(String operatorName) {
+        this.operatorName = operatorName;
+    }
 
     public String getWorkStatus() {
         return workStatus;

@@ -34,7 +34,11 @@ function mapSettlement(raw: any): Settlement {
     paidAmount: Number(raw.paidAmount ?? 0),
     status: mapStatus(raw.status),
     itemsCount: Number(raw.itemsCount ?? 0),
-    createTime: raw.createTime || '--'
+    createTime: raw.createTime || '--',
+    // 补差结算单：settlementType=1，sourceSettlementId 指向原结算单
+    settlementType: Number(raw.settlementType ?? 0),
+    sourceSettlementId: String(raw.sourceSettlementId ?? ''),
+    remark: raw.remark || ''
   }
 }
 
@@ -43,7 +47,7 @@ function mapItem(
   plotNames: Record<string, string> = {},
   workTypes: Record<string, string> = {}
 ): SettlementItem {
-  const plotId = Number(raw.plotId ?? 0)
+  const plotId = raw.plotId != null ? String(raw.plotId) : ''
   const workTypeCode = String(raw.workType ?? '')
   return {
     // 实测明细主键同为雪花 ID 字符串
@@ -77,7 +81,7 @@ async function fetchWorkTypeNames(): Promise<Record<string, string>> {
 
 /** 明细里的 plotId 可能不在「我的地块」列表中，逐个查详情回填地块名 */
 async function resolvePlotName(
-  plotId: number,
+  plotId: string | number,
   cache: Record<string, string>
 ): Promise<string> {
   if (!plotId) return '--'

@@ -25,6 +25,7 @@ public class SettlementItem {
 
     private String trajectoryInfoId;
 
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long plotId;
 
     private String workType;

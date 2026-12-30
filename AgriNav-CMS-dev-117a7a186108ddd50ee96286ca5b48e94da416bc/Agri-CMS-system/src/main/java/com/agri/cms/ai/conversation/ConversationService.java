@@ -12,6 +12,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 智能体会话留存服务（A-10）。
@@ -34,8 +36,13 @@ public class ConversationService {
     private static final int TITLE_MAX_LEN = 20;
 
     private final AgentConversationMapper conversationMapper;
-    private final AgentConversationMessageMapper messageMapper;
-    private final ConversationAsyncWriter asyncWriter;
+      private final AgentConversationMessageMapper messageMapper;
+      private final ConversationAsyncWriter asyncWriter;
+      /**
+       * 刚创建、异步落库尚未完成的会话暂存：新建会话后立刻追问时，
+       * 若 DB 还查不到该 ID 就误建新会话，会导致多轮上下文/待回答草稿断链。
+       */
+      private final Map<Long, AgentConversation> recentConversations = new ConcurrentHashMap<>();
 
     public ConversationService(AgentConversationMapper conversationMapper,
                                AgentConversationMessageMapper messageMapper,
@@ -53,13 +60,29 @@ public class ConversationService {
      * @param side           所属端 ag / ma，可空
      * @return 续接的或新建的会话
      */
-    public AgentConversation getOrCreateConversation(Long conversationId, String firstMessage, String side) {
-        if (conversationId != null) {
-            AgentConversation existing = tryFind(conversationId);
-            if (existing != null) {
-                return existing;
-            }
-            log.info("会话 {} 不存在，改为新建会话", conversationId);
+      public AgentConversation getOrCreateConversation(Long conversationId, String firstMessage, String side) {
+          if (conversationId != null) {
+              AgentConversation existing = tryFind(conversationId);
+              if (existing == null) {
+                  existing = recentConversations.get(conversationId);
+              }
+              if (existing == null) {
+                  // 异步落库的短暂窗口：最多重试约 320ms，避免把续接误判成“会话不存在”
+                  for (int i = 0; i < 4 && existing == null; i++) {
+                      try {
+                          Thread.sleep(80);
+                      } catch (InterruptedException ie) {
+                          Thread.currentThread().interrupt();
+                          break;
+                      }
+                      existing = tryFind(conversationId);
+                  }
+              }
+              if (existing != null) {
+                  recentConversations.remove(conversationId);
+                  return existing;
+              }
+              log.info("会话 {} 不存在，改为新建会话", conversationId);
         }
         return createConversation(firstMessage, side);
     }
@@ -158,10 +181,11 @@ public class ConversationService {
         conversation.setCreateTime(now);
         conversation.setLastMessageTime(now);
         conversation.setExpireTime(now.plusDays(RETAIN_DAYS));
-        fillCurrentUser(conversation);
-        asyncWriter.saveConversation(conversation);
-        return conversation;
-    }
+          fillCurrentUser(conversation);
+          asyncWriter.saveConversation(conversation);
+          recentConversations.put(conversation.getId(), conversation);
+          return conversation;
+      }
 
     /**
      * 取问题前若干字作为会话标题。

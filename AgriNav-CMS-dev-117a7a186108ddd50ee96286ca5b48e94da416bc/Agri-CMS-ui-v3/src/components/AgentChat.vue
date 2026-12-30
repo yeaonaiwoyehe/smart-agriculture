@@ -1,6 +1,6 @@
 <template>
   <div class="chat-wrap" :class="{ compact }">
-    <div ref="scrollEl" class="chat-scroll">
+    <div ref="scrollEl" class="chat-scroll" @scroll.passive="onChatScroll">
       <div v-if="messages.length === 0" class="chat-hello">
         <div class="hello-inner">
           <div class="hello-avatar"><el-icon :size="20"><ChatDotRound /></el-icon></div>
@@ -11,11 +11,6 @@
               <div class="hello-cap-title">{{ c.title }}</div>
               <div class="hello-cap-desc">{{ c.desc }}</div>
             </div>
-          </div>
-          <div class="hello-note">
-            <el-icon :size="13"><Lock /></el-icon>
-            <span v-if="llmEnabled">回答由后端 /llm/route 生成；接口不可用时降级为本地规则并明确标注</span>
-            <span v-else>当前未开启真实模型接入，回答来自本地规则引擎，非模型输出</span>
           </div>
         </div>
       </div>
@@ -78,6 +73,10 @@
             </div>
 
             <div v-if="m.sourceText" class="source-line">{{ m.sourceText }}</div>
+            <div v-if="m.confirmToken && !m.confirmDone" class="confirm-row">
+              <el-button type="primary" size="small" :loading="m.confirming" @click="confirmTool(m)">确认执行</el-button>
+              <el-button size="small" :disabled="m.confirming" @click="cancelConfirm(m)">取消</el-button>
+            </div>
             <div v-if="m.notice" class="llm-notice">{{ m.notice }}</div>
 
             <div v-if="m.artifacts?.table" class="art-block">
@@ -155,12 +154,17 @@
       <div class="chat-toolbar">
         <span class="tag no-dot" style="font-size: 10px">工具调用需鉴权</span>
         <span class="grow" />
-        <span v-if="llmEnabled" class="tag no-dot" style="font-size: 10px">{{ conversationId ? '会话续接中' : '新会话' }}</span>
-        <el-button v-if="llmEnabled && conversationId" size="small" :disabled="loading" @click="newSession">新会话</el-button>
+        <!-- 会话状态槽位/按钮/发送按钮固定占位，避免发送时 loading 或首轮后按钮显隐导致工具栏左右抽动 -->
+        <span v-if="llmEnabled" class="session-slot">
+          <span class="tag no-dot" style="font-size: 10px">{{ conversationId ? '会话续接中' : '新会话' }}</span>
+        </span>
+        <el-button v-if="llmEnabled" size="small" :disabled="loading || !conversationId" @click="newSession">新会话</el-button>
         <el-button size="small" :disabled="loading" @click="draft = ''">清空</el-button>
-        <el-button size="small" type="primary" :loading="loading" :disabled="!draft.trim()" @click="send()">
-          发送
-        </el-button>
+        <span class="send-slot">
+          <el-button size="small" type="primary" :loading="loading" :disabled="!draft.trim()" style="width: 100%" @click="send()">
+            发送
+          </el-button>
+        </span>
       </div>
     </div>
 
@@ -177,7 +181,7 @@ import { useAppStore } from '@/stores/app'
 import { isFinance } from '@/stores/permission'
 import { runAgent, QUICK_ASKS, agentGreeting } from '@/services/agentEngine'
 import { runAssistant } from '@/services/assistantEngine'
-import { classifyApiError, routeQuestion } from '@/services/api'
+import { classifyApiError, confirmLlmTool, routeQuestion } from '@/services/api'
 import ChartPanel from '@/components/ChartPanel.vue'
 
 const props = defineProps({
@@ -190,8 +194,8 @@ const props = defineProps({
   presetQuickAsks: { type: Array, default: () => [] },
   // 欢迎态展示的「我能做什么」卡片：[{ title, desc }]
   capabilities: { type: Array, default: () => [] },
-  // 是否显示底部的示例问题胶囊（工作台已改为能力卡片，不再需要）
-  showQuickAsks: { type: Boolean, default: true },
+  // 是否显示底部的示例问题胶囊；Web 端不展示默认提示，仅在显式开启时使用
+  showQuickAsks: { type: Boolean, default: false },
   // 历史会话：{ id, messages: [AgentChat 消息结构] }；传入后接管当前对话上下文
   historyConversation: { type: Object, default: null }
 })
@@ -204,6 +208,8 @@ const messages = ref([])
 const draft = ref('')
 const loading = ref(false)
 const scrollEl = ref(null)
+// 是否跟随底部：用户主动往上翻看历史时，新回答不再强行把滚动条拽回底部
+let stickToBottom = true
 // 真实模型链路开关：/llm/* 鉴权与会话归属未确认前默认关闭，避免向共享/生产环境发起模型调用
 const LLM_ENABLED = String(import.meta.env.VITE_APP_LLM_ROUTE_ENABLED || '').toLowerCase() === 'true'
 const llmEnabled = LLM_ENABLED
@@ -215,7 +221,8 @@ function loadConversation(payload) {
   if (!payload?.id) return
   conversationId.value = String(payload.id)
   messages.value = Array.isArray(payload.messages) ? payload.messages : []
-  nextTick(() => scrollToEnd())
+  stickToBottom = true
+  scrollToEnd(true)
 }
 watch(
   () => props.historyConversation,
@@ -241,9 +248,17 @@ const pretty = (v) => {
   }
 }
 
-function scrollToEnd() {
+function onChatScroll() {
+  const el = scrollEl.value
+  if (!el) return
+  stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+}
+
+function scrollToEnd(force = false) {
   nextTick(() => {
-    if (scrollEl.value) scrollEl.value.scrollTop = scrollEl.value.scrollHeight
+    const el = scrollEl.value
+    if (!el) return
+    if (force || stickToBottom) el.scrollTop = el.scrollHeight
   })
 }
 
@@ -291,7 +306,8 @@ async function send(text, skipUser = false) {
   })
   messages.value.push(msg)
   loading.value = true
-  scrollToEnd()
+  stickToBottom = true
+  scrollToEnd(true)
 
   /**
    * 把回答转成可安全渲染的 HTML：
@@ -320,7 +336,7 @@ async function send(text, skipUser = false) {
         conversationId: conversationId.value,
         agentId: props.agentId
       })
-      conversationId.value = res.conversationId || conversationId.value
+      conversationId.value = res.conversationId ? String(res.conversationId) : conversationId.value
       if (res.conversationId) notifySession('conversation-change', String(res.conversationId))
       if (!res.answer || !res.answer.trim()) throw new Error('模型返回空回答')
       msg.origin = 'llm'
@@ -331,7 +347,9 @@ async function send(text, skipUser = false) {
       msg.plainText = false
       msg.streaming = false
       if (res.status === 'NEED_CONFIRM') {
-        msg.notice = '后端返回待确认的写操作：CMS 不执行确认令牌，请前往对应业务页面处理。'
+        msg.confirmToken = res.confirmToken || ''
+        msg.confirmDone = false
+        msg.notice = '这是写操作，确认后才会真正写入。点「确认执行」继续，或点「取消」放弃。'
       } else if (res.status === 'NEED_PARAMS') {
         msg.notice = '后端需要补充参数，请按回答中的提示完善后重新提问。'
       } else if (res.status === 'FAILED') {
@@ -403,11 +421,48 @@ function retry(m) {
   if (m.lastText) send(m.lastText, true)
 }
 
+/** 确认执行智能体发起的写操作（如派单）：调用 /llm/tool/confirm 消费确认令牌 */
+async function confirmTool(m) {
+  if (!m?.confirmToken || m.confirming) return
+  m.confirming = true
+  try {
+    const res = await confirmLlmTool(m.confirmToken)
+    m.confirmToken = ''
+    m.confirmDone = true
+    m.notice = ''
+    messages.value.push({
+      role: 'assistant',
+      agent: agentShort.value,
+      text: res.reply || '操作已完成',
+      plainText: true,
+      time: now(),
+      origin: 'llm',
+      routeName: '工具执行结果',
+      sourceText: res.receiptNo ? `回执编号：${res.receiptNo}` : '',
+      streaming: false
+    })
+    scrollToEnd()
+    notifySession('answered', conversationId.value ? String(conversationId.value) : null)
+  } catch (e) {
+    m.notice = `执行失败：${e?.message || '请稍后重试'}`
+  } finally {
+    m.confirming = false
+  }
+}
+
+function cancelConfirm(m) {
+  m.confirmToken = ''
+  m.confirmDone = true
+  m.notice = '已取消，本次未写入任何数据。'
+}
+
 // 新会话：清空会话 ID 与消息，下一轮 /llm/route 不传 conversationId 即由后端新建
 function newSession() {
   conversationId.value = null
   messages.value = []
   draft.value = ''
+  stickToBottom = true
+  nextTick(() => { if (scrollEl.value) scrollEl.value.scrollTop = 0 })
   notifySession('conversation-change', null)
 }
 
@@ -645,6 +700,12 @@ defineExpose({ send, reset, newSession, loadConversation })
   font-size: 11px;
   color: var(--danger, #d93f3f);
 }
+.confirm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
 .retry-row button {
   border: 1px solid var(--border);
   background: #fff;
@@ -721,5 +782,18 @@ defineExpose({ send, reset, newSession, loadConversation })
   color: #8a6000;
   font-size: 10.5px;
   line-height: 1.6;
+}
+/* 工具栏固定槽位：避免 loading 图标、首轮后“新会话”按钮显隐造成横向抽动 */
+.session-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  flex: none;
+}
+.send-slot {
+  display: inline-flex;
+  width: 76px;
+  flex: none;
 }
 </style>

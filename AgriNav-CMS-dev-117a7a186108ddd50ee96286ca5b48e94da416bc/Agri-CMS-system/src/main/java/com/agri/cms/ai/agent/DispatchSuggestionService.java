@@ -3,6 +3,7 @@ package com.agri.cms.ai.agent;
 import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.system.domain.AgriculturalMachinery;
 import com.agri.cms.system.domain.AgriculturalMachineryLocation;
+import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.ai.agent.mapper.AgentTaskClaimMapper;
 import com.agri.cms.system.domain.FarmWork;
 import com.agri.cms.system.domain.FarmWorkLandPlot;
@@ -13,6 +14,7 @@ import com.agri.cms.system.mapper.AgriculturalMachineryLocationMapper;
 import com.agri.cms.system.mapper.FarmWorkInfoMapper;
 import com.agri.cms.system.mapper.FarmWorkLandPlotMapper;
 import com.agri.cms.system.mapper.LandPlotMapper;
+import com.agri.cms.system.mapper.SysRoleMapper;
 import com.agri.cms.system.mapper.SysUserMapper;
 import com.agri.cms.system.mapper.WorkDispatchMapper;
 import com.agri.cms.system.service.DispatchService;
@@ -52,6 +54,7 @@ public class DispatchSuggestionService {
     private final AgriculturalMachineryInfoMapper machineryMapper;
     private final AgriculturalMachineryLocationMapper machineryLocationMapper;
     private final DispatchService dispatchService;
+    private final SysRoleMapper sysRoleMapper;
 
     public DispatchSuggestionService(FarmWorkInfoMapper farmWorkMapper,
                                      AgentTaskClaimMapper claimMapper,
@@ -61,7 +64,8 @@ public class DispatchSuggestionService {
                                      SysUserMapper sysUserMapper,
                                      AgriculturalMachineryInfoMapper machineryMapper,
                                      AgriculturalMachineryLocationMapper machineryLocationMapper,
-                                     DispatchService dispatchService) {
+                                     DispatchService dispatchService,
+                                     SysRoleMapper sysRoleMapper) {
         this.farmWorkMapper = farmWorkMapper;
         this.claimMapper = claimMapper;
         this.workLandPlotMapper = workLandPlotMapper;
@@ -71,6 +75,7 @@ public class DispatchSuggestionService {
         this.machineryMapper = machineryMapper;
         this.machineryLocationMapper = machineryLocationMapper;
         this.dispatchService = dispatchService;
+        this.sysRoleMapper = sysRoleMapper;
     }
 
     /**
@@ -99,7 +104,10 @@ public class DispatchSuggestionService {
         List<DispatchSuggestionResult.PendingTaskCard> result = new ArrayList<>();
 
         for (FarmWork work : allWorks) {
-            if (work.getStatus() != null && work.getStatus() == 1) {
+            // 只有「可接单」(status=0) 才能进入待派列表。
+            // 之前只排除 1（已下架），导致 3（已完成）、4（已截止）的任务仍出现在派单下拉里，
+            // 已完成的活还能被再派一次（实测：大豆收割已完成却出现在待派候选中）。
+            if (work.getStatus() == null || work.getStatus() != 0) {
                 continue;
             }
 
@@ -134,6 +142,12 @@ public class DispatchSuggestionService {
                 plotId = rel.getLandPlotId();
                 LandPlot plot = landPlotMapper.selectById(plotId);
                 if (plot != null) {
+                    // 片区意识：队长只能派本片区地块上的任务（管理员可见全部）
+                    LoginScope pendingScope = LoginScope.current();
+                    if (pendingScope.isTeamLeader() && plot.getDeptId() != null
+                            && !plot.getDeptId().equals(pendingScope.getDeptId())) {
+                        continue;
+                    }
                     plotName = plot.getLandName();
                     if (plot.getCenterPoint() != null) {
                         lng = plot.getCenterPoint().getX();
@@ -176,6 +190,16 @@ public class DispatchSuggestionService {
         List<DispatchSuggestionResult.OperatorCandidate> result = new ArrayList<>();
 
         for (SysUser user : users) {
+            // 只保留机手角色：之前把管理员/队长/财务一并列进候选人，能把活派给非机手账号
+            if (!isOperator(user.getUserId())) {
+                continue;
+            }
+            // 片区意识：队长只看到本片区机手（管理员可见全部）
+            LoginScope candidateScope = LoginScope.current();
+            if (candidateScope.isTeamLeader() && user.getDeptId() != null
+                    && !user.getDeptId().equals(candidateScope.getDeptId())) {
+                continue;
+            }
             List<WorkDispatch> history = dispatchMapper.selectList(
                     new LambdaQueryWrapper<WorkDispatch>()
                             .eq(WorkDispatch::getAssigneeId, String.valueOf(user.getUserId())));
@@ -185,15 +209,16 @@ public class DispatchSuggestionService {
             long dispatched = countBy(history, WorkDispatch.STATUS_DISPATCHED);
             long timeout = countBy(history, WorkDispatch.STATUS_TIMEOUT);
             long cancelled = countBy(history, WorkDispatch.STATUS_CANCELLED);
-            long total = history.size();
-            boolean idle = history.stream().noneMatch(d -> OPEN_STATUSES.contains(d.getStatus()));
-            double rate = total == 0 ? 0
-                    : Math.round(completed * 10000.0 / total) / 100.0;
+            long inFlight = accepted + dispatched;
+            // 完成率分母排除「已取消」：取消多为调度原因，不应算成机手没干完
+            long base = completed + inFlight + timeout;
+            boolean idle = inFlight == 0;
+            double rate = base == 0 ? 0 : Math.round(completed * 10000.0 / base) / 100.0;
 
             result.add(new DispatchSuggestionResult.OperatorCandidate(
                     user.getUserId(), user.getUserName(), user.getNickName(), idle,
-                    completed, accepted, dispatched, timeout, cancelled, rate,
-                    buildOperatorNote(total, completed, timeout, idle)));
+                    inFlight, completed, accepted, dispatched, timeout, cancelled, rate,
+                    buildOperatorNote(history.size(), completed, timeout, cancelled, inFlight, idle)));
         }
         return result;
     }
@@ -259,16 +284,43 @@ public class DispatchSuggestionService {
     /**
      * 机手建议说明。
      */
-    private String buildOperatorNote(long total, long completed, long timeout, boolean idle) {
+    private String buildOperatorNote(long total, long completed, long timeout,
+                                     long cancelled, long inFlight, boolean idle) {
         if (total == 0) {
             return "暂无历史派单记录，可作为新运力考察。";
         }
         List<String> parts = new ArrayList<>();
         parts.add("历史累计 " + total + " 单、已完成 " + completed + " 单");
+        if (inFlight > 0) {
+            parts.add("当前在途 " + inFlight + " 单");
+        }
         if (timeout > 0) {
             parts.add("曾超时 " + timeout + " 单，需关注履约时效");
         }
-        return String.join("，", parts) + "。";
+        if (cancelled > 0) {
+            // 取消多为调度侧原因，单独说明，不计入完成率分母
+            parts.add("已取消 " + cancelled + " 单（不计入完成率）");
+        }
+        String tail = idle ? "当前空闲，可接新单。" : "当前忙碌，建议等待释放或改派。";
+        return String.join("，", parts) + "。" + tail;
+    }
+
+    /**
+     * 用户是否为机手角色（operator）。
+     *
+     * 候选人只应包含机手：此前直接遍历全部 sys_user，
+     * 把管理员/队长/财务一并列进派单对象，能把活派给非机手账号。
+     */
+    private boolean isOperator(Long userId) {
+        try {
+            List<com.agri.cms.common.core.domain.entity.SysRole> roles =
+                    sysRoleMapper.selectRolePermissionByUserId(userId);
+            return roles != null && roles.stream()
+                    .anyMatch(r -> "operator".equals(r.getRoleKey()));
+        } catch (Exception e) {
+            log.warn("机手角色校验失败，按非机手处理：userId={}，原因={}", userId, e.getMessage());
+            return false;
+        }
     }
 
     /**

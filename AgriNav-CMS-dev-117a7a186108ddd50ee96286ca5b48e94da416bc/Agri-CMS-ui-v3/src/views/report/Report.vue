@@ -14,11 +14,9 @@
     </PageHeader>
 
     <!-- 角色数据范围提示 -->
-    <el-alert v-if="financeUser" title="财务视角：已按全平台数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
-      description="数据范围与结算、单价口径一致（全平台）。" />
-    <el-alert v-else-if="!canLoadReport" title="当前角色数据范围受限，统计报表暂不可用" type="info" :closable="false" show-icon class="mt-3"
+    <el-alert v-if="!canLoadReport" title="当前角色数据范围受限，统计报表暂不可用" type="info" :closable="false" show-icon class="mt-3"
       description="统计报表仅面向管理员、片区负责人与财务开放。" />
-    <el-alert v-else-if="!adminAll" title="已按片区数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
+    <el-alert v-else-if="tlUser" title="已按片区数据范围展示报表" type="info" :closable="false" show-icon class="mt-3"
       description="报表仅统计所属片区的作业、派单与结算数据。" />
 
     <el-alert v-if="canLoadReport && reportError" :title="reportError" type="error" :closable="false" show-icon class="mt-3">
@@ -26,9 +24,6 @@
     </el-alert>
     <el-alert v-else-if="canLoadReport && report.source === 'demo'" title="当前显示演示数据" type="info" :closable="false" show-icon class="mt-3" />
     <el-alert v-else-if="canLoadReport && report.scope && !report.hasData" title="所选区间暂无可见作业、派单或结算记录" type="info" :closable="false" show-icon class="mt-3" />
-    <template v-if="canLoadReport">
-      <el-alert v-for="warning in report.warnings" :key="warning" :title="warning" type="warning" :closable="false" show-icon class="mt-3" />
-    </template>
 
     <div class="grid cols-6" v-if="canLoadReport">
       <StatCard label="累计作业面积" :value="kpi.totalArea == null ? '—' : num(kpi.totalArea)" unit="亩" icon="MapLocation" foot="核算后有效面积" />
@@ -72,7 +67,7 @@
       <PanelCard title="农机效率排行" sub="按每小时有效作业面积排序">
         <ChartPanel :option="machineOption" :height="252" />
       </PanelCard>
-      <PanelCard title="异常类型分布" sub="异常来源与处理情况">
+      <PanelCard title="异常类型分布" sub="确认类与疑似类事件数（按事件计数，非作业单数）">
         <ChartPanel :option="pieOption" :height="252" />
       </PanelCard>
     </div>
@@ -86,7 +81,7 @@
         <el-table-column prop="district" label="片区" min-width="110" />
         <el-table-column prop="area" label="作业面积（亩）" min-width="130" sortable="custom" align="right" />
         <el-table-column prop="tasks" label="任务数" width="100" sortable="custom" align="right" />
-        <el-table-column prop="rate" label="无异常占比" width="150" sortable="custom" align="right">
+        <el-table-column prop="rate" label="无确认异常占比" width="150" sortable="custom" align="right">
           <template #default="{ row }">
             <div v-if="row.rate != null" class="rate-cell">
               <span class="bar-track"><span class="bar-fill" :style="{ width: row.rate + '%' }" /></span>
@@ -136,9 +131,14 @@ const reportError = ref('')
 const canRetry = ref(false)
 let loadId = 0
 const metric = (value) => value ?? '—'
-const anomalyCoverage = computed(() => report.value.trajectoryCount > 0
-  ? `已判定 ${report.value.anomalyChecked} / ${report.value.trajectoryCount} 张作业单`
-  : '已判定作业中有异常的占比')
+const anomalyCoverage = computed(() => {
+  const r = report.value
+  if (!(r.trajectoryCount > 0)) return '已判定作业中有异常的占比'
+  const parts = [`已判定 ${r.anomalyChecked} / ${r.trajectoryCount} 张`]
+  if (r.anomalyAbnormal != null) parts.push(`确认类异常 ${r.anomalyAbnormal} 张`)
+  if (r.anomalySuspected != null) parts.push(`疑似 ${r.anomalySuspected} 张仅提示`)
+  return parts.join(' · ')
+})
 const trendCutoff = computed(() => report.value.endDate ? `截至 ${report.value.endDate}` : '')
 const kpi = computed(() => report.value.kpi || {})
 const timeDim = ref('week')
@@ -342,7 +342,7 @@ function exportCsv() {
   if (dim === '农机') {
     rows = [['农机', '类型', '平均效率(亩/小时)', '作业面积(亩)', '作业时长(小时)'], ...(report.value.machineEff || []).map((m) => [m.name, m.model, m.eff, m.area, m.hours])]
   } else if (dim === '机手') {
-    rows = [['机手', '片区', '作业面积(亩)', '任务数', '无异常占比(%)'], ...visibleOperators.value.map((o) => [o.name, o.district, o.area, o.tasks, o.rate])]
+    rows = [['机手', '片区', '作业面积(亩)', '任务数', '无确认异常占比(%)'], ...visibleOperators.value.map((o) => [o.name, o.district, o.area, o.tasks, o.rate])]
   } else {
     rows = [['片区', '作业面积(亩)', '派单完成率(%)', '平均效率(亩/小时)', '已识别异常数', '有复核申请数'], ...visibleDistricts.value.map((d) => [d.name, d.area, d.rate, d.eff, d.abnormal, d.review])]
   }

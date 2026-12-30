@@ -171,7 +171,7 @@ export async function fetchTrajectoryPlayback(
   pointCount: number
   startTime: string
   endTime: string
-  plotId: number
+  plotId: string | number
 }> {
   const res = await request<any>({
     url: '/trajectory/playback',
@@ -199,7 +199,7 @@ export async function fetchTrajectoryPlayback(
     pointCount: Number(data.pointCount ?? allRawPoints.length),
     startTime: fmtTime(data.startTime),
     endTime: fmtTime(data.endTime),
-    plotId: Number(tracks[0]?.plotId ?? 0)
+    plotId: tracks[0]?.plotId != null ? String(tracks[0].plotId) : ''
   }
 }
 
@@ -302,14 +302,17 @@ function mapTrajectoryRow(
 
   return {
     trajectoryInfoId: String(r.trajectoryInfoId ?? ''),
-    taskId: '',
-    plotId: Number(r.plotId ?? 0),
+    taskId: String(r.farmWorkId ?? ''), // 农活 ID，用于从任务详情直达作业单
+    plotId: String(r.plotId ?? ''),
     plotName: plotInfo.plotName,
     address: plotInfo.address,
     workType: workTypeCode,
     workTypeName,
     phoneNumber: r.phoneNumber || '',
     status,
+    paused: r.paused === true || r.paused === 'true' || Number(r.paused) === 1,
+    pausedAt: fmtTime(r.pausedAt),
+    pausedSeconds: Number(r.pausedSeconds ?? 0) || 0,
     startTime: fmtTime(r.startTime),
     endTime: fmtTime(r.endTime),
     area: Number(r.area ?? 0),
@@ -330,7 +333,7 @@ function mapTrajectoryRow(
  * 后端没有「查询进行中作业」的独立 REST，这里从 POST /effectiveTrajectory 的第一页里
  * 找 status=0 / 没有结束时间的记录（trajectory_info 里进行中的单也会有记录）。
  */
-export async function fetchCurrentWork(): Promise<WorkOrder | null> {
+export async function fetchCurrentWork(strict = false): Promise<WorkOrder | null> {
   if (isMockEnabled()) return mockWork.fetchCurrentWork()
 
   try {
@@ -352,13 +355,15 @@ export async function fetchCurrentWork(): Promise<WorkOrder | null> {
       rows.find((r) => hasNoEnd(r) && mapRealStatus(r.status) !== 3)
     if (!active) return null
 
-    const plotId = Number(active.plotId ?? 0)
+    const plotId = String(active.plotId ?? '')
     const [plotMap, workTypeMap] = await Promise.all([
-      plotId > 0 ? resolvePlotNames([plotId]) : Promise.resolve({} as PlotNameMap),
+      plotId ? resolvePlotNames([plotId]) : Promise.resolve({} as PlotNameMap),
       resolveWorkTypeNames()
     ])
     return mapTrajectoryRow(active, plotMap, workTypeMap)
-  } catch {
+  } catch (e) {
+    // strict 模式：网络/接口失败要抛出来，让上报兜底不要把「查询失败」当成「没有作业」而停掉上报
+    if (strict) throw e
     // 查询失败不影响页面其它数据，当作没有进行中作业
     return null
   }
@@ -384,9 +389,9 @@ export async function fetchWorkHistory(): Promise<WorkOrder[]> {
   if (!rows.length) return []
 
   // 收集 plotId / workTypeId
-  const plotIds: number[] = rows
-    .map((r) => Number(r.plotId ?? 0))
-    .filter((id) => id > 0)
+  const plotIds: string[] = rows
+    .map((r) => (r.plotId != null ? String(r.plotId) : ''))
+    .filter((id) => !!id)
   const workTypeIds = rows
     .map((r) => String(r.workType ?? '').trim())
     .filter(Boolean)
@@ -475,7 +480,7 @@ export async function fetchWorkDetail(
     if (!isPendingAccounting(error)) throw error
   }
 
-  const plotId = playback.plotId || Number(orderRow?.plotId ?? 0)
+  const plotId = playback.plotId || (orderRow?.plotId != null ? String(orderRow.plotId) : '')
   let plotName = '--'
   let address = String(orderRow?.location || '--')
   if (plotId) {
@@ -547,7 +552,7 @@ export interface StartWorkInput {
   farmWorkId?: string
   /** 任务/农活编号（可选，仅用于页面上下文） */
   taskId?: string
-  plotId: number
+  plotId: string | number
   plotName?: string
   /** 作业类型编号 4001-4006 */
   workTypeId?: string
@@ -748,6 +753,26 @@ export async function startWork(
   }
 }
 
+/** 暂停作业：作业单保持进行中，停止上报与计时，可继续作业累加同一张单 */
+export async function pauseWork(trajectoryInfoId: string): Promise<void> {
+  if (!trajectoryInfoId) throw new Error('缺少作业单号，无法暂停')
+  if (isMockEnabled()) return
+  await request<AjaxResult>({
+    url: `/trajectoryInfo/${encodeURIComponent(trajectoryInfoId)}/pause`,
+    method: 'POST'
+  })
+}
+
+/** 继续作业：扣减暂停时长后恢复计时与实时轨迹上报 */
+export async function resumeWork(trajectoryInfoId: string): Promise<void> {
+  if (!trajectoryInfoId) throw new Error('缺少作业单号，无法继续作业')
+  if (isMockEnabled()) return
+  await request<AjaxResult>({
+    url: `/trajectoryInfo/${encodeURIComponent(trajectoryInfoId)}/resume`,
+    method: 'POST'
+  })
+}
+
 export async function finishWork(trajectoryInfoId: string): Promise<WorkOrder> {
   if (isMockEnabled()) return mockWork.finishWork(trajectoryInfoId)
   if (!trajectoryInfoId) throw new Error('缺少作业单号，无法完工')
@@ -806,3 +831,66 @@ export async function fetchWorkStats(): Promise<mockWork.WorkStats> {
   // 后端暂缺"当日作业统计"接口，返回 0；概览页真实数据已由 fetchOverviewStats 从结算列表聚合。
   return { todayArea: 0, todayOrders: 0, monthArea: 0 }
 }
+
+/* =========================== 面积复核（机手异议） =========================== */
+
+export interface WorkReviewInfo {
+  reviewNo: string
+  /** 0 待初核 / 1 初核通过 / 2 初核驳回 / 3 终审通过 / 4 终审驳回 */
+  status: number
+  claimedArea: number | null
+  systemArea: number | null
+  reason: string
+  initialComment: string
+  finalComment: string
+  createTime: string
+}
+
+function emptyReview(raw: any): WorkReviewInfo {
+  return {
+    reviewNo: String(raw?.reviewNo ?? ''),
+    status: Number(raw?.status ?? 0),
+    claimedArea: raw?.claimedArea === null || raw?.claimedArea === undefined ? null : Number(raw.claimedArea),
+    systemArea: raw?.systemArea === null || raw?.systemArea === undefined ? null : Number(raw.systemArea),
+    reason: String(raw?.reason ?? ''),
+    initialComment: String(raw?.initialComment ?? ''),
+    finalComment: String(raw?.finalComment ?? ''),
+    createTime: String(raw?.createTime ?? '')
+  }
+}
+
+/** 查询某作业单的复核申请（取最新一条）；没有则返回 null */
+export async function fetchWorkReview(trajectoryInfoId: string): Promise<WorkReviewInfo | null> {
+  if (isMockEnabled() || !trajectoryInfoId) return null
+  try {
+    const res = await request<any>({
+      url: '/reviewRequest/list',
+      method: 'GET',
+      query: { pageNum: 1, pageSize: 100 },
+      timeout: 8000
+    })
+    const rows = asRows<any>(res)
+    const hit = rows.find((r: any) => String(r.trajectoryInfoId ?? '') === String(trajectoryInfoId))
+    return hit ? emptyReview(hit) : null
+  } catch {
+    return null
+  }
+}
+
+/** 提交面积复核申请：POST /reviewRequest（机手只能为本人作业单提交） */
+export async function submitWorkReview(
+  trajectoryInfoId: string,
+  claimedArea: number,
+  reason: string
+): Promise<void> {
+  if (isMockEnabled()) {
+    throw new Error('演示模式暂不支持提交面积复核，请切换真实后端')
+  }
+  await request<any>({
+    url: '/reviewRequest',
+    method: 'POST',
+    data: { trajectoryInfoId, claimedArea, reason },
+    timeout: 10000
+  })
+}
+

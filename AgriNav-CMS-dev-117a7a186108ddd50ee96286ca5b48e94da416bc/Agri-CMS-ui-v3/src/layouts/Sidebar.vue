@@ -41,26 +41,7 @@
     </nav>
 
     <div class="sidebar-foot">
-      <!-- 角色展示切换仅用于开发预览；生产环境只展示当前账号真实角色与数据范围 -->
-      <el-dropdown v-if="roleSwitcherEnabled" trigger="click" placement="top-start" @command="changeRole">
-        <div class="role-card">
-          <div class="role-avatar">{{ roleMeta.user.slice(0, 1) }}</div>
-          <div class="role-info">
-            <div class="role-name">{{ roleMeta.user }} · {{ roleMeta.short }}</div>
-            <div class="role-scope">预览 · {{ roleMeta.scope }}</div>
-          </div>
-          <el-icon v-if="!collapsed" :size="12" style="margin-left: auto; opacity: 0.6"><ArrowUp /></el-icon>
-        </div>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item disabled>仅预览界面角色，不影响真实账号权限与数据范围</el-dropdown-item>
-            <el-dropdown-item v-for="r in roleOptions" :key="r.value" :command="r.value">
-              {{ r.name }} · {{ r.scope }}
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
-      <div v-else class="role-card">
+      <div class="role-card">
         <div class="role-avatar">{{ roleMeta.user.slice(0, 1) }}</div>
         <div class="role-info">
           <div class="role-name">{{ roleMeta.user }} · {{ roleMeta.short }}</div>
@@ -71,10 +52,9 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { ElMessage } from 'element-plus'
 import * as Icons from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 import { menuGroups } from '@/router'
@@ -82,9 +62,6 @@ import { menuGroups } from '@/router'
 const store = useAppStore()
 const route = useRoute()
 const { sidebarCollapsed: collapsed, roleMeta } = storeToRefs(store)
-const roleOptions = computed(() => store.roleOptions)
-// 仅开发环境可见角色预览切换器
-const roleSwitcherEnabled = import.meta.env.DEV
 const icons = Icons
 
 /* ---------------------------------------------------------------
@@ -150,12 +127,13 @@ function toggleGroup(label) {
   openGroups.value = { ...openGroups.value, [label]: !isGroupOpen(label) }
 }
 
-function changeRole(role) {
-  if (role === store.role) return
-  // 仅切换界面预览角色，不修改 Token、后端角色或真实数据范围
-  store.setRole(role)
-  ElMessage.info(`已切换界面预览角色：${store.roleMeta.name}（不影响真实账号权限与数据范围）`)
-}
+/* 路由变化时自动展开当前路由所在的分组，让用户能看到高亮的菜单项 */
+watch(() => route.path, (path) => {
+  const target = groups.value.find((g) => (g.items || []).some((i) => i.path === path))
+  if (target && !openGroups.value[target.label]) {
+    openGroups.value = { ...openGroups.value, [target.label]: true }
+  }
+}, { immediate: true })
 </script>
 
 <style scoped>

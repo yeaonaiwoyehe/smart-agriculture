@@ -97,7 +97,7 @@ tencentcloud:
     secret-key: ${TENCENT_SECRET_KEY:}
   sms:
     sdk-app-id: ${SMS_APP_ID:}
-    sign-name: ${SMS_SIGN:田界智航APP}
+    sign-name: ${SMS_SIGN:田野通APP}
     template-id: ${SMS_TEMPLATE_ID:}
 # 短信演示模式：本地无腾讯云密钥时不真正发短信，验证码直接写日志并在接口返回 mockCode
 sms:
