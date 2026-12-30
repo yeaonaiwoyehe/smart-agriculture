@@ -20,7 +20,6 @@ const avatarText = computed(() => (user.profile?.nickName || '机').slice(0, 1))
 
 const services = [
   { icon: 'user', title: '个人资料', desc: '姓名、手机号与所属队组', url: '/pages/mine/profile' },
-  { icon: 'truck', title: '我的农机', desc: '农机档案与作业幅宽', url: '/pages/mine/machinery' },
   { icon: 'message', title: '消息中心', desc: '任务、作业与结算通知', url: '/pages/message/index' },
   { icon: 'alert', title: '异常记录', desc: '异常上报与处理进度', url: '/pages/exception/index' },
   { icon: 'shield', title: '账号安全', desc: '登录状态与密码设置', url: '/pages/mine/security' },
