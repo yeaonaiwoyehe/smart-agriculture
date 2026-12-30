@@ -571,45 +571,108 @@ onMounted(() => {
 @media (max-width: 960px) {
   .login-page {
     flex-direction: column;
-    padding: 14px;
+    gap: 10px;
+    padding: 12px;
     overflow-y: auto;
   }
   .login-visual {
     flex: none;
-    min-height: 230px;
-    max-height: 300px;
-    border-radius: 20px;
+    width: 100%;
+    min-height: 164px;
+    max-height: 190px;
+    border-radius: 18px;
   }
   .visual-content {
-    min-height: 230px;
-    padding: 24px 26px;
+    min-height: 164px;
+    padding: 18px 22px;
   }
   .visual-copy h1 {
-    font-size: 30px;
+    font-size: 26px;
   }
   .visual-copy p {
-    margin-top: 10px;
-    font-size: 13px;
-    letter-spacing: 1.2px;
+    margin-top: 6px;
+    font-size: 12px;
+    letter-spacing: 1px;
   }
   .brand-logo {
-    width: 38px;
-    height: 38px;
+    width: 34px;
+    height: 34px;
   }
   .brand-name {
-    font-size: 24px;
+    font-size: 22px;
+  }
+  .brand {
+    gap: 10px;
   }
   .login-panel {
     flex: none;
-    padding: 18px 0 6px;
+    width: 100%;
+    padding: 2px 0 0;
   }
   .login-card {
-    padding: 32px 28px 24px;
+    width: min(500px, 100%);
+    padding: 24px 24px 18px;
+    border-radius: 20px;
+  }
+  .login-heading {
+    margin-bottom: 18px;
+  }
+  .login-heading h2 {
+    font-size: 26px;
+  }
+  .login-heading p {
+    margin-top: 8px;
+    font-size: 13px;
+  }
+  .login-form :deep(.el-form-item) {
+    margin-bottom: 12px;
+  }
+  .login-form :deep(.el-input__wrapper) {
+    min-height: 46px;
+  }
+  .login-form :deep(.el-input__inner) {
+    height: 44px;
+    line-height: 44px;
+  }
+  .captcha-img {
+    flex-basis: 100px;
+    width: 100px;
+    height: 46px;
+  }
+  .login-btn {
+    height: 46px;
+  }
+  .preview-row {
+    margin-top: 10px;
+  }
+  .login-footer {
+    margin-top: 16px;
   }
 }
 @media (max-width: 560px) {
   .login-visual {
-    display: none;
+    min-height: 132px;
+    max-height: 150px;
+    border-radius: 16px;
+  }
+  .visual-content {
+    min-height: 132px;
+    padding: 14px 18px;
+  }
+  .visual-copy h1 {
+    font-size: 22px;
+  }
+  .visual-copy p {
+    margin-top: 4px;
+    font-size: 11px;
+    letter-spacing: 0.6px;
+  }
+  .brand-logo {
+    width: 30px;
+    height: 30px;
+  }
+  .brand-name {
+    font-size: 20px;
   }
   .login-page {
     background:
@@ -617,19 +680,104 @@ onMounted(() => {
       #f4f7f2;
   }
   .login-panel {
-    min-height: calc(100dvh - 28px);
-    padding: 12px 0;
+    min-height: 0;
+    padding: 0;
   }
   .login-card {
-    padding: 30px 22px 24px;
-    border-radius: 20px;
+    padding: 22px 18px 16px;
+    border-radius: 18px;
   }
   .login-heading {
-    margin-bottom: 24px;
+    margin-bottom: 14px;
+  }
+  .login-heading h2 {
+    font-size: 24px;
+  }
+  .login-heading p {
+    margin-top: 5px;
+    font-size: 12.5px;
   }
   .captcha-img {
-    flex-basis: 96px;
-    width: 96px;
+    flex-basis: 92px;
+    width: 92px;
+  }
+  .login-form :deep(.el-form-item) {
+    margin-bottom: 10px;
+  }
+  .login-footer {
+    margin-top: 12px;
+    gap: 4px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 960px) and (max-height: 700px) {
+  .login-page {
+    gap: 8px;
+    padding: 10px;
+  }
+  .login-visual {
+    min-height: 104px;
+    max-height: 118px;
+    border-radius: 16px;
+  }
+  .visual-content {
+    min-height: 104px;
+    padding: 12px 18px;
+  }
+  .brand-logo {
+    width: 28px;
+    height: 28px;
+  }
+  .brand-name {
+    font-size: 19px;
+  }
+  .visual-copy h1 {
+    font-size: 21px;
+  }
+  .visual-copy p {
+    display: none;
+  }
+  .login-card {
+    padding: 18px 20px 14px;
+  }
+  .login-heading {
+    margin-bottom: 12px;
+  }
+  .login-heading h2 {
+    font-size: 23px;
+  }
+  .login-heading p {
+    margin-top: 4px;
+    font-size: 12px;
+  }
+  .login-form :deep(.el-form-item) {
+    margin-bottom: 9px;
+  }
+  .login-form :deep(.el-input__wrapper) {
+    min-height: 42px;
+  }
+  .login-form :deep(.el-input__inner) {
+    height: 40px;
+    line-height: 40px;
+    font-size: 14px;
+  }
+  .captcha-img {
+    height: 42px;
+    flex-basis: 90px;
+    width: 90px;
+  }
+  .login-btn {
+    height: 42px;
+    margin-top: 2px;
+    font-size: 15px;
+  }
+  .preview-row {
+    margin-top: 8px;
+  }
+  .login-footer {
+    margin-top: 12px;
+    gap: 4px;
+    font-size: 11px;
   }
 }
 </style>
