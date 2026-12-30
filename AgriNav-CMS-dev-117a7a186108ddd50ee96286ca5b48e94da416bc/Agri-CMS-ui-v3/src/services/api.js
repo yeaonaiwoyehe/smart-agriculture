@@ -346,6 +346,22 @@ export async function getLandLedgerPage(params) {
   return { rows: list.map(landFromBackend), total }
 }
 
+// 轨迹只返回 plotId。按当前账号可见的地块台账关联片区，保留长整型 ID 的精度。
+export async function getLandDistrictIndex() {
+  assertLandListAllowed('查询地块片区')
+  const rows = await fetchAllRows(
+    (pageNum, pageSize) => remote.remoteLandLedger({ pageNum, pageSize }),
+    { pageSize: 100, pageUntilShort: true }
+  )
+  if (rows.__truncated) throw new Error('地块台账未完整加载')
+  const index = new Map()
+  for (const row of rows) {
+    const id = toStringId(row.id)
+    if (id && row.district) index.set(id, row.district)
+  }
+  return index
+}
+
 export async function getLandLedgerSummary() {
   const districts = rowsOf(await remote.remoteLandLedgerSummary())
   return {
@@ -1227,7 +1243,7 @@ export async function listWorkorders(params = {}, opts = {}) {
   const truncated = raw.__truncated
   let list = raw.map(workorderFromBackend)
   if (params.status && params.status !== '全部') list = list.filter((w) => w.status === params.status)
-  // 工单无片区字段：不接受 district 过滤参数，避免用地址推断值做假筛选
+  // 片区由核算页按地块台账关联，避免按地址推断。
   if (params.keyword) list = list.filter((w) => matchText(w.id, params.keyword) || matchText(w.location, params.keyword))
   // 真实数据范围以后端权限为准，前端不再按演示角色本地过滤
   return withListMeta(list, total, truncated)

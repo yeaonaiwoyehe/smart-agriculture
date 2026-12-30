@@ -2,7 +2,7 @@
   <div class="page">
     <PageHeader
       title="实时作业监控"
-      desc="作业中机手的实时位置与在线状态，下方为已归档轨迹回放与异常复核"
+      desc="回放归档轨迹、复核作业异常，查看机手实时位置与在线状态"
     >
       <template #actions>
         <span v-if="!blocked" class="sync-badge">
@@ -35,64 +35,7 @@
         ? '监控数据接口（农机档案、有效轨迹）后端未提供片区数据范围，无法确认记录归属，不加载全量数据。'
         : '本页属生产业务数据，不属于财务职责范围，当前角色不加载、不展示监控数据。'" />
 
-    <!-- 实时作业机手：作业中上报的定位点（非归档），5 秒刷新 -->
-    <PanelCard v-if="!blocked" class="mt-3" title="实时作业机手"
-      :sub="liveSummary.working ? `作业中 ${liveSummary.working} 单 · 在线 ${liveSummary.online} 人 · ${livePollSec} 秒刷新` : `当前没有作业中的作业单 · ${livePollSec} 秒刷新`">
-      <template #extra>
-        <span class="tag" :class="liveSummary.online ? 'green' : 'gray'">
-          <span class="live-dot" :class="liveSummary.online ? 'on' : 'off'" />
-          在线 {{ liveSummary.online }} / 离线 {{ liveSummary.offline }}
-        </span>
-        <el-button size="small" text :icon="Refresh" :loading="liveLoading" @click="loadLive(true)">刷新</el-button>
-      </template>
-      <el-alert v-if="liveError" type="error" :closable="false" show-icon class="mb-2"
-        :title="`实时监控接口失败：${liveError}`"
-        description="上一次成功的数据仍在下方显示，失败不会被当成「无人作业」" />
-      <div class="live-body">
-        <div class="live-map">
-          <el-alert v-if="liveMapError" type="warning" :closable="false" show-icon class="mb-2"
-            :title="`真实地图加载失败：${liveMapError}`" />
-          <AmapMap
-            v-if="liveMarkers.length && !liveMapError"
-            :lands="liveLands"
-            :machines="liveMarkers"
-            :active-track="liveTrackPoints"
-            :fit-track="Boolean(liveSelected)"
-            :fit-key="liveSelectedId"
-            :height="340"
-            :show-legend="false"
-            @select-machine="(m) => selectLiveRow(liveRows.find((r) => r.trajectoryId === m.id))"
-            @error="(e) => (liveMapError = String(e?.message || e || '高德地图初始化失败'))"
-          />
-          <div v-else class="live-empty">
-            <template v-if="!liveRows.length">当前没有作业中的作业单，App 里开工并开始上报定位后，这里会出现机手位置。</template>
-            <template v-else>作业中的作业单还没有定位点：App 需要保持「作业中」并允许定位权限。</template>
-          </div>
-        </div>
-        <ul class="live-list">
-          <li v-for="row in liveRows" :key="row.trajectoryId"
-            :class="['live-row', { active: row.trajectoryId === liveSelectedId }]"
-            @click="selectLiveRow(row)">
-            <span class="live-dot" :class="row.online ? 'on' : 'off'" />
-            <div class="live-main">
-              <div class="live-name">
-                {{ row.operatorName || row.phoneNumber || '未知机手' }}
-                <span class="live-work">{{ workTypeName(row.workType) }}</span>
-              </div>
-              <div class="live-meta">
-                {{ row.plotName || '未绑定地块' }} · {{ row.pointCount }} 点 · {{ liveIdleText(row) }}
-              </div>
-            </div>
-            <span v-if="row.trajectoryId === liveSelectedId && liveEstimateText" class="live-est">
-              预估 {{ liveEstimateText }} 亩
-            </span>
-          </li>
-          <li v-if="!liveRows.length" class="live-row muted">暂无作业中的机手</li>
-        </ul>
-      </div>
-    </PanelCard>
-
-    <div v-if="!blocked" class="grid cols-4 compact-stats" v-loading="loading">
+    <div v-if="!blocked" class="grid cols-4 compact-stats mt-3" v-loading="loading">
       <StatCard label="作业单总数" :value="stats.total" unit="单" icon="Van" :foot="`后端有效轨迹 ${stats.records} 条`" />
       <StatCard label="已核算" :value="stats.archived" unit="单" icon="DataLine" foot="已归档面积的有效轨迹" />
       <StatCard label="待核算" :value="stats.pending" unit="单" icon="VideoPlay" foot="尚无有效面积的作业单" />
@@ -165,7 +108,7 @@
 
         <PanelCard title="作业详情" :sub="activeWorkorder ? `作业单 ${activeWorkorder.id}` : '未选择作业单'" tight>
           <div v-if="!activeWorkorder" class="hint" style="padding: 4px 2px; font-size: 11px">
-            左侧选一条作业单即可查看轨迹回放、面积与异常
+            选择一条作业单即可查看轨迹回放、面积与异常
           </div>
           <template v-else>
             <div class="sel-head">
@@ -277,6 +220,63 @@
         </PanelCard>
       </div>
     </div>
+
+    <!-- 实时作业机手：作业中上报的定位点（非归档），5 秒刷新 -->
+    <PanelCard v-if="!blocked" class="mt-3" title="实时作业机手"
+      :sub="liveSummary.working ? `作业中 ${liveSummary.working} 单 · 在线 ${liveSummary.online} 人 · ${livePollSec} 秒刷新` : `当前没有作业中的作业单 · ${livePollSec} 秒刷新`">
+      <template #extra>
+        <span class="tag" :class="liveSummary.online ? 'green' : 'gray'">
+          <span class="live-dot" :class="liveSummary.online ? 'on' : 'off'" />
+          在线 {{ liveSummary.online }} / 离线 {{ liveSummary.offline }}
+        </span>
+        <el-button size="small" text :icon="Refresh" :loading="liveLoading" @click="loadLive(true)">刷新</el-button>
+      </template>
+      <el-alert v-if="liveError" type="error" :closable="false" show-icon class="mb-2"
+        :title="`实时监控接口失败：${liveError}`"
+        description="上一次成功的数据仍在下方显示，失败不会被当成「无人作业」" />
+      <div class="live-body">
+        <div class="live-map">
+          <el-alert v-if="liveMapError" type="warning" :closable="false" show-icon class="mb-2"
+            :title="`真实地图加载失败：${liveMapError}`" />
+          <AmapMap
+            v-if="liveMarkers.length && !liveMapError"
+            :lands="liveLands"
+            :machines="liveMarkers"
+            :active-track="liveTrackPoints"
+            :fit-track="Boolean(liveSelected)"
+            :fit-key="liveSelectedId"
+            :height="340"
+            :show-legend="false"
+            @select-machine="(m) => selectLiveRow(liveRows.find((r) => r.trajectoryId === m.id))"
+            @error="(e) => (liveMapError = String(e?.message || e || '高德地图初始化失败'))"
+          />
+          <div v-else class="live-empty">
+            <template v-if="!liveRows.length">当前没有作业中的作业单，App 里开工并开始上报定位后，这里会出现机手位置。</template>
+            <template v-else>作业中的作业单还没有定位点：App 需要保持「作业中」并允许定位权限。</template>
+          </div>
+        </div>
+        <ul class="live-list">
+          <li v-for="row in liveRows" :key="row.trajectoryId"
+            :class="['live-row', { active: row.trajectoryId === liveSelectedId }]"
+            @click="selectLiveRow(row)">
+            <span class="live-dot" :class="row.online ? 'on' : 'off'" />
+            <div class="live-main">
+              <div class="live-name">
+                {{ row.operatorName || row.phoneNumber || '未知机手' }}
+                <span class="live-work">{{ workTypeName(row.workType) }}</span>
+              </div>
+              <div class="live-meta">
+                {{ row.plotName || '未绑定地块' }} · {{ row.pointCount }} 点 · {{ liveIdleText(row) }}
+              </div>
+            </div>
+            <span v-if="row.trajectoryId === liveSelectedId && liveEstimateText" class="live-est">
+              预估 {{ liveEstimateText }} 亩
+            </span>
+          </li>
+          <li v-if="!liveRows.length" class="live-row muted">暂无作业中的机手</li>
+        </ul>
+      </div>
+    </PanelCard>
   </div>
 </template>
 
@@ -447,7 +447,7 @@ function fmtDuration(seconds) {
  * 数据源：作业中（status=0 且未归档）作业单在 effective_point_buffer 的暂存点，
  *   由 App 手机端在作业中每 5 秒上报（POST /trajectory/live/report）；
  * online = 距最近一次上报 ≤ onlineWindowSeconds（后端下发，当前 20 秒）。
- * 与下方归档回放完全独立：归档 30 秒刷新，这里 5 秒刷新，任一失败不互相影响；
+ * 与归档回放完全独立：归档 30 秒刷新，这里 5 秒刷新，任一失败不互相影响；
  * 请求失败时保留上一次成功的数据并单独提示，绝不把失败渲染成「无人作业」。
  */
 const LIVE_POLL_MS = 5000
@@ -1002,7 +1002,7 @@ function setTrackMode(mode) {
 function selectMachine(m) {
   // 地图上的农机标记：农机档案与作业单没有可靠关联键，这里只做提示，不切换数据源
   if (!m) return
-  ElMessage.info('农机档案暂未与机手账号关联，请在左侧「作业单轨迹」里选作业单')
+  ElMessage.info('农机档案暂未与机手账号关联，请在「作业单轨迹」里选作业单')
 }
 
 function stopPlay() {
@@ -1276,7 +1276,6 @@ onUnmounted(() => {
   }
   .side-stack {
     max-height: none;
-    order: -1;
   }
 }
 .side-stack {

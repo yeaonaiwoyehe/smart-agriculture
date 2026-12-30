@@ -17,6 +17,10 @@
     </el-alert>
     <el-alert v-if="!loadError && reviewError" type="warning" :closable="false" show-icon class="mt-3"
       title="复核申请加载失败，待复核与复核覆盖率暂不可用" :description="reviewError.message" />
+    <el-alert v-if="!loadError && districtError" type="warning" :closable="false" show-icon class="mt-3"
+      title="地块片区加载失败，当前未按片区筛选">
+      <template #default><el-button size="small" @click="reload">重试</el-button></template>
+    </el-alert>
     <el-alert v-if="!loadError && trajectoryTruncated" type="warning" :closable="false" show-icon class="mt-3"
       title="有效轨迹未完整加载，以下统计仅基于已加载部分"
       :description="`后端总数 ${trajectoryTotal} 条，已加载 ${allRows.length} 条`" />
@@ -49,9 +53,11 @@
       <el-select v-model="statusFilter" size="small" style="width: 122px">
         <el-option v-for="s in statusOptions" :key="s" :label="s === '全部' ? '全部状态' : s" :value="s" />
       </el-select>
-      <el-tooltip content="后端工单无片区字段，也未提供按片区过滤的查询接口，暂不支持" placement="bottom">
-        <el-input :model-value="districtHint" size="small" disabled style="width: 122px" />
-      </el-tooltip>
+      <el-select v-model="districtFilter" size="small" style="width: 138px" aria-label="地块片区"
+        :disabled="!canLoadWorkorders || districtError" placeholder="全部片区">
+        <el-option label="全部片区" value="" />
+        <el-option v-for="district in districtOptions" :key="district" :label="district" :value="district" />
+      </el-select>
       <el-input v-model="keyword" size="small" clearable placeholder="作业单号 / 作业地点" style="width: 208px"><template #prefix><el-icon><Search /></el-icon></template></el-input>
       <span class="filter-hint grow">共 {{ filtered.length }} 单 · 已驳回复核 {{ filtered.filter((w) => reviewFor(w.id)?.status === 2 || reviewFor(w.id)?.status === 4).length }} 单 · 面积来自后端有效轨迹</span>
     </div>
@@ -65,7 +71,12 @@
       </div>
       <el-table v-show="!loadError" :data="paged" size="small" row-key="id" style="width: 100%" :row-class-name="rowClassName" empty-text="暂无有效轨迹数据">
         <el-table-column label="作业单号" width="138"><template #default="{ row }"><span class="table-link mono" style="font-size: 10.5px" @click="openDetail(row)">{{ row.id }}</span></template></el-table-column>
-        <el-table-column label="作业地点" min-width="112"><template #default="{ row }"><div class="cell-main">{{ row.location || '未填写' }}</div><div class="cell-sub">{{ row.crop || '作物未填写' }}</div></template></el-table-column>
+        <el-table-column label="作业地点" min-width="112">
+          <template #default="{ row }">
+            <div class="cell-main">{{ row.location || '未填写' }}</div>
+            <div class="cell-sub">{{ districtFor(row) }} · {{ row.crop || '作物未填写' }}</div>
+          </template>
+        </el-table-column>
         <el-table-column label="类型" width="58"><template #default="{ row }">{{ row.type }}</template></el-table-column>
         <el-table-column label="开始时间" width="118"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.startAt }}</span></template></el-table-column>
         <el-table-column label="时长" width="70" align="right"><template #default="{ row }"><span class="num">{{ durationText(row) }}</span></template></el-table-column>
@@ -489,7 +500,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheckFilled, Download, InfoFilled, MagicStick, VideoPause, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, submitReviewRequest, applyReviewClaimedArea, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, submitReviewRequest, applyReviewClaimedArea, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand, getLandDistrictIndex } from '@/services/api'
 import { isAdminRole, isAdminUser, isSuperAdmin, isTeamLeader } from '@/stores/permission'
 import { useUserStore } from '@/stores/user'
 import { optionalNum } from '@/utils/adapter'
@@ -536,7 +547,11 @@ const reviewError = ref(null)
 const trajectoryTotal = ref(0)
 const trajectoryTruncated = ref(false)
 const statusFilter = ref('全部')
-const districtHint = '片区筛选暂不支持'
+const districtFilter = ref('')
+const districtIndex = ref(new Map())
+const districtError = ref(false)
+const districtFor = (row) => districtIndex.value.get(row.landId) || '片区未知'
+const districtOptions = computed(() => [...new Set(allRows.value.map(districtFor))])
 const keyword = ref('')
 const page = ref(1)
 const pageSize = 8
@@ -558,6 +573,9 @@ async function load() {
   // S14.53C-7A（FE-2）：finance/未识别角色/角色未加载 fail-closed，零请求并清空展示态
   if (!canLoadWorkorders.value) {
     allRows.value = []
+    districtIndex.value = new Map()
+    districtFilter.value = ''
+    districtError.value = false
     reviewRequests.value = []
     trajectoryTotal.value = 0
     trajectoryTruncated.value = false
@@ -569,14 +587,18 @@ async function load() {
   loadError.value = null
   reviewError.value = null
   try {
-    const [ws, reviewRes] = await Promise.all([
+    const [ws, districts, reviewRes] = await Promise.all([
       listWorkorders(),
+      getLandDistrictIndex().catch(() => null),
       // 复核申请是辅助数据：失败不拖垮主列表，但必须显式提示，不能伪装成“没有复核申请”
       listReviewRequests({ pageNum: 1, pageSize: 1000 })
         .then((list) => ({ list, error: null }))
         .catch((e) => ({ list: [], error: classifyApiError(e) }))
     ])
     allRows.value = Array.isArray(ws) ? ws : []
+    districtError.value = districts === null
+    districtIndex.value = districts ?? new Map()
+    if (districtError.value || !districtOptions.value.includes(districtFilter.value)) districtFilter.value = ''
     hydrateAnomalyCount(allRows.value)
     trajectoryTotal.value = ws.__total ?? allRows.value.length
     trajectoryTruncated.value = !!ws.__truncated
@@ -730,8 +752,16 @@ const reviewTimeline = computed(() => {
   return items
 })
 
+const statusOptions = computed(() => ['全部', ...new Set(allRows.value.map((w) => webStatus(w)))])
+const filtered = computed(() => {
+  const k = keyword.value.trim()
+  return allRows.value.filter((w) =>
+    (!districtFilter.value || districtFor(w) === districtFilter.value) &&
+    (statusFilter.value === '全部' || webStatus(w) === statusFilter.value) &&
+    (!k || w.id.includes(k) || (w.location || '').includes(k)))
+})
 const stats = computed(() => {
-  const list = allRows.value
+  const list = filtered.value
   const reported = list.reduce((s, w) => s + (Number.isFinite(w.reportedArea) ? w.reportedArea : 0), 0)
   const eff = list.reduce((s, w) => s + (Number.isFinite(w.effectiveArea) ? w.effectiveArea : 0), 0)
   const diffs = list
@@ -744,7 +774,7 @@ const stats = computed(() => {
   const reviewRejected = list.filter((w) => reviewStatus(w) === 2 || reviewStatus(w) === 4).length
   const notFinal = list.filter((w) => reviewStatus(w) !== 3 && reviewStatus(w) !== 4).length
   return {
-    total: trajectoryTotal.value || list.length,
+    total: list.length,
     pending: notFinal,
     review: reviewPending,
     abnormal: reviewRejected,
@@ -754,23 +784,16 @@ const stats = computed(() => {
   }
 })
 const formatTotalDuration = computed(() => {
-  const totalMinutes = allRows.value.reduce((s, w) => s + (Number.isFinite(w.duration) ? w.duration : 0), 0)
+  const totalMinutes = filtered.value.reduce((s, w) => s + (Number.isFinite(w.duration) ? w.duration : 0), 0)
   return (totalMinutes / 60).toFixed(1)
 })
 const reviewCoverage = computed(() => {
-  if (!allRows.value.length) return '0%'
-  const reviewed = allRows.value.filter((w) => reviewFor(w.id) !== null).length
-  return Math.round((reviewed / allRows.value.length) * 100) + '%'
-})
-const statusOptions = computed(() => ['全部', ...new Set(allRows.value.map((w) => webStatus(w)))])
-const filtered = computed(() => {
-  const k = keyword.value.trim()
-  return allRows.value.filter((w) =>
-    (statusFilter.value === '全部' || webStatus(w) === statusFilter.value) &&
-    (!k || w.id.includes(k) || (w.location || '').includes(k)))
+  if (!filtered.value.length) return '0%'
+  const reviewed = filtered.value.filter((w) => reviewFor(w.id) !== null).length
+  return Math.round((reviewed / filtered.value.length) * 100) + '%'
 })
 const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-watch([statusFilter, keyword], () => { page.value = 1 })
+watch([statusFilter, districtFilter, keyword], () => { page.value = 1 })
 
 const rowClassName = ({ row }) => (row.anomalies && row.anomalies.length ? 'row-abnormal' : '')
 function durationText(w) {
@@ -790,9 +813,9 @@ const fmtDiffRate = (v) => {
 }
 
 function exportCsv() {
-  const head = ['作业单号', '作业地点', '作业类型', '开始时间', '时长(分钟)', '上报面积(亩)', 'GPS实际面积(亩)', '差异率(%)', '异常数', '状态']
+  const head = ['作业单号', '作业地点', '片区', '作业类型', '开始时间', '时长(分钟)', '上报面积(亩)', 'GPS实际面积(亩)', '差异率(%)', '异常数', '状态']
   const rows = filtered.value.map((w) => [
-    w.id, w.location || '', w.type, w.startAt,
+    w.id, w.location || '', districtFor(w), w.type, w.startAt,
     Number.isFinite(w.duration) ? Math.round(w.duration) : '',
     fmtArea(w.reportedArea), fmtArea(w.effectiveArea), fmtDiffRate(w.diffRate),
     (w.anomalies || []).length, webStatus(w)
