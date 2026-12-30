@@ -237,6 +237,11 @@ public class ToolCallingService {
         if (!accessControl.canAccess(tool)) {
             return ToolConversation.failed(accessControl.denyReason(tool));
         }
+        // 与模型发起的写操作保持同样的预校验：目标对象不成立时不登记确认令牌
+        String invalid = tool.validateForWrite(arguments);
+        if (invalid != null && !invalid.isBlank()) {
+            return ToolConversation.failed(invalid).withTool(tool.name(), writeArguments(arguments));
+        }
         String summary = tool.buildSummary(arguments);
         if (summary == null || summary.isBlank()) {
             summary = buildSummary(tool, arguments);

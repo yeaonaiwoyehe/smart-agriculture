@@ -393,13 +393,17 @@ function onWindowResize() {
 /* ---------------- 历史会话 ---------------- */
 const sessions = reactive({ rows: [], total: 0, loading: false, error: '', pageNum: 1, pageSize: 10 })
 
-async function loadSessions(reset = true) {
+async function loadSessions(reset = true, quiet = false) {
   if (reset) {
     sessions.pageNum = 1
-    sessions.rows = []
   }
-  sessions.loading = true
-  sessions.error = ''
+  // 静默刷新（问答结束后的自动刷新）不清空现有列表、不切到 loading 态，
+  // 否则左侧历史会话会先闪成“加载中…”再回来，整个面板看起来像闪一下
+  if (!quiet) {
+    if (reset) sessions.rows = []
+    sessions.loading = true
+    sessions.error = ''
+  }
   try {
     const res = await listAgentConversations({ pageNum: sessions.pageNum, pageSize: sessions.pageSize, side: 'ma' })
     const rows = reset ? res.rows : [...sessions.rows, ...res.rows]
@@ -407,11 +411,14 @@ async function loadSessions(reset = true) {
     rows.sort((a, b) => String(b.lastMessageTime || b.createTime || '').localeCompare(String(a.lastMessageTime || a.createTime || '')))
     sessions.rows = rows
     sessions.total = res.total
+    sessions.error = ''
   } catch (err) {
-    sessions.error = classifyApiError(err).message || '会话列表加载失败'
-    if (reset) sessions.rows = []
+    if (!quiet) {
+      sessions.error = classifyApiError(err).message || '会话列表加载失败'
+      if (reset) sessions.rows = []
+    }
   } finally {
-    sessions.loading = false
+    if (!quiet) sessions.loading = false
   }
 }
 
@@ -488,10 +495,10 @@ let refreshTimer = null
 function scheduleRefresh() {
   if (refreshTimer) clearTimeout(refreshTimer)
   refreshTimer = setTimeout(() => {
-    if (open.value && showRail.value) loadSessions(true)
+    if (open.value && showRail.value) loadSessions(true, true)
     // 后端消息计数是异步写入，稍后再补一次，避免刚好读到旧值
     setTimeout(() => {
-      if (open.value && showRail.value) loadSessions(true)
+      if (open.value && showRail.value) loadSessions(true, true)
     }, 1200)
   }, 400)
 }

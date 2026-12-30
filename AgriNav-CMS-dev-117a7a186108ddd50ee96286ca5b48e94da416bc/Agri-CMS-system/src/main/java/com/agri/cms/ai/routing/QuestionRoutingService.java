@@ -232,6 +232,13 @@ public class QuestionRoutingService {
                 return dispatchGuide;
             }
 
+            // 管理端刚创建完农活后回复「继续派单」「继续」「直接派单」等：
+            // 直接生成派单确认卡片，不再交给模型判断（模型会误以为还要继续创建农活、追问字段）
+            RoutedAnswer continueDispatch = answerContinueDispatch(message, history);
+            if (continueDispatch != null) {
+                return continueDispatch;
+            }
+
             // 管理端的数据/操作指令（查/增/删/改各类业务记录）先交给模型带工具处理，
             // 避免像「公告」「用户」这类后台数据被农业范围判定直接拒绝
             if (AiSideContext.ADMIN.equals(AiSideContext.get()) && looksLikeDataCommand(message)) {
@@ -451,6 +458,12 @@ public class QuestionRoutingService {
             String hint = "用户询问作业单价：请调用 query_pricing_rule 工具查询当前有效单价，"
                     + "回答中必须给出具体金额（元/每亩）与适用作业类型；查不到时才说明无单价规则，"
                     + "不要把制度条款当作单价数字回答。";
+            agentPrompt = (agentPrompt == null || agentPrompt.isBlank()) ? hint : agentPrompt + "\n\n" + hint;
+        }
+        if (intent.intent() == IntentType.DISPATCH_SUGGEST) {
+            String hint = "如果用户是在要求派单/继续派单（例如「继续派单」「直接派单」「帮我派单」「把这个活派给某某」），"
+                    + "必须调用 dispatch_work：上下文刚创建过农活时，把刚创建的农活 ID 传给 farm_work；"
+                    + "不要再追问联系电话/面积等农活字段，也不要重新走创建农活流程。";
             agentPrompt = (agentPrompt == null || agentPrompt.isBlank()) ? hint : agentPrompt + "\n\n" + hint;
         }
         if (intent.intent() != IntentType.START_WORK) {
@@ -706,6 +719,80 @@ public class QuestionRoutingService {
             }
         } catch (Exception e) {
             log.warn("上下文追问处理失败：{}", e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * 刚创建完农活后回复「继续派单」「继续」「直接派单」等：
+     * 直接调用 dispatch_work 生成确认卡片，不再交给模型自由判断。
+     * 这样「创建农活 → 继续派单 → 确认 → 派单成功」可以连续完成，
+     * 不会像之前那样又被模型追问联系电话、重新走创建流程。
+     */
+    private RoutedAnswer answerContinueDispatch(String message, List<AgentConversationMessage> history) {
+        if (message == null || message.isBlank()) return null;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return null;
+        String compact = message.trim().replaceAll("[\\s，。,.!！?？~～、]", "");
+        boolean explicit = compact.matches("(?:(?:好|好的|行|可以|没问题|嗯|对|那就|那|继续|直接|马上|立即|现在|就|开始|帮我|请|给我)\\s*)*"
+                + "派单(?:吧|啊|了|一下)?");
+        boolean bareContinue = compact.matches("(?:好|好的|行|可以|嗯|对|那就|那)?"
+                + "(?:继续|继续吧|继续执行|接着|接下来|下一步|下一步吧|然后呢|来吧)");
+        if (!explicit && !(bareContinue && lastAssistantOffersDispatch(history))) {
+            return null;
+        }
+        boolean manager;
+        try {
+            Long uid = SecurityUtils.getUserId();
+            manager = SecurityUtils.isAdmin(uid) || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin") || SecurityUtils.hasRole("team_leader");
+        } catch (Exception e) {
+            manager = false;
+        }
+        if (!manager) return null;
+        Map<String, Object> args = new LinkedHashMap<>();
+        String farmWorkId = lastCreatedFarmWorkId(history);
+        if (farmWorkId != null) {
+            args.put("farm_work", farmWorkId);
+        }
+        try {
+            ToolConversation conv = toolCallingService.proposeWrite("dispatch_work", args);
+            if (conv != null) {
+                return RoutedAnswer.fromTool(conv);
+            }
+        } catch (Exception e) {
+            log.warn("继续派单处理失败，回退模型工具调用：{}", e.getMessage());
+        }
+        return null;
+    }
+
+    /** 上一条助手消息是否提示了可以继续派单。 */
+    private static boolean lastAssistantOffersDispatch(List<AgentConversationMessage> history) {
+        if (history == null) return false;
+        int seen = 0;
+        for (int i = history.size() - 1; i >= 0 && seen < 3; i--) {
+            AgentConversationMessage m = history.get(i);
+            if (!"assistant".equalsIgnoreCase(m.getRole()) || m.getContent() == null) continue;
+            seen++;
+            String c = m.getContent();
+            if (c.contains("继续派单") || c.contains("已创建农活")) return true;
+        }
+        return false;
+    }
+
+    /** 从最近一条「已创建农活」的助手消息里提取农活 ID。 */
+    private static String lastCreatedFarmWorkId(List<AgentConversationMessage> history) {
+        if (history == null) return null;
+        int scanned = 0;
+        for (int i = history.size() - 1; i >= 0 && scanned < 4; i--) {
+            AgentConversationMessage m = history.get(i);
+            if (!"assistant".equalsIgnoreCase(m.getRole()) || m.getContent() == null) continue;
+            scanned++;
+            String c = m.getContent();
+            if (!c.contains("已创建农活")) continue;
+            Matcher matcher = Pattern.compile("(?:农活\\s*ID|ID)[：:]\\s*([0-9a-zA-Z-]{4,})").matcher(c);
+            if (matcher.find()) {
+                return matcher.group(1);
+            }
         }
         return null;
     }
