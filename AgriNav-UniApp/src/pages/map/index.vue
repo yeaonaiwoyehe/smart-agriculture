@@ -10,7 +10,7 @@ import { fetchPlotById, fetchPlots } from '@/api/user'
 import { trackLength } from '@/mock/trajectory'
 import { formatArea, formatMoney } from '@/utils/format'
 import { errorMessage, toast } from '@/utils/ui'
-import { go, goBack } from '@/utils/nav'
+import { go, goBack, openNavigation as openMapNavigation } from '@/utils/nav'
 
 const plots = ref<Plot[]>([])
 const plot = ref<Plot | null>(null)
@@ -35,7 +35,7 @@ const lengthKm = computed(() => {
 })
 
 onLoad(async (query) => {
-  const plotId = Number(query?.plotId || 0)
+  const plotId = query?.plotId != null ? String(query.plotId) : ''
   const orderId = String(query?.orderId || '')
   try {
     plots.value = await fetchPlots()
@@ -46,7 +46,7 @@ onLoad(async (query) => {
       order.value = null
     }
     const targetId = plotId || order.value?.plotId || plots.value[0]?.plotId
-    plot.value = plots.value.find((p) => p.plotId === targetId) || null
+    plot.value = plots.value.find((p) => String(p.plotId) === String(targetId)) || null
     // 地块可能不在地块列表首页（前 50 条），按 ID 单独补拉
     if (!plot.value && targetId) {
       plot.value = await fetchPlotById(targetId).catch(() => null)
@@ -98,12 +98,11 @@ function togglePlay() {
 
 function openNavigation() {
   if (!plot.value) return
-  uni.openLocation({
+  openMapNavigation({
     latitude: plot.value.center.latitude,
     longitude: plot.value.center.longitude,
     name: plot.value.plotName,
-    address: plot.value.address,
-    fail: () => toast('当前环境不支持地图导航')
+    address: plot.value.address
   })
 }
 

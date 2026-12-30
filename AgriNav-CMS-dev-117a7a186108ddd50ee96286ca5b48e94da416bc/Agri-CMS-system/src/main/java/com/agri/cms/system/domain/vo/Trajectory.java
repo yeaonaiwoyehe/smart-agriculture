@@ -1,6 +1,8 @@
 package com.agri.cms.system.domain.vo;
 
 import com.agri.cms.system.domain.TrajectoryExclude;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import jakarta.validation.constraints.NotNull;
 
 import java.math.BigDecimal;
@@ -13,6 +15,10 @@ public class Trajectory {
      * 手机号
      */
     private String phoneNumber;
+    /**
+     * 农机手昵称（按 phoneNumber 反查系统用户，如「农机手1」）
+     */
+    private String operatorName;
     /**
      * 作业类型
      */
@@ -33,8 +39,9 @@ public class Trajectory {
      */
     private int width;
     /**
-     * 地块id
+     * 地块id（19 位雪花 ID 按字符串下发，避免前端精度丢失）
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private long plotId;
     /**
      * 点集
@@ -92,6 +99,16 @@ public class Trajectory {
      */
     @NotNull(message = "结束时间不能为空")
     private LocalDateTime endTime;
+
+    /** 对应农活（farm_work）ID，用于 App 从任务跳作业单 */
+    private String farmWorkId;
+
+    /** 是否暂停中：作业单仍进行中，但暂停期间不上报轨迹点、不计入作业时长 */
+    private Boolean paused;
+    /** 当前暂停开始时间（仅 paused=true 时有效） */
+    private LocalDateTime pausedAt;
+    /** 已累计暂停秒数（不含当前暂停段） */
+    private Long pausedSeconds;
 
     /**
      * 认证码
@@ -233,5 +250,45 @@ public class Trajectory {
     }
 
     public Trajectory() {
+    }
+
+    public String getFarmWorkId() {
+        return farmWorkId;
+    }
+
+    public void setFarmWorkId(String farmWorkId) {
+        this.farmWorkId = farmWorkId;
+    }
+
+    public String getOperatorName() {
+        return operatorName;
+    }
+
+    public void setOperatorName(String operatorName) {
+        this.operatorName = operatorName;
+    }
+
+    public Boolean getPaused() {
+        return paused;
+    }
+
+    public void setPaused(Boolean paused) {
+        this.paused = paused;
+    }
+
+    public LocalDateTime getPausedAt() {
+        return pausedAt;
+    }
+
+    public void setPausedAt(LocalDateTime pausedAt) {
+        this.pausedAt = pausedAt;
+    }
+
+    public Long getPausedSeconds() {
+        return pausedSeconds;
+    }
+
+    public void setPausedSeconds(Long pausedSeconds) {
+        this.pausedSeconds = pausedSeconds;
     }
 }

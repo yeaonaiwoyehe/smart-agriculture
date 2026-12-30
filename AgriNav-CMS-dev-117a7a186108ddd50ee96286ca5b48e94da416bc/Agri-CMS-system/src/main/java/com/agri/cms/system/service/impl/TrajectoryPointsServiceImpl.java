@@ -2,6 +2,7 @@ package com.agri.cms.system.service.impl;
 
 import com.agri.cms.common.constant.Constants;
 import com.agri.cms.common.constant.LandPlotConstants;
+import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.common.utils.StringUtils;
 import com.agri.cms.system.domain.*;
 import com.agri.cms.system.domain.vo.Point;
@@ -468,6 +469,18 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         }
         if (info.getPhoneNumber() != null) {
             trajectory.setPhoneNumber(info.getPhoneNumber());
+            // 作业单详情展示农机手称谓：按手机号反查系统用户昵称（查不到保持为空，页面显示 —）
+            try {
+                SysUser operator = userService.selectUserByUserName(info.getPhoneNumber());
+                if (operator != null && StringUtils.isNotBlank(operator.getNickName())) {
+                    trajectory.setOperatorName(operator.getNickName());
+                }
+            } catch (Exception ignored) {
+                // 反查失败不影响轨迹数据返回
+            }
+        }
+        if (info.getFarmWorkId() != null) {
+            trajectory.setFarmWorkId(info.getFarmWorkId());
         }
         if (info.getArea() != null) {
             trajectory.setArea(info.getArea());
@@ -475,6 +488,9 @@ public class TrajectoryPointsServiceImpl extends ServiceImpl<TrajectoryPointsMap
         if (info.getReportedArea() != null) {
             trajectory.setReportedArea(info.getReportedArea());
         }
+        trajectory.setPaused(Boolean.TRUE.equals(info.getPaused()));
+        trajectory.setPausedAt(info.getPausedAt());
+        trajectory.setPausedSeconds(info.getPausedSeconds() == null ? 0L : info.getPausedSeconds());
         return trajectory;
     }
 

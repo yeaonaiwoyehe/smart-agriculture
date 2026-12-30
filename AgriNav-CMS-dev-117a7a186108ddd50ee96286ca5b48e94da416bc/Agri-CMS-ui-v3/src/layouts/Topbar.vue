@@ -43,7 +43,7 @@
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item v-if="store.canAccess('system')" command="system">权限与审计</el-dropdown-item>
-            <el-dropdown-item command="logout" divided>退出演示登录</el-dropdown-item>
+            <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>

@@ -12,6 +12,7 @@ const SYSTEM_MENU_PATTERN = /system\/|monitor\/|tool\/|系统管理|系统监控
 const ROUTE_ALIASES = {
   lands: ['/lands', 'landplot', '地块'],
   machines: ['/machines', 'agriculturalmachinery', '农机'],
+  operators: ['/operators', 'operatorlist', '机手管理'],
   // 农田作业管理（农户发布作业需求）：只匹配农田作业自身语义，
   // 刻意不含「作业」这种宽泛词，避免与作业调度/作业单/轨迹核算混淆。
   farmwork: ['/farmwork', 'farmwork', 'farm-work', '农田作业'],

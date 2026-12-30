@@ -9,6 +9,6 @@ import org.apache.ibatis.annotations.Select;
  * @author 李鸿麟
  */
 public interface CropMapper extends BaseMapper<Crop> {
-    @Select("SELECT COUNT(*) > 0 FROM crop WHERE crop_name = #{cropName}")
+    @Select("SELECT COUNT(*) > 0 FROM crop WHERE crop_name = #{cropName} AND is_deleted = FALSE")
     boolean checkCropIsInsertedByName(String cropName);
 }

@@ -136,9 +136,11 @@ export function landFromBackend(row = {}, index = 0) {
     id,
     code: row.landCode || row.plotCode || '',
     name: row.landName || '未命名地块',
-    // 后端 LandPlot 无分组字段，禁止用地址推断片区；真实归属由 /landPlot/groups/assignments 提供
-    district: '',
-    // 后端 LandPlotVO 只有 address 文本，无 village 字段；禁止从地址文本拆分推断行政村
+    // 片区统一取地块所属部门（dept_id -> sys_dept），台账接口返回 district；
+    // 地块详情接口（/landPlot/{id}）无该字段时保持空，页面用台账行的值回填。
+    district: row.district || '',
+    // 行政村：台账接口按 VILLAGE 分组（缺失时按地址解析兜底）返回 village
+    village: row.village || '',
     address: row.address || '',
     // 后端 landType 是地块性质分类（"插花地" / "新增"），不是作物，不能映射到 crop
     landType: row.landType || '',
@@ -152,6 +154,8 @@ export function landFromBackend(row = {}, index = 0) {
     // 后端无地力等级字段：不再默认“一类”
     grade: row.grade || '',
     owner: row.ownerName || '',
+    // 户主电话：建农活时用作「现场联系人电话」的默认值
+    ownerPhone: row.ownerPhone || '',
     soil: row.soil || '',
     slope: row.slope || '',
     demo: row.demo === true,
@@ -256,6 +260,10 @@ export function machineFromBackend(row = {}, index = 0) {
     // 适用作业类型（work 表 ID，逗号分隔）与作业量统计：后端有值才展示，缺省为 null/空，不造假
     workTypeIds: row.workTypeIds || '',
     workTypeNames: row.workTypeNames || '',
+    // 农机所属片区 / 机手（后端按联系方式匹配机手账号）
+    deptId: row.deptId != null ? String(row.deptId) : '',
+    deptName: row.deptName || '',
+    operatorName: row.operatorName || '',
     workStatus: row.workStatus || '',
     todayArea: row.todayArea ?? null,
     efficiency: row.efficiency ?? null,
@@ -305,6 +313,10 @@ export function farmWorkTaskFromBackend(row = {}) {
     updateTime: row.updateTime || '',
     updateBy: row.updateBy || '',
     status: statusNum,
+    // 进行中的派单（DISPATCHED/ACCEPTED）：status 仍是 0（可接单）时用它判断真实状态、隐藏派单入口
+    dispatchStatus: row.dispatchStatus || '',
+    dispatchId: row.dispatchId != null ? toStringId(row.dispatchId) : '',
+    dispatchAssigneeNick: row.dispatchAssigneeNick || '',
     // 关联：作业需求 - 地块 是多对多，列表语义上是数组，不能塌缩成单个 landId
     landPlotId,
     landPlotName,
@@ -382,11 +394,16 @@ export function workorderFromBackend(row = {}) {
     district: '',
     crop: row.crop || '',
     machineId: toStringId(row.machineId),
-    // 后端 Trajectory 没有 operatorId / operatorName，不提供机手姓名或机手 ID
+    // 后端 Trajectory 没有 operatorId；operatorName 由后端按 phoneNumber 反查系统用户昵称补齐
     phoneNumber: row.phoneNumber || '',
+    operatorName: row.operatorName || '',
     type: row.workType || row.type || '',
     width: num(row.width),
     status: row.statusText || '',
+    // 作业中但已暂停：作业单保留、不计工时，App 可继续作业
+    paused: row.paused === true,
+    pausedAt: row.pausedAt || '',
+    pausedSeconds: optionalNum(row.pausedSeconds) ?? 0,
     startAt,
     endAt,
     duration: optionalNum(row.duration) ?? derivedDuration,
@@ -447,6 +464,10 @@ export function statementFromBackend(row = {}) {
     deduction: null, // 后端无扣减概念，生成时 totalAmount = Σ(area × unitPrice)
     status: row.statusText || statusMap[num(row.status, -1)] || '',
     statusRaw: row.status === null || row.status === undefined ? null : Number(row.status),
+    // 补差结算单：settlementType=1，sourceSettlementId 指向原结算单
+    settlementType: optionalNum(row.settlementType) ?? 0,
+    sourceSettlementId: str(row.sourceSettlementId),
+    remark: row.remark || '',
     createdAt: row.createTime || '',
     updatedAt: row.updateTime || '',
     createBy: row.createBy || '',

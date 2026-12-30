@@ -24,10 +24,31 @@ export interface RequestOptions {
   raw?: boolean
 }
 
-/** 把超过 JS 安全整数范围的长数字文本化为字符串，避免雪花 ID 精度丢失 */
+/**
+ * 把超过 JS 安全整数范围的长数字文本化为字符串，避免雪花 ID 精度丢失。
+ * 只处理 JSON 字符串字面量之外的数字：像 toolArguments 这种「字段值本身是一段 JSON 字符串」
+ * 的情况，字符串内部是转义后的文本，再插引号会破坏转义导致整段 JSON.parse 失败
+ * （表现为开工时提示「服务端返回数据解析失败」）。
+ */
 function parseKeepingLongIds(text: string): any {
-  const safe = text.replace(/([:[,]\s*)(\d{15,})(?=\s*[,\]}])/g, '$1"$2"')
-  return JSON.parse(safe)
+  let out = ''
+  let last = 0
+  const strRe = /"(?:\\.|[^"\\])*"/g
+  let m: RegExpExecArray | null
+  while ((m = strRe.exec(text))) {
+    out += quoteLongNumbers(text.slice(last, m.index))
+    out += m[0]
+    last = m.index + m[0].length
+  }
+  out += quoteLongNumbers(text.slice(last))
+  return JSON.parse(out)
+}
+
+/** 非字符串片段里的 15 位以上整数（JSON 数值）加引号。
+ * 注意不能匹配小数的小数部分：经纬度如 37.992235507723684 小数位就有 15 位，
+ * 误当成 ID 加引号会把数字截断导致 JSON.parse 失败。 */
+function quoteLongNumbers(segment: string): string {
+  return segment.replace(/(?<![\d.])(\d{15,})(?=\s*[,\]}])/g, '"$1"')
 }
 
 let redirecting = false
@@ -90,8 +111,14 @@ export default function request<T = any>(opt: RequestOptions): Promise<T> {
           try {
             body = parseKeepingLongIds(body)
           } catch (e) {
-            reject(new Error('服务端返回数据解析失败'))
-            return
+            // 兜底：极少数响应结构无法做长数字文本化时，退回普通 JSON 解析（宁可个别 ID 丢精度，
+            // 也不能让整条开工/确认流程因为解析失败而中断）
+            try {
+              body = JSON.parse(body)
+            } catch (e2) {
+              reject(new Error('服务端返回数据解析失败'))
+              return
+            }
           }
         } else if (!body) {
           body = {}
@@ -121,7 +148,14 @@ export default function request<T = any>(opt: RequestOptions): Promise<T> {
         resolve(body as T)
       },
       fail: (err: any) => {
-        reject(new Error(err?.errMsg || '网络异常，请检查网络'))
+        const raw = String(err?.errMsg || '')
+        // uni.request 网络层失败时 errMsg 就是裸的 "request:fail"（偶发断网/超时/服务端抖动），
+        // 直接显示对用户没有意义，换成可读提示
+        if (!raw || raw.startsWith('request:fail')) {
+          reject(new Error('网络异常，请检查网络后重试'))
+          return
+        }
+        reject(new Error(raw))
       }
     })
   })

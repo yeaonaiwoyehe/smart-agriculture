@@ -5,19 +5,18 @@ import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
 import type { Task } from '@/types'
 import { fetchTaskDetail } from '@/api/task'
-import { useTaskStore } from '@/stores/task'
+import { fetchWorkHistory } from '@/api/work'
 import { useWorkStore } from '@/stores/work'
 import { TASK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDate, formatMoney } from '@/utils/format'
 import { confirmAction, askWorkStartOptions, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import { showDialog } from '@/utils/dialog'
 import SfDialog from '@/components/SfDialog.vue'
-import { go, goAgent, goBack } from '@/utils/nav'
+import { go, goAgent, goBack, openNavigation as openMapNavigation } from '@/utils/nav'
 
 const task = ref<Task | null>(null)
 const loading = ref(true)
 const error = ref('')
-const taskStore = useTaskStore()
 const workStore = useWorkStore()
 
 const amount = computed(() => (task.value ? task.value.area * task.value.unitPrice : 0))
@@ -57,31 +56,6 @@ async function load(id: string) {
     task.value = null
   } finally {
     loading.value = false
-  }
-}
-
-async function handleClaim() {
-  if (!task.value) return
-  const ok = await confirmAction({
-    title: '确认接收任务',
-    content: `地块：${task.value.plot.plotName}\n作业：${task.value.workTypeName}\n面积：${formatArea(task.value.area)} 亩\n单价：${task.value.unitPrice} 元/亩\n\n接收后请按截止时间完成作业。`,
-    confirmText: '接收任务'
-  })
-  if (!ok) return
-  showLoading('提交中')
-  try {
-    const res = await taskStore.claim(task.value.id)
-    hideLoading()
-    showDialog({
-      title: '接收成功',
-      content: `回执编号：${res.receiptNo}\n接收时间：${res.claimedAt}\n\n任务已进入「待作业」。`,
-      showCancel: false,
-      confirmText: '好的'
-    })
-    await load(task.value.id)
-  } catch (e) {
-    hideLoading()
-    toast(errorMessage(e, '接收失败'))
   }
 }
 
@@ -131,18 +105,35 @@ async function handleStart() {
 
 function navigateToPlot() {
   if (!task.value) return
-  uni.openLocation({
+  openMapNavigation({
     latitude: task.value.plot.center.latitude,
     longitude: task.value.plot.center.longitude,
     name: task.value.plot.plotName,
-    address: task.value.plot.address,
-    fail: () => toast('当前环境不支持地图导航，可在地块地图中查看位置')
+    address: task.value.plot.address
   })
 }
 
 function openMap() {
   if (!task.value) return
   go(`/pages/map/index?plotId=${task.value.plot.plotId}`)
+}
+
+/** 面积复核按「作业单」申请：任务完成后直达对应作业单详情；找不到则回作业记录列表 */
+async function openWorkHistory() {
+  const farmWorkId = task.value?.farmWorkId || ''
+  if (farmWorkId) {
+    try {
+      const list = await fetchWorkHistory()
+      const hit = list.find((w) => w.taskId === farmWorkId)
+      if (hit) {
+        go(`/pages/work/detail?id=${encodeURIComponent(hit.trajectoryInfoId)}`)
+        return
+      }
+    } catch {
+      // 查询失败不阻断，退回作业记录列表
+    }
+  }
+  go('/pages/work/history')
 }
 
 function callPublisher() {
@@ -211,11 +202,8 @@ function askAgent() {
               <SfIcon name="navigation" :size="34" color="#10231b" />
               <text>导航</text>
             </view>
-            <view v-if="task.status === 'pending'" class="btn btn--lime grow" @tap="handleClaim">
-              接收任务
-            </view>
             <view
-              v-else-if="task.status === 'claimed' || task.status === 'working'"
+              v-if="task.status === 'claimed' || task.status === 'working' || task.status === 'pending'"
               class="btn btn--primary grow"
               @tap="handleStart"
             >
@@ -277,16 +265,12 @@ function askAgent() {
             <text>派单时间</text>
             <text>{{ formatDate(task.publishTime) }}</text>
           </view>
-          <view v-if="task.claimedAt" class="info-row">
-            <text>接收时间</text>
-            <text>{{ task.claimedAt }}</text>
-          </view>
           <view class="info-row">
             <text>发布方</text>
             <text>{{ task.publisher }}</text>
           </view>
           <view class="info-row">
-            <text>联系电话</text>
+            <text>现场联系人电话</text>
             <text style="color: var(--green-600)" @tap="callPublisher">{{ task.contactPhone }}</text>
           </view>
         </view>
@@ -298,6 +282,7 @@ function askAgent() {
 
       <view class="task-actions" style="padding: 0 32rpx; margin-top: 32rpx">
         <view class="btn btn--soft grow" @tap="openMap">查看地块地图</view>
+        <view v-if="task.status === 'done'" class="btn btn--primary grow" @tap="openWorkHistory">查看作业单 / 申请复核</view>
       </view>
 
       <view class="tiny muted footnote">

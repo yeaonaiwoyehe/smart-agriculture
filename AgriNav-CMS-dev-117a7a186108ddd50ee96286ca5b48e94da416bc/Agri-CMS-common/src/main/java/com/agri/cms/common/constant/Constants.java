@@ -279,6 +279,8 @@ public class Constants {
     public static final int NO_LONGER_AVAILABLE = 1;
     /** 任务已完成：关联作业单结束后写入，用于自动释放地块占用 */
     public static final int COMPLETED = 3;
+    /** 任务已截止：截止时间已过，由定时任务写入；与「已下架」(1) 区分，延长截止时间后可恢复可接单 */
+    public static final int EXPIRED = 4;
     public static final String MATH = "math";
     public static final String CHAR = "char";
     public static final String CODE_OK = "Ok";

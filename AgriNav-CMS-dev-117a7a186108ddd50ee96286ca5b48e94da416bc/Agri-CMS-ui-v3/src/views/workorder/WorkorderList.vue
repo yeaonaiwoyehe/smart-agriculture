@@ -96,6 +96,9 @@
           <div style="min-width: 0">
             <div class="detail-title mono">{{ detail.id }}</div>
             <div class="detail-sub">{{ detail.location || '作业地点未填写' }} · {{ detail.type }} · {{ detail.startAt }}</div>
+            <div class="detail-sub" style="margin-top: 4px">
+              农机手：{{ detail.operatorName || '—' }} · 机手电话：{{ detail.phoneNumber || '—' }}
+            </div>
           </div>
           <div style="margin-left: auto; display: flex; gap: 6px; align-items: center">
             <span v-if="(detail.anomalies || []).length" class="tag red">{{ detail.anomalies.length }} 项异常</span>
@@ -133,6 +136,7 @@
                 :height="352"
                 :show-legend="false"
                 fit-track
+                :fit-key="detail.id || ''"
                 live="轨迹回放"
                 @error="onMapError"
               />
@@ -240,7 +244,6 @@
                       <span v-if="!anomalyRuleList.length" class="hint">后端未下发规则阈值</span>
                     </div>
                   </div>
-                  <div v-for="(w, i) in anomalyData.warnings" :key="i" class="hint">· {{ w }}</div>
                 </template>
                 <div v-else class="empty">尚未识别，点击「开始识别」按后端规则校验本单有效轨迹</div>
               </el-tab-pane>
@@ -248,7 +251,6 @@
               <el-tab-pane label="轨迹修正" name="correction">
                 <div class="acct-actions" style="margin-bottom: 8px">
                   <el-button size="small" :loading="corrLoading" @click="retryCorrectionStatus">{{ corrData ? '刷新修正状态' : '查询修正状态' }}</el-button>
-                  <span class="hint">GET /trajectory/playback/corrections · 只读，不修改任何归档数据</span>
                 </div>
                 <el-alert v-if="corrError" :type="corrError.kind === 'forbidden' ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 8px"
                   :title="corrError.kind === 'forbidden' ? '无权限：轨迹点级修正查询需 agri:reviewRequest:review 权限' : corrError.message" />
@@ -274,14 +276,12 @@
                     <el-table-column label="经度(原始)" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.longitude ?? '—' }}</span></template></el-table-column>
                     <el-table-column label="纬度(原始)" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.latitude ?? '—' }}</span></template></el-table-column>
                   </el-table>
-                  <div v-else class="empty">{{ corrShowAllPoints ? '后端未返回归档轨迹点' : '该作业单归档点当前均无修正记录（可切换查看全部原始点）' }}</div>
-                  <div class="hint" style="font-size: 11px; margin-top: 4px">表中坐标/时间为后端原值、仅作展示；点级修正提交只取 archivePoints[].point 原对象，不使用地图展示点。</div>
+                  <div v-else class="empty">{{ corrShowAllPoints ? '暂无归档轨迹点' : '该作业单归档点当前均无修正记录（可切换查看全部原始点）' }}</div>
                 </template>
-                <div v-else class="empty">尚未查询。修正状态由后端按归档轨迹实时计算，点击上方按钮读取。</div>
+                <div v-else class="empty">尚未查询。点击上方按钮读取修正状态。</div>
 
                 <div class="acct-actions" style="margin: 12px 0 8px">
                   <el-button size="small" :loading="corrHistoryLoading" :disabled="!detail?.id" @click="retryCorrectionHistory(true)">{{ corrHistory.length ? '刷新修正日志' : '查询修正日志' }}</el-button>
-                  <span class="hint">GET /history · 后端游标分页（每页最多 100 条）<template v-if="corrHistoryLoaded"> · 已加载 {{ corrHistory.length }} 条 · {{ corrHistoryComplete ? '完整历史' : '分页未完成，仍有更早记录' }}</template></span>
                 </div>
                 <el-alert v-if="corrHistoryError" :type="corrHistoryError.kind === 'forbidden' ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 8px"
                   :title="corrHistoryError.kind === 'forbidden' ? '无权限：修正日志查询需 agri:reviewRequest:review 权限' : corrHistoryError.message" />
@@ -293,9 +293,9 @@
                   <el-table-column label="操作人ID" width="76"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.actorId || '—' }}</span></template></el-table-column>
                   <el-table-column label="点位时间" width="130"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.pointTime || '—' }}</span></template></el-table-column>
                 </el-table>
-                <div v-if="corrHistoryLoaded && !corrHistory.length && !corrHistoryError" class="empty">后端暂无该作业单的修正日志（日志表未初始化时会在此提示错误）</div>
+                <div v-if="corrHistoryLoaded && !corrHistory.length && !corrHistoryError" class="empty">暂无修正日志</div>
                 <div v-if="corrHistoryNextBefore" class="acct-actions" style="margin-top: 6px">
-                  <el-button size="small" :loading="corrHistoryLoading" @click="retryCorrectionHistory(false)">加载更早记录（游标 {{ corrHistoryNextBefore }}）</el-button>
+                  <el-button size="small" :loading="corrHistoryLoading" @click="retryCorrectionHistory(false)">加载更早记录</el-button>
                 </div>
               </el-tab-pane>
 
@@ -317,18 +317,49 @@
         </div>
 
         <div class="wo-actions">
-          <span class="hint" style="margin-right: auto">复核结果将写入作业单并进入结算候选，操作全程留痕。</span>
+          <span class="hint" style="margin-right: auto">复核结论记录在复核单；终审通过后可点「采纳主张面积」写入作业单面积，操作全程留痕。</span>
+          <el-tag v-if="detail" type="info" effect="plain" round style="margin-right: 4px">
+            当前状态：{{ webStatus(detail) }}
+          </el-tag>
           <el-button v-if="canArchive" type="primary" :loading="archiveLoading" @click="runArchive">归档并核算</el-button>
-          <el-tag v-else-if="hasArchivedWorkorder(detail)" type="success">已归档</el-tag>
-          <el-button v-if="canFinalReview" type="danger" plain :disabled="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
-          <el-button v-else-if="canInitialReview" type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">驳回</el-button>
-          <el-button :disabled="reviewLocked" @click="openCorrect">人工修正</el-button>
+          <el-tag v-else-if="hasArchivedWorkorder(detail)" type="success" effect="dark">已归档</el-tag>
+          <el-button v-if="canApplyClaimedArea" type="danger" :loading="applyingArea" @click="doApplyClaimedArea">采纳主张面积</el-button>
+          <el-button v-if="canSubmitReview" type="warning" :loading="reviewSubmitting" @click="openSubmitReview">提交复核申请</el-button>
+          <el-button v-if="canInitialReview" type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">初核驳回</el-button>
+          <el-button v-if="canFinalReview" type="danger" :loading="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
+          <el-button type="info" plain :disabled="reviewLocked" @click="openCorrect">人工修正</el-button>
+          <el-button v-if="canInitialReview" type="success" :disabled="reviewLocked" @click="doReview('pass')">初核通过</el-button>
           <el-button v-if="canFinalReview" type="primary" :loading="finalLoading" @click="doFinalReview('pass')">终审通过</el-button>
-          <el-button v-else-if="canInitialReview" type="primary" :disabled="reviewLocked" @click="doReview('pass')">复核通过</el-button>
         </div>
       </div>
     </el-drawer>
 
+    <!-- 提交复核申请：机手异议 → 队长初核 → 管理员终审 的第一步 -->
+    <el-dialog v-model="reviewSubmitVisible" title="提交复核申请" width="480px" :close-on-click-modal="false">
+      <el-form label-width="96px">
+        <el-form-item label="作业单">
+          <span class="mono">{{ detail?.id }}</span>
+        </el-form-item>
+        <el-form-item label="系统面积">
+          <span class="num">{{ fmtArea(detail?.effectiveArea) }} 亩</span>
+        </el-form-item>
+        <el-form-item label="主张面积">
+          <el-input v-model="reviewSubmitForm.claimedArea" placeholder="你主张的有效面积（亩，选填）" />
+        </el-form-item>
+        <el-form-item label="异议原因" required>
+          <el-input v-model="reviewSubmitForm.reason" type="textarea" :rows="3"
+            placeholder="如：GPS 轨迹漏采，实际作业 40 亩" />
+        </el-form-item>
+      </el-form>
+      <div class="hint-line">
+        <el-icon :size="13"><WarningFilled /></el-icon>
+        <span>提交后进入「待初核」，由队长初核、管理员终审；复核结果会写入作业单并进入结算候选。</span>
+      </div>
+      <template #footer>
+        <el-button @click="reviewSubmitVisible = false">取消</el-button>
+        <el-button type="primary" :loading="reviewSubmitting" @click="doSubmitReview">提交申请</el-button>
+      </template>
+    </el-dialog>
     <!-- S14.27F-2：轨迹点级人工修正「准备态」。只规划数据结构与交互，不接入 POST /corrections，
          任何按钮都不发送写请求；提交入口保持不可执行，待后续明确授权。 -->
     <el-dialog v-model="correctVisible" title="轨迹点人工修正（准备态 · 暂不可提交）" width="600px" :before-close="handleCorrectBeforeClose">
@@ -339,18 +370,6 @@
             标记(MARK) / 剔除(EXCLUDE) / 恢复(RESTORE)，不会改写已归档面积或面积核算结果。<br />
             面积异议请通过「驳回复核」退回片区重新核算。本弹窗仅准备点级修正的数据结构与交互，
             <b>本轮不接入提交，任何按钮都不会发送写请求</b>。
-          </div>
-        </template>
-      </el-alert>
-      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px" title="权限与业务锁单（以后端为准）">
-        <template #default>
-          <div style="font-size: 12px; line-height: 1.7">
-            · 权限：后端类级 @PreAuthorize('agri:reviewRequest:review') 强制校验；前端禁用/展示仅为交互保护，
-            <b>不作为安全判断依据，不绕过后端</b>。<br />
-            · 业务锁单：现有 reviewLocked（复核单非待初核）保护保留；但后端源码目前仅排除 status=2 逻辑删除，
-            <b>终审 / 结算后是否允许修正尚未由后端确认</b>，接入提交前必须确认。<br />
-            · 点位来源：仅用 GET /trajectory/playback/corrections 返回的 archiveSegments 原始归档点，
-            <b>不使用地图展示点 / 抽稀点 / 格式化坐标</b>。
           </div>
         </template>
       </el-alert>
@@ -470,7 +489,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheckFilled, Download, InfoFilled, MagicStick, VideoPause, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
-import { getWorkorder, listWorkorders, listReviewRequests, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
+import { getWorkorder, listWorkorders, listReviewRequests, submitReviewRequest, applyReviewClaimedArea, reviewWorkorder, finalReviewWorkorder, classifyApiError, previewAccounting, archivedAccounting, archiveWorkorder, recordReportArea, getTrajectoryAnomalies, getTrajectoryPlayback, getTrajectoryCorrections, getTrajectoryCorrectionHistory, applyTrajectoryCorrection, getLand } from '@/services/api'
 import { isAdminRole, isAdminUser, isSuperAdmin, isTeamLeader } from '@/stores/permission'
 import { useUserStore } from '@/stores/user'
 import { optionalNum } from '@/utils/adapter'
@@ -510,6 +529,9 @@ function toggleMapMode() {
 }
 const allRows = ref([])
 const reviewRequests = ref([])
+const reviewSubmitVisible = ref(false)
+const reviewSubmitting = ref(false)
+const reviewSubmitForm = reactive({ claimedArea: '', reason: '' })
 const reviewError = ref(null)
 const trajectoryTotal = ref(0)
 const trajectoryTruncated = ref(false)
@@ -672,6 +694,7 @@ function webStatus(w) {
     if (r.status === 1) return '初核通过'
     if (r.status === 0) return '待初核'
   }
+  if (w.paused) return '已暂停'
   if (hasArchivedWorkorder(w)) return '已核算'
   if (w.status) return w.status
   return '待核算'
@@ -883,6 +906,76 @@ const anomalyRuleList = computed(() => {
   return rows.filter((x) => x.value)
 })
 const maxIndex = computed(() => Math.max(displayTrack.value.length - 1, 0))
+// 终审通过、且有主张面积、且与当前有效面积不同 → 允许管理员显式采纳
+const canApplyClaimedArea = computed(() => {
+  const d = detail.value
+  if (!d || d.id?.startsWith('WO-') !== true) return false
+  if (!(isSuperAdmin() || isAdminRole())) return false
+  const r = reviewFor(d.id)
+  if (!r || r.status !== 3) return false
+  const claimed = Number(r.claimedArea)
+  if (!Number.isFinite(claimed) || claimed <= 0) return false
+  return Math.abs(claimed - Number(d.effectiveArea || 0)) > 0.001
+})
+const applyingArea = ref(false)
+async function doApplyClaimedArea() {
+  const d = detail.value
+  const r = d ? reviewFor(d.id) : null
+  if (!d || !r) return
+  try {
+    await ElMessageBox.confirm(
+      `确认采纳机手主张的 ${r.claimedArea} 亩？\n\n当前有效面积 ${fmtArea(d.effectiveArea)} 亩，采纳后将改写为该面积；\n已生成的历史结算单不会自动重算。`,
+      '采纳主张面积', { type: 'warning', confirmButtonText: '确认采纳', cancelButtonText: '取消' })
+  } catch { return }
+  applyingArea.value = true
+  try {
+    await applyReviewClaimedArea(r.id)
+    ElMessage.success('已采纳主张面积，作业单有效面积已更新')
+    await load()
+    const target = allRows.value.find((w) => w.id === d.id)
+    if (target) detail.value = target
+  } catch (error) {
+    ElMessage.error('采纳失败：' + (error?.message || error?.payload?.msg || '未知错误'))
+  } finally {
+    applyingArea.value = false
+  }
+}
+// 还没有复核申请、且作业单已核算（或已归档）时才显示「提交复核申请」
+const canSubmitReview = computed(() => {
+  const d = detail.value
+  if (!d || !canLoadWorkorders.value) return false
+  if (!d.id?.startsWith('WO-')) return false
+  if (reviewFor(d.id)) return false
+  const status = webStatus(d)
+  return ['已核算', '待核算'].includes(status) || hasArchivedWorkorder(d)
+})
+function openSubmitReview() {
+  reviewSubmitForm.claimedArea = ''
+  reviewSubmitForm.reason = ''
+  reviewSubmitVisible.value = true
+}
+async function doSubmitReview() {
+  const d = detail.value
+  if (!d) return
+  if (!reviewSubmitForm.reason.trim()) {
+    ElMessage.warning('请填写异议原因')
+    return
+  }
+  if (reviewSubmitting.value) return
+  reviewSubmitting.value = true
+  try {
+    await submitReviewRequest(d.id, reviewSubmitForm.claimedArea, reviewSubmitForm.reason)
+    ElMessage.success('复核申请已提交，状态：待初核')
+    reviewSubmitVisible.value = false
+    await load()
+    const target = allRows.value.find((w) => w.id === d.id)
+    if (target) detail.value = target
+  } catch (error) {
+    ElMessage.error('提交复核申请失败：' + (error?.message || error?.payload?.msg || '未知错误'))
+  } finally {
+    reviewSubmitting.value = false
+  }
+}
 const reviewLocked = computed(() => {
   const r = detail.value ? reviewFor(detail.value.id) : null
   if (!r) return false

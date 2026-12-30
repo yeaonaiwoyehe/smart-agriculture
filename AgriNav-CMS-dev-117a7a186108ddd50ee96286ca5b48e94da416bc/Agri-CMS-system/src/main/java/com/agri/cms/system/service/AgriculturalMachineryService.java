@@ -18,9 +18,15 @@ public interface AgriculturalMachineryService {
      */
     void insert(AgriculturalMachineryDTO agriculturalMachineryDTO, String phoneNumber);
 
-    void delete(String id);
+      void delete(String id);
 
-    void update(AgriculturalMachineryDTO agriculturalMachineryDTO, String phoneNumber);
+      /** 重新上架（下架 -> 上架；已注销或有效期已过不可上架） */
+      void relist(String id);
+
+      /** 物理删除农机档案（有派单历史时拒绝，只能下架保留历史） */
+      void remove(String id);
+
+      void update(AgriculturalMachineryDTO agriculturalMachineryDTO, String phoneNumber);
 
     AjaxResult list(AgriculturalMachineryDTO agriculturalMachineryDTO, String userId, int pageNum, int pageSize);
 

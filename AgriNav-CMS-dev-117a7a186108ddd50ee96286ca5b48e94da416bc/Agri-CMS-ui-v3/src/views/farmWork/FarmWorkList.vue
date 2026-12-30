@@ -165,7 +165,7 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="联系方式" width="116">
+        <el-table-column label="现场联系人电话" width="130">
           <template #default="{ row }"><span class="mono">{{ row.phoneNumber || '-' }}</span></template>
         </el-table-column>
         <el-table-column label="创建时间" width="150">
@@ -177,7 +177,7 @@
           </template>
         </el-table-column>
         <el-table-column label="状态" width="88">
-          <template #default="{ row }"><StatusTag :status="statusText(row.status)" /></template>
+          <template #default="{ row }"><StatusTag :status="rowStatusText(row)" /></template>
         </el-table-column>
         <el-table-column label="操作" width="208" align="right">
           <template #default="{ row }">
@@ -190,11 +190,11 @@
               @click.stop="goDispatch(row)"
             >派单</el-button>
             <el-button link type="primary" size="small" @click.stop="openDetail(row)">查看</el-button>
-            <el-button v-if="canUpdate && !isWorkEnded(row.status)" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
+            <el-button v-if="canUpdate && canEditTask(row)" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
             <!-- 后端 deleteById 是逻辑下架（status→1），不是"完工"，也不是物理删除；
                  已结束/已下架/已完成的任务不再给可点入口。 -->
             <el-button
-              v-if="canDelete && !isWorkEnded(row.status)"
+              v-if="canDelete && Number(row.status) === 0 && !row.dispatchStatus"
               link
               type="warning"
               size="small"
@@ -204,7 +204,7 @@
             >
               下架
             </el-button>
-            <span v-else-if="isWorkEnded(row.status)" class="cell-sub">{{ statusText(row.status) }}</span>
+            <span v-else-if="isWorkEnded(row.status) || isExpiredStatus(row.status)" class="cell-sub">{{ statusText(row.status) }}</span>
           </template>
         </el-table-column>
         <template #empty>
@@ -235,7 +235,7 @@
       destroy-on-close
       @closed="handleFormClosed"
     >
-      <el-form ref="formRef" :model="form" :rules="formRules" label-width="88px">
+      <el-form ref="formRef" :model="form" :rules="formRules" label-width="116px">
         <div class="form-grid">
           <el-form-item label="作业名称" prop="name" class="full">
             <el-input v-model="form.name" maxlength="60" show-word-limit placeholder="如：小麦收割作业" />
@@ -254,8 +254,8 @@
               style="width: 100%"
             />
           </el-form-item>
-          <el-form-item label="联系电话" prop="phoneNumber" class="full">
-            <el-input v-model="form.phoneNumber" maxlength="11" placeholder="用于农机手联系，11 位手机号" />
+          <el-form-item label="现场联系人电话" prop="phoneNumber" class="full">
+            <el-input v-model="form.phoneNumber" maxlength="11" placeholder="现场联系人电话（农户等，机手作业时联系），选地块后可自动带出户主电话" />
           </el-form-item>
           <el-form-item label="作物" class="full" prop="cropId">
             <el-select
@@ -298,6 +298,7 @@
               placeholder="请选择地块（可多选）"
               style="width: 100%"
               :loading="landPlotLoading"
+              @change="onLandPlotChange"
             >
               <el-option v-for="p in formLandPlotOptions" :key="String(p.value)" :label="p.label" :value="p.value" />
             </el-select>
@@ -346,7 +347,7 @@
             </div>
           </div>
           <div class="detail-field">
-            <div class="detail-label">联系方式</div>
+            <div class="detail-label">现场联系人电话</div>
             <div class="detail-value mono">{{ detail.phoneNumber || '-' }}</div>
           </div>
           <div class="detail-field">
@@ -437,9 +438,10 @@ import Pagination from '@/components/Pagination/index.vue'
 const STATUS_OPTIONS = [
   { value: '0', label: '可接单' },
   { value: '1', label: '已下架' },
-  { value: '3', label: '已完成' }
+  { value: '3', label: '已完成' },
+  { value: '4', label: '已截止' }
 ]
-const STATUS_TEXT = { 0: '可接单', 1: '已下架', 3: '已完成' }
+const STATUS_TEXT = { 0: '可接单', 1: '已下架', 3: '已完成', 4: '已截止' }
 
 const loading = ref(false)
 const loadError = ref('')
@@ -573,17 +575,40 @@ function statusText(status) {
 /* 派单：管理员/队长可把未结束的任务派给机手，跳转到调度页并预选该条需求 */
 const router = useRouter()
 function canDispatchTask(row) {
-  return !isWorkEnded(row.status) && (isAdmin.value || isTeamLeader())
+  // 只有「可接单」(0) 才能派单；已截止(4)/已下架(1)/已完成(3) 都不给入口
+  // 已有进行中的派单（待接单/已接单）时，农活 status 仍是 0，但后端会拒绝重复派单，这里也不再给入口
+  return !row?.dispatchStatus && Number(row?.status) === 0 && (isAdmin.value || isTeamLeader())
 }
 function goDispatch(row) {
   router.push({ path: '/dispatch', query: { farmWorkId: String(row.id) } })
 }
 
+/* 列表状态：农活 status 在完工前一直是 0（可接单），有进行中的派单时应显示派单/接单状态 */
+function rowStatusText(row) {
+  // 取消「接收」环节：派单即生效；历史 DISPATCHED 也按进行中展示
+  if (row?.dispatchStatus === 'ACCEPTED' || row?.dispatchStatus === 'DISPATCHED') return '进行中'
+  return statusText(row?.status)
+}
+
 // 2 = DELETE 是后端软删除标记，list 查询已排除，列表不会出现；3 = 已完成，由完工自动写入。
+// 已下架(1)/软删(2)/已完成(3) 是终态；已截止(4) 不是终态——允许「编辑」延长截止时间来恢复可接单，
+// 但不允许「派单/下架」。
 function isWorkEnded(status) {
   if (status === null || status === undefined || status === '') return false
   const num = Number(status)
   return num === 1 || num === 2 || num === 3
+}
+
+// 状态为「已截止」(4)。注意与上面的 isExpired(value) 区分：那个判断的是"截止时间是否已过"，
+// 用于顶部统计卡片；这里判断的是后端状态字段。
+function isExpiredStatus(status) {
+  return Number(status) === 4
+}
+
+// 只有「可接单」(0) 可以编辑；已截止(4)/已下架(1)/已完成(3) 都是终态，不再提供编辑入口。
+// 已派单/已接单的任务也不允许改（改了面积/地块会和已发出的派单对不上）。
+function canEditTask(row) {
+  return !row?.dispatchStatus && Number(row?.status) === 0
 }
 
 /* ---------------- 列表查询 ---------------- */
@@ -978,17 +1003,30 @@ const formRules = {
     }
   ],
   phoneNumber: [
-    { required: true, message: '请输入联系电话', trigger: 'blur' },
+    { required: true, message: '请输入现场联系人电话', trigger: 'blur' },
     {
       validator: (_rule, value, callback) => {
         const phone = String(value || '').trim()
-        if (!phone) return callback(new Error('请输入联系电话'))
+        if (!phone) return callback(new Error('请输入现场联系人电话'))
         if (!PHONE_PATTERN.test(phone)) return callback(new Error('请输入正确的 11 位手机号'))
         callback()
       },
       trigger: 'blur'
     }
   ]
+}
+
+/** 选地块时：农户电话为空则自动带出所选地块的户主电话（可再手动修改） */
+function onLandPlotChange() {
+  if (String(form.phoneNumber || '').trim()) return
+  const ids = Array.isArray(form.landPlotId) ? form.landPlotId : []
+  for (const id of ids) {
+    const hit = formLandPlotOptions.value.find((p) => String(p.value) === String(id))
+    if (hit?.ownerPhone) {
+      form.phoneNumber = String(hit.ownerPhone)
+      break
+    }
+  }
 }
 
 async function loadLandPlots() {
@@ -1008,7 +1046,8 @@ async function loadLandPlots() {
         .filter((item) => item && !isEmptyId(item.id))
         .map((item) => ({
           value: String(item.id),
-          label: `${item.landName || '未命名地块'}${item.landArea ? ` · ${item.landArea}亩` : ''}`
+          label: `${item.landName || '未命名地块'}${item.landArea ? ` · ${item.landArea}亩` : ''}`,
+          ownerPhone: String(item.ownerPhone || '')
         }))
       landPlotLoaded = true
     } catch (error) {

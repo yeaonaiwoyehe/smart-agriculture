@@ -61,6 +61,18 @@
             <version>3.6.0</version>
         </dependency>
 
+        <!-- 知识库上传文档解析：PDF 与旧版 Word(.doc)；.docx 复用 common 模块的 poi-ooxml -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>2.0.31</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-scratchpad</artifactId>
+            <version>${poi.version}</version>
+        </dependency>
+
     </dependencies>
 
     <repositories>

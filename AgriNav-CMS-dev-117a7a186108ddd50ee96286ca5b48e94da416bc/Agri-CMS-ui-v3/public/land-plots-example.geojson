@@ -3,16 +3,16 @@
   "features": [
     {
       "type": "Feature",
-      "properties": {
-        "plotCode": "DEVB-DEMO-001",
-        "landName": "dev-b导入测试田",
-        "address": "演示片区/演示村",
-        "landType": "普通地"
-      },
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [[[114.000,38.000],[114.001,38.000],[114.001,38.001],[114.000,38.001],[114.000,38.000]]]
-      }
+        "properties": {
+          "plotCode": "DEMO-SAMPLE-001",
+          "landName": "示例地块-东区1号",
+          "address": "演示片区/演示村",
+          "landType": "普通地"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[[114.520,38.006],[114.521,38.006],[114.521,38.007],[114.520,38.007],[114.520,38.006]]]
+        }
     }
   ]
 }

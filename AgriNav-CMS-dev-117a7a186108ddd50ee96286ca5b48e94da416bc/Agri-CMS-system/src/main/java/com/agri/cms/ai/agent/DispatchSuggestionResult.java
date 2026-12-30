@@ -48,11 +48,14 @@ public record DispatchSuggestionResult(
             String userName,
             String nickName,
             boolean idle,
+            /** 在途派单数 = 待接收 + 已接单未完成 */
+            long inFlight,
             long completed,
             long accepted,
             long dispatched,
             long timeout,
             long cancelled,
+            /** 完成率 = 已完成 ÷（已完成 + 在途 + 超时）；已取消的单不计入分母 */
             double completionRate,
             String note
     ) {

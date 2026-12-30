@@ -168,11 +168,10 @@ export async function getDashboard() {
   const admin = isAdminUser()
   const tlOnly = !admin && isTeamLeader()
   const landsAllowed = admin || tlOnly
-  const [landRes, countRes, machineRes, heatRes, areaRes, completionRes, activeRes, agentAuditRes] = await Promise.all([
+  const [landRes, countRes, machineRes, areaRes, completionRes, activeRes, agentAuditRes] = await Promise.all([
     landsAllowed ? dashboardCall(() => listLandsForDashboard()) : Promise.resolve(dashboardGated()),
     landsAllowed ? dashboardCall(() => getDashboardLandCount()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => listMachines()) : Promise.resolve(dashboardGated()),
-    admin ? dashboardCall(() => remote.remoteLandHeatmap()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteScreen.totalArea()) : Promise.resolve(dashboardGated()),
     // 完成率改为实时统计（原 /screen 接口读 Redis 日更缓存，数据变化后页面上是旧值）
     admin ? dashboardCall(() => fetchFarmWorkCompletion()) : Promise.resolve(dashboardGated()),
@@ -185,16 +184,6 @@ export async function getDashboard() {
   const machines = Array.isArray(machineRes.value) ? machineRes.value : []
   const machineTotal = dashboardNumber(machineRes.value?.__total)
   const listedCount = machines.filter((m) => m.available).length
-
-  const heatPoints = (heatRes.value ? rowsOf(heatRes.value) : [])
-    .map((h) => {
-      const lng = Number(h.longitude ?? h.lng)
-      const lat = Number(h.latitude ?? h.lat)
-      if (!Number.isFinite(lng) || !Number.isFinite(lat)) return null
-      const weight = Number(h.weight ?? h.count ?? 1)
-      return [lng, lat, Number.isFinite(weight) ? weight : 1]
-    })
-    .filter(Boolean)
 
   // 地块总数与地图数组彻底分离：count 为 null 表示未知，禁止用 lands.length 充当总数
   const countValue = countRes.value || {}
@@ -217,7 +206,6 @@ export async function getDashboard() {
       error: machineRes.error,
       gated: !admin
     },
-    heat: { points: heatPoints, error: heatRes.error, gated: !admin },
     totalArea: { value: dashboardNumber(areaRes.value?.landArea), error: areaRes.error, gated: !admin },
     completionRate: {
       value: dashboardNumber(completionRes.value?.percent),
@@ -371,6 +359,87 @@ export async function getLandLedgerSummary() {
 }
 
 /**
+ * 地块台账概览：当前筛选条件（关键字/片区/行政村）下的块数、面积、编码与演示状态汇总，
+ * 以及可选的行政村、片区列表（供筛选下拉）。
+ * 片区=地块所属部门（sys_dept），行政村=VILLAGE 分组（缺失时后端按地址解析兜底）。
+ */
+export async function getLandLedgerOverview(params = {}) {
+  const data = unwrapData(await remote.remoteLandLedgerOverview(params)) || {}
+  const toStats = (list) => (Array.isArray(list) ? list : []).map((item) => ({
+    name: String(item?.name ?? ''),
+    plotCount: Number(item?.plotCount ?? item?.plot_count ?? 0),
+    area: Number(item?.area ?? 0)
+  }))
+  return {
+    total: Number(data.total ?? 0),
+    area: Number(data.area ?? 0),
+    codedCount: Number(data.codedCount ?? 0),
+    demoCount: Number(data.demoCount ?? 0),
+    pendingCount: Number(data.pendingCount ?? 0),
+    villages: toStats(data.villages),
+    districts: toStats(data.districts)
+  }
+}
+
+/** 片区管理：片区统一为田野通下的二级部门（与地块/账号数据权限同一口径） */
+export async function listLandRegions() {
+  const data = unwrapData(await remote.remoteLandRegions())
+  const rows = Array.isArray(data) ? data : []
+  return rows.map((r) => ({
+    deptId: String(r?.deptId ?? r?.dept_id ?? ''),
+    deptName: String(r?.deptName ?? r?.dept_name ?? ''),
+    leader: String(r?.leader ?? ''),
+    phone: String(r?.phone ?? ''),
+    orderNum: Number(r?.orderNum ?? r?.order_num ?? 0),
+    status: String(r?.status ?? '0'),
+    plotCount: Number(r?.plotCount ?? r?.plot_count ?? 0),
+    plotArea: Number(r?.plotArea ?? r?.plot_area ?? 0),
+    userCount: Number(r?.userCount ?? r?.user_count ?? 0)
+  }))
+}
+
+/** 片区负责人下拉：仅队长角色账号，联系电话由账号带出 */
+export async function listLandTeamLeaders() {
+  const data = unwrapData(await remote.remoteLandTeamLeaders())
+  const rows = Array.isArray(data) ? data : []
+  return rows.map((u) => ({
+    userId: String(u?.userId ?? ''),
+    name: String(u?.name ?? ''),
+    phone: String(u?.phone ?? ''),
+    deptName: String(u?.deptName ?? '')
+  }))
+}
+export async function createLandRegion(payload) {
+  await remote.remoteLandRegionCreate(payload)
+}
+export async function updateLandRegion(deptId, payload) {
+  await remote.remoteLandRegionUpdate(deptId, payload)
+}
+export async function deleteLandRegion(deptId) {
+  await remote.remoteLandRegionDelete(deptId)
+}
+export async function assignLandRegion(deptId, plotIds) {
+  await remote.remoteLandRegionAssign({ deptId, plotIds })
+}
+
+/** 行政村字典（VILLAGE 分组）：供地块表单选择所属行政村 */
+export async function listLandVillages() {
+  const data = unwrapData(await remote.remoteLandVillages())
+  const rows = Array.isArray(data) ? data : []
+  return rows.map((v) => ({
+    code: String(v?.code ?? v?.groupCode ?? ''),
+    name: String(v?.name ?? v?.groupName ?? ''),
+    plotCount: Number(v?.plotCount ?? 0),
+    area: Number(v?.area ?? 0)
+  }))
+}
+/** 新增行政村（自动生成 12 位村编码） */
+export async function createLandVillage(villageName) {
+  const data = unwrapData(await remote.remoteLandVillageCreate(villageName)) || {}
+  return { code: String(data.code ?? ''), name: String(data.name ?? villageName) }
+}
+
+/**
  * Dashboard 专用：地块地图明细只取第一页（≤DASHBOARD_LAND_LIMIT），不走 fetchAllRows 的 20 页串行。
  * 仅做字段适配，不附带 __total —— 展示条数不能充当总数；总数由 getDashboardLandCount() 单独提供。
  * 后端 /landPlot 按 create_time DESC 排序（无次级键），这里不假设“最近 N 块”的稳定语义。
@@ -521,6 +590,7 @@ export async function listAddressLevel(level, parentCode = '') {
  * 后端：
  *   POST /landPlot/import/geojson   multipart，file=.geojson/.json，dryRun 默认 true
  *   POST /landPlot/import/shapefile multipart，file=.zip，dryRun 默认 true，encoding 默认 UTF-8
+ *   POST /landPlot/import/excel multipart，file=.xlsx/.xls，dryRun 默认 true（Excel 一行一块地，推荐普通用户）
  * 权限：field:square:save；文件上限 10MB（GeoJsonPlotParser.MAX_BYTES）。
  * 响应：AjaxResult.data = { dryRun, databaseChecked, importedCount, totalCount, validCount,
  *        invalidCount, items[{index,plotCode,landName,status,message,plotId}], warnings[] }
@@ -531,8 +601,9 @@ export function importLands(file, options = {}) {
   const { dryRun = true, encoding = 'UTF-8' } = options
   const isZip = /\.zip$/i.test(file.name)
   const isGeoJson = /\.(geojson|json)$/i.test(file.name)
-  if (!isZip && !isGeoJson) {
-    return Promise.reject(new Error('仅支持 .geojson/.json 文件或 Shapefile ZIP 包；KML 后端未提供解析'))
+  const isExcel = /\.(xlsx|xls)$/i.test(file.name)
+  if (!isZip && !isGeoJson && !isExcel) {
+    return Promise.reject(new Error('仅支持 Excel(.xlsx/.xls)、GeoJSON(.geojson/.json) 或 Shapefile ZIP(.zip) 文件；KML 后端未提供解析'))
   }
   if (file.size > 10 * 1024 * 1024) {
     return Promise.reject(new Error('文件不能超过 10MB'))
@@ -540,7 +611,9 @@ export function importLands(file, options = {}) {
   const form = new FormData()
   form.append('file', file)
   const params = isZip ? { dryRun, encoding } : { dryRun }
-  const call = isZip ? remote.remoteLandImportShapefile(form, params) : remote.remoteLandImportGeoJson(form, params)
+  const call = isExcel
+    ? remote.remoteLandImportExcel(form, params)
+    : (isZip ? remote.remoteLandImportShapefile(form, params) : remote.remoteLandImportGeoJson(form, params))
   return call.then(
     (payload) => ({ message: payload.msg, result: payload.data }),
     (err) => {
@@ -1051,6 +1124,26 @@ export async function getDispatchSuggestions() {
 }
 
 /**
+ * 派单可选农机：GET /dispatch/machine-options
+ * 仅返回上架农机，并带 occupied/dispatchNo/assigneeNick；占用项前端禁用。
+ */
+export async function listDispatchMachineOptions(assigneeId) {
+  assertDispatchNotFinance('查询派单可选农机')
+  // 片区规则：传了机手就只返回该机手所在片区的农机
+  const data = unwrapData(await dispatchApi.getDispatchMachineOptions(assigneeId ? { assigneeId } : undefined))
+  const rows = Array.isArray(data) ? data : (Array.isArray(data?.rows) ? data.rows : [])
+  return rows.map((m) => ({
+    id: toStringId(m.id),
+    name: m.name || m.id || '',
+    typeId: toStringId(m.typeId),
+    occupied: m.occupied === true || m.occupied === 1 || m.occupied === 'true',
+    dispatchNo: m.dispatchNo || '',
+    assigneeNick: m.assigneeNick || '',
+    deadline: m.deadline || ''
+  })).filter((m) => m.id)
+}
+
+/**
  * 批量派单：后端 batch 接口仅支持 farmWorkIds，不支持地块 id 数组；
  * 前端无调用方（Agent 对话审批已切跳转业务页），死导出保留位置以便后端接口补齐后接入。
  */
@@ -1212,6 +1305,31 @@ export async function listReviewRequests(params = {}) {
  * 当前页面定位为"队长初核通过"与"驳回退回"两个动作，因此默认走 initial 分支。
  * 若该轨迹尚未存在复核申请，则先提交一条初核申请，再立即执行初核。
  */
+/**
+ * 提交轨迹面积复核申请（机手异议 → 队长初核 → 管理员终审 的第一步）。
+ *
+ * 后端 POST /reviewRequest：body 传 trajectoryInfoId，后端自动回填
+ * phoneNumber / plotId / workType / systemArea；claimedArea 为机手主张的面积，
+ * reason 为异议原因。返回成功后需重新拉取 /reviewRequest/list 才能看到新复核单。
+ */
+/**
+ * 终审通过后采纳机手主张面积：POST /reviewRequest/{id}/apply-area（仅 admin）。
+ * 把作业单有效面积改写为主张面积；不改动已生成的历史结算单。
+ */
+export async function applyReviewClaimedArea(reviewId) {
+  if (!reviewId) throw new Error('缺少复核单号')
+  await remote.remoteReviewApplyArea(reviewId)
+  return { ok: true }
+}
+export async function submitReviewRequest(trajectoryInfoId, claimedArea, reason) {
+  const payload = { trajectoryInfoId }
+  if (claimedArea !== null && claimedArea !== undefined && claimedArea !== '') {
+    payload.claimedArea = Number(claimedArea)
+  }
+  if (reason) payload.reason = String(reason).trim()
+  await remote.remoteReviewSubmit(payload)
+  return { ok: true }
+}
 export async function reviewWorkorder(trajectoryInfoId, action, note = '') {
   const pass = action === 'pass'
   // 先查复核单是否已存在
@@ -1253,6 +1371,21 @@ export async function getOriginalTrajectory({ phone, startTime, endTime } = {}) 
  *   settlementNo LIKE、phoneNumber EQ、periodType EQ、status EQ。
  * 返回 TableDataInfo (List + total)；periodType=1 月 / 2 季；status 0 已生成 / 1 已确认 / 2 已付款。
  */
+/**
+ * 机手下拉选项（生成结算单用）：GET /settlement/operators，
+ * 返回全部机手（不按片区过滤），包含 userName（手机号）和 nickName。
+ */
+export async function listSettlementOperators() {
+  const payload = await remote.remoteSettlementOperators()
+  const rows = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload) ? payload : [])
+  return rows.map((r) => ({
+    userId: r.userId != null ? String(r.userId) : '',
+    userName: r.userName || '',
+    nickName: r.nickName || '',
+    phoneNumber: r.phoneNumber || r.userName || ''
+  }))
+}
+
 export async function listStatements(params = {}) {
   // S14.53C-8B（FE-1）：结算读取门禁（admin/TL/finance），未知角色 fail-closed
   assertSettlementReadAllowed('查询结算单列表')
@@ -1297,10 +1430,10 @@ export async function getStatementItems(id) {
  *     periodEnd(LocalDate)
  *     phoneNumber(机手手机号)
  * 后端会：
- *   1. 校验周期 + 手机号，防重复生成（同机手 + 同周期唯一）
- *   2. 查周期内该机手 status=0 的有效轨迹 TrajectoryInfo
+ *   1. 校验周期 + 手机号，可随时开单（不限制同周期只能一张）
+ *   2. 查周期内该机手 status=1 的已完成轨迹 TrajectoryInfo，排除已进入任意结算单的作业
  *   3. 按轨迹 workType + 启用 PricingRule 匹配单价
- *   4. 生成本次 Settlement + 多条 SettlementItem
+ *   4. 生成本次 Settlement + 多条 SettlementItem；没有未结清作业时拒绝且不落空单
  * 返回生成后的 Settlement 实体。
  */
 export async function generateStatements({ periodType, periodStart, periodEnd, phoneNumber } = {}) {
@@ -1315,6 +1448,28 @@ export async function generateStatements({ periodType, periodStart, periodEnd, p
   const count = 1
   const amount = result?.totalAmount ?? 0
   return { period, periodType, periodStart, periodEnd, phoneNumber, count, amount, message: `已为 ${phoneNumber} 生成 ${period} 结算单` }
+}
+
+/**
+ * 补差结算：按当前有效面积与已结算金额的差额生成一张补差结算单。
+ * 只新增，不修改原有结算单（含已付款单据）。
+ */
+export async function generateSupplementStatement({ periodType, periodStart, periodEnd, phoneNumber } = {}) {
+  assertSettlementWriteAllowed('生成补差结算单')
+  if (!phoneNumber) throw new Error('机手手机号必填')
+  if (!periodStart || !periodEnd) throw new Error('结算周期起止日期必填')
+  const payload = await remote.remoteSettlementSupplement({ periodType: Number(periodType || 1), periodStart, periodEnd, phoneNumber })
+  const result = payload?.data || payload
+  const amount = result?.totalAmount ?? 0
+  const area = result?.totalArea ?? 0
+  return {
+    period: `${periodStart} ~ ${periodEnd}`,
+    phoneNumber,
+    amount,
+    area,
+    settlementNo: result?.settlementNo || '',
+    message: `已生成补差结算单：面积差 ${area} 亩，金额差 ${amount} 元`
+  }
 }
 
 /**
@@ -1594,7 +1749,7 @@ export async function getProvinceDetailed(provinceCode) {
  * 注意：
  * 1. side 取值 ag / ma（QuestionRoutingService 注释），CMS 传 ma；
  * 2. 后端每轮都会新建/续写会话记录，属写副作用，未确认鉴权与会话归属前不得在共享/生产环境启用；
- * 3. confirmToken 一律不消费（不调用 /llm/tool/confirm），写操作回到业务页面处理。
+ * 3. NEED_CONFIRM 时由聊天里的「确认执行」按钮调用 confirmLlmTool 消费确认令牌；未确认不写入。
  */
 export async function routeQuestion({ message, side = 'ma', conversationId, agentId } = {}) {
   // agentId：告诉后端本次由哪个智能体处理（MA-01/MA-02…），后端据此加载对应提示词
@@ -1614,7 +1769,25 @@ export async function routeQuestion({ message, side = 'ma', conversationId, agen
     receiptNo: d.receiptNo || null,
     toolName: d.toolName || null,
     costMs: d.costMs ?? null,
-    conversationId: d.conversationId ?? null
+    // 会话 ID 为雪花 ID：后端已按字符串下发，这里再兜底转字符串，禁止 Number 化丢精度
+    conversationId: d.conversationId === null || d.conversationId === undefined || d.conversationId === ''
+      ? null : String(d.conversationId)
+  }
+}
+
+/**
+ * 消费写操作的确认令牌（GET /llm/tool/confirm?token=）。
+ * 智能体对话里「确认执行」按钮调用：后端执行派单等写工具并返回回执。
+ */
+export async function confirmLlmTool(token) {
+  if (!token) throw new Error('缺少确认令牌')
+  const payload = await remote.remoteLlmToolConfirm({ token }, { timeout: 60000 })
+  const d = payload?.data || {}
+  return {
+    status: d.status || '',
+    reply: typeof d.reply === 'string' ? d.reply : '',
+    receiptNo: d.receiptNo || null,
+    toolName: d.toolName || null
   }
 }
 
@@ -1664,7 +1837,11 @@ export async function removeAgentConversation(id) {
   return payload?.code === 200 || payload?.code === undefined
 }
 export async function listMachineTypes(params = {}) {
-  const query = { pageNum: params.pageNum || 1, pageSize: params.pageSize || 100 }
+  const query = {
+    pageNum: params.pageNum || 1,
+    pageSize: params.pageSize || 100,
+    ...(params.includeDisabled ? { includeDisabled: true } : {})
+  }
   const payload = await remote.remoteMachineryTypeList(query)
   const rows = (payload?.data || []).map((t) => ({
     id: toStringId(t.id),
@@ -1711,9 +1888,8 @@ export async function deleteMachineType(id) {
   return payload?.msg || '农机类型已停用'
 }
 
-/* ---------- S13.31 作物字典 CRUD ----------
- * 注意：crop.is_deleted 语义与后端冲突（DDL 默认 FALSE，但 getCrop 以 TRUE 作为可用条件），
- * 页面接入已暂停 addCrop/updateCrop，仅使用 listCropsFull 与 deleteCropDict；待后端确认后恢复。
+/* ---------- 作物字典 CRUD ----------
+ * 后端已统一：crop.is_deleted = false 表示可用，true 表示已删除；getCrop 仅返回可用作物。
  */
 /** 作物列表（普通字典，无分页）—— GET /crop/getCrop */
 export async function listCropsFull() {
@@ -1746,7 +1922,7 @@ export async function deleteCropDict(cropId) {
   return payload?.msg || '作物已停用（关联作业项同步停用）'
 }
 
-/* ---------- S13.31 作业项字典 CRUD（update/delete） ---------- */
+/* ---------- 作业项字典 CRUD ---------- */
 /**
  * 作业项字典列表 —— GET /fieldWork/list
  * 与 /fieldWork/listUnique 不同：list 返回全量可用作业项（含 cropId 关联），
@@ -1762,30 +1938,24 @@ export async function listFieldWorkDict() {
     isDeleted: w.isDeleted
   }))
 }
-/** 修改作业项 —— POST /fieldWork/updateWork（暂不可安全调用，保持 fail-closed）
- * 后端 updateWork 在 isDeleted=false 时会把该作业项在 crop_work 的关联全部置为不可用（破坏性副作用），
- * 且 isDeleted 为 null 时会在 `!work.getIsDeleted()` 处空指针。语义未修复前不发送请求。
- */
-export async function updateFieldWorkDict() {
-  const err = new Error('POST /fieldWork/updateWork 暂不可调用：后端会停用该作业项的全部作物关联，等待后端修复')
-  err.code = 'BACKEND_SIDE_EFFECT_PENDING'
-  throw err
+/** 修改作业项 —— POST /fieldWork/updateWork；仅改名称，不再停用 crop_work 关联 */
+export async function updateFieldWorkDict(id, workName) {
+  if (!id) throw new Error('缺少作业项 ID')
+  if (!workName?.trim()) throw new Error('请填写作业项名称')
+  const payload = await remote.remoteFieldWorkDictUpdate({ id, workName: workName.trim() })
+  return payload?.msg || '作业项已更新'
 }
-/** 删除作业项 —— DELETE /fieldWork/deleteWork?workId=；逻辑删除，同步 crop_work */
+/** 删除作业项 —— DELETE /fieldWork/deleteWork?workId=；逻辑删除 is_deleted=true，同步停用 crop_work */
 export async function deleteFieldWorkDict(workId) {
   if (!workId) throw new Error('缺少作业项 ID')
   const payload = await remote.remoteFieldWorkDictDelete(workId)
   return payload?.msg || '作业项已停用'
 }
-/**
- * 新增作业项 —— POST /fieldWork/addWork
- * 后端同时声明两个 @RequestBody（FieldWork work + Long cropId），契约阻塞。
- * 继续抛出 BACKEND_CONTRACT_PENDING，不发送 HTTP 请求。
- */
-export async function addFieldWorkDict(workName, cropId) {
-  const err = new Error('POST /fieldWork/addWork 契约阻塞：后端同时声明两个 @RequestBody，暂不发送请求')
-  err.code = 'BACKEND_CONTRACT_PENDING'
-  throw err
+/** 新增作业项 —— POST /fieldWork/addWork；只提交名称，后端默认关联全部可用作物 */
+export async function addFieldWorkDict(workName) {
+  if (!workName?.trim()) throw new Error('请填写作业项名称')
+  const payload = await remote.remoteFieldWorkDictAdd({ workName: workName.trim() })
+  return payload?.msg || '作业项已新增'
 }
 
 /**
@@ -1820,6 +1990,18 @@ export async function takeDownMachine(id) {
   if (!id) throw new Error('缺少农机 ID')
   const payload = await remote.remoteMachineryTakeDown(id)
   return payload?.msg || '农机已下架'
+}
+/** 重新上架：PUT /agriculturalMachinery/relist/{id}（有效期已过/已注销会被后端拒绝） */
+export async function relistMachine(id) {
+  if (!id) throw new Error('缺少农机 ID')
+  const payload = await remote.remoteMachineryRelist(id)
+  return payload?.msg || '农机已重新上架'
+}
+/** 物理删除农机档案：DELETE /agriculturalMachinery/remove/{id}（有派单历史会被后端拒绝） */
+export async function removeMachine(id) {
+  if (!id) throw new Error('缺少农机 ID')
+  const payload = await remote.remoteMachineryRemove(id)
+  return payload?.msg || '农机已删除'
 }
 
 function accountingResultFromBackend(data = {}, asPreview) {
@@ -1990,6 +2172,60 @@ export async function getLiveTrack(trajectoryId) {
     pointCount: num(data.pointCount) || points.length,
     truncated: data.truncated === true,
     estimateAreaMu: data.estimateAreaMu === null || data.estimateAreaMu === undefined ? null : num(data.estimateAreaMu)
+  }
+}
+
+/**
+ * 手机实测（自由行走）开始：POST /trajectory/live/walk/start
+ * 后端创建无边界演示地块 + 进行中作业单，用于手机浏览器真实 GPS 上报；仅管理端演示使用。
+ */
+export async function startPhoneWalk(plotId = '') {
+  const body = plotId ? { plotId: toStringId(plotId) } : {}
+  const data = unwrapData(await remote.remoteTrajectoryWalkStart(body)) || {}
+  const trajectoryId = toStringId(data.trajectoryId)
+  if (!trajectoryId) throw new Error('开始实测失败：后端未返回实测作业单号')
+  return {
+    trajectoryId,
+    plotId: toStringId(data.plotId),
+    plotName: data.plotName || '【手机实测】自由行走',
+    width: num(data.width) || 200,
+    workType: String(data.workType || '4001'),
+    startedAt: data.startedAt || '',
+    boundaryVerified: data.boundaryVerified === true,
+    demoPlot: data.demoPlot === true
+  }
+}
+
+/** 结束手机实测并清理演示数据：POST /trajectory/live/walk/stop */
+export async function stopPhoneWalk() {
+  const data = unwrapData(await remote.remoteTrajectoryWalkStop()) || {}
+  return {
+    orders: num(data.orders) || 0,
+    points: num(data.points) || 0,
+    plots: num(data.plots) || 0
+  }
+}
+
+/** 手机实测定位点上报：POST /trajectory/live/report（真实 GPS，WGS84） */
+export async function reportPhoneWalkPoints(trajectoryId, points = []) {
+  const id = toStringId(trajectoryId)
+  if (!id) throw new Error('上报失败：缺少实测作业单号')
+  const body = {
+    trajectoryId: id,
+    points: (Array.isArray(points) ? points : []).map((p) => ({
+      longitude: Number(p.longitude),
+      latitude: Number(p.latitude),
+      time: Number(p.time)
+    }))
+  }
+  const data = unwrapData(await remote.remoteTrajectoryLiveReport(body)) || {}
+  return {
+    received: num(data.received) || 0,
+    accepted: num(data.accepted) || 0,
+    rejected: num(data.rejected) || 0,
+    outOfPlot: num(data.outOfPlot) || 0,
+    boundaryVerified: data.boundaryVerified === true,
+    lastAcceptedTime: data.lastAcceptedTime || ''
   }
 }
 
@@ -2325,6 +2561,22 @@ export async function getKnowledge() {
 export async function searchKnowledge(question, topK = 4) {
   const payload = await remote.remoteKnowledgeSearch(question, topK)
   return rowsOf(payload).map(knowledgeDocFromBackend)
+}
+
+/**
+ * 上传知识文档（管理员）：POST /knowledge/upload multipart。
+ * 后端支持 .txt/.md/.docx/.doc/.pdf，解析正文后写入 kb_document 并增量切片入索引；
+ * 返回 { docId,title,category,source,chars,format,fileName }。
+ */
+export async function uploadKnowledgeDocument({ file, title, category, source }) {
+  if (!file) throw new Error('请选择要上传的文档')
+  const form = new FormData()
+  form.append('file', file)
+  if (title) form.append('title', title)
+  if (category) form.append('category', category)
+  if (source) form.append('source', source)
+  const payload = await remote.remoteKnowledgeUpload(form)
+  return payload?.data || null
 }
 
 /**

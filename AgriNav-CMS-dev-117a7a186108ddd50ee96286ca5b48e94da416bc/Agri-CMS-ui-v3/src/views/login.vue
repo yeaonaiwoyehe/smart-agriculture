@@ -17,7 +17,6 @@
             <span class="brand-name">田野通</span>
           </div>
           <h1 class="title">农机作业管控智能管理平台</h1>
-          <p class="subtitle">AgriNav · 基于轨迹数据与 AI 智能体的作业全流程管理</p>
         </div>
 
         <el-form ref="formRef" :model="form" :rules="rules" class="login-form" @keyup.enter="onSubmit">
@@ -121,8 +120,7 @@ import { getCodeImg } from '@/api/login'
 import { authErrorMessage, initializeAuthState } from '@/permission'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
-import { usePermissionStore } from '@/stores/permission'
-
+import { usePermissionStore, isFinance, isTeamLeader } from '@/stores/permission'
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
@@ -218,8 +216,10 @@ async function onSubmit() {
     await initializeAuthState({ force: true })
 
     ElMessage.success('登录成功，欢迎回来')
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
-    router.push(redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/dashboard')
+    // 财务只做核算、队长只做片区调度，各自落到业务首页；其他角色回运营总览
+    const fallback = isFinance() ? '/settlement' : isTeamLeader() ? '/dispatch' : '/dashboard'
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : fallback
+    router.push(redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : fallback)
   } catch (err) {
     console.error('[login] 登录链路失败', err)
     ElMessage.error(authErrorMessage(err, '登录失败，请稍后重试'))

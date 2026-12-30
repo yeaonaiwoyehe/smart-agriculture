@@ -2,6 +2,8 @@ package com.agri.cms.ai.routing;
 
 import com.agri.cms.ai.knowledge.KnowledgeAnswer;
 import com.agri.cms.ai.tool.ToolConversation;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 
 import java.util.List;
 import java.util.Map;
@@ -34,10 +36,13 @@ public record RoutedAnswer(
         String confirmToken,
         Map<String, Object> confirmDetail,
         String receiptNo,
-        String toolName,
-        Long costMs,
-        Long conversationId
-) {
+          String toolName,
+          Long costMs,
+          // 雪花 ID 超过 JS 安全整数范围：必须按字符串下发，否则前端回传的 conversationId 会被四舍五入，
+          // 下一轮续接找不到会话，逐项追问草稿/多轮上下文全部断链
+          @JsonSerialize(using = ToStringSerializer.class)
+          Long conversationId
+  ) {
 
     /**
      * 从业务工具调用结果构造路由回答，并按状态生成数据来源标注。

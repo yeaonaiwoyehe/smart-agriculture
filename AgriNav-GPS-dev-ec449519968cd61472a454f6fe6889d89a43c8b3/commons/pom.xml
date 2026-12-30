@@ -73,7 +73,7 @@
             <artifactId>guava</artifactId>
         </dependency>
 
-        <!-- 以下为田界智航新增依赖 -->
+        <!-- 以下为田野通新增依赖 -->
 
         <!-- JDBC => postgreSQL数据库-->
         <dependency>

@@ -16,9 +16,19 @@ import * as api from '@/api'
  */
 export const remoteLandList = ({ pageNum = 1, pageSize = 1000, ...rest } = {}, config) =>
   get('/landPlot', { current: pageNum, size: pageSize, ...rest }, config)
-export const remoteLandLedger = ({ pageNum, pageSize, keyword, district }) =>
-  get('/landPlot/ledger', { current: pageNum, size: pageSize, keyword, district })
+export const remoteLandLedger = ({ pageNum, pageSize, keyword, district, village }) =>
+  get('/landPlot/ledger', { current: pageNum, size: pageSize, keyword, district, village })
+export const remoteLandLedgerOverview = ({ keyword, district, village } = {}) =>
+  get('/landPlot/ledger/overview', { keyword, district, village })
 export const remoteLandLedgerSummary = () => get('/landPlot/ledger/summary')
+export const remoteLandRegions = () => get('/landPlot/regions')
+export const remoteLandTeamLeaders = () => get('/landPlot/regions/team-leaders')
+export const remoteLandRegionCreate = (body) => post('/landPlot/regions', body)
+export const remoteLandRegionUpdate = (deptId, body) => put(`/landPlot/regions/${encodeURIComponent(deptId)}`, body)
+export const remoteLandRegionDelete = (deptId) => del(`/landPlot/regions/${encodeURIComponent(deptId)}`)
+export const remoteLandRegionAssign = (body) => put('/landPlot/regions/assign', body)
+export const remoteLandVillages = () => get('/landPlot/villages')
+export const remoteLandVillageCreate = (villageName) => post('/landPlot/villages', { villageName })
 export const remoteLandQuery = ({ pageNum = 1, pageSize = 1000, ...rest } = {}) =>
   api.getLandPlotQuery({ current: pageNum, size: pageSize, ...rest })
 export const remoteLandGet = (id) => api.getLandPlotById(id)
@@ -62,6 +72,7 @@ export const remoteLandMergeSources = (id) => get(`/landPlot/merge/${id}/sources
 /* 地块导入（写）：multipart 字段名固定为 file；dryRun=true 仅预检不写库，默认 true */
 export const remoteLandImportGeoJson = (form, params) => api.postLandPlotImportGeojson(form, params)
 export const remoteLandImportShapefile = (form, params) => api.postLandPlotImportShapefile(form, params)
+export const remoteLandImportExcel = (form, params) => api.postLandPlotImportExcel(form, params)
 /* 地块边界与分组（S14.3A）：三个接口均为只读，分组写入接口 field:square:update 未落地，不封装 */
 export const remoteLandBoundaryCheck = (params) => api.getLandPlotBoundaryCheck(params)
 export const remoteLandGroups = (params) => api.getLandPlotGroups(params)
@@ -73,6 +84,7 @@ export const remoteLandGroupAssignments = (params) => api.getLandPlotGroupsAssig
  * 未确认鉴权与会话归属前不要在共享/生产环境启用。
  */
 export const remoteLlmRoute = (params, config) => api.getLlmRoute(params, config)
+export const remoteLlmToolConfirm = (params, config) => api.getLlmToolConfirm(params, config)
 
 /* ---------- Agent 会话留存（只读） ----------
  * GET /agent/conversation/list  分页列表（userName/nickName/side/beginTime/endTime）
@@ -110,6 +122,8 @@ export const remoteMachineryTypeDelete = (id) => del(`/agriculturalMachineryType
 export const remoteMachineryCreate = (form) => post('/agriculturalMachinery/add', form)
 export const remoteMachineryUpdate = (form) => put('/agriculturalMachinery', form)
 export const remoteMachineryTakeDown = (id) => del(`/agriculturalMachinery/${encodeURIComponent(id)}`)
+export const remoteMachineryRelist = (id) => put(`/agriculturalMachinery/relist/${encodeURIComponent(id)}`)
+export const remoteMachineryRemove = (id) => del(`/agriculturalMachinery/remove/${encodeURIComponent(id)}`)
 
 /* ---------- 轨迹核算与回放（S13.6，均为只读接口） ----------
  * POST /trajectory/accounting/preview  Body PreviewRequest{plotId,widthCm,segments}
@@ -131,6 +145,10 @@ export const remoteTrajectoryAnomalies = (params) => get('/trajectory/playback/a
 export const remoteTrajectoryLiveMonitor = (params) => get('/trajectory/live/monitor', params)
 /* 作业中暂存点轨迹（GET /trajectory/accounting/live?trajectoryId=），管理员/队长可查他人 */
 export const remoteTrajectoryLiveTrack = (params) => get('/trajectory/accounting/live', params)
+/* 手机实测（自由行走）：创建/清理无边界演示作业单，手机浏览器真实 GPS 上报 */
+export const remoteTrajectoryWalkStart = (body = {}) => post('/trajectory/live/walk/start', body)
+export const remoteTrajectoryWalkStop = (body = {}) => post('/trajectory/live/walk/stop', body)
+export const remoteTrajectoryLiveReport = (body) => post('/trajectory/live/report', body)
 /* S14.27E：轨迹人工修正只读查询（B-12，仅 GET） */
 export const remoteTrajectoryCorrections = (params) => get('/trajectory/playback/corrections', params)
 export const remoteTrajectoryCorrectionHistory = (params) => get('/trajectory/playback/corrections/history', params)
@@ -178,9 +196,10 @@ export const remoteCropDelete = (cropId) => del('/crop/deleteCrop', { cropId })
  * POST /fieldWork/updateWork        @RequestBody FieldWork（FieldWorkController.updateWork）
  * DELETE /fieldWork/deleteWork?workId=  query param workId；逻辑删除 is_deleted=1，同步 crop_work.is_available
  * GET  /fieldWork/listUnique        WorkType 唯一类型字典（remoteWorkTypeList）
- * POST /fieldWork/addWork           后端同时声明两个 @RequestBody，契约阻塞不调用
+ * POST /fieldWork/addWork           @RequestBody FieldWork（只提交作业项名称，默认关联全部可用作物）
  */
 export const remoteFieldWorkDictList = () => get('/fieldWork/list')
+export const remoteFieldWorkDictAdd = (data) => post('/fieldWork/addWork', data)
 export const remoteFieldWorkDictUpdate = (data) => post('/fieldWork/updateWork', data)
 export const remoteFieldWorkDictDelete = (workId) => del('/fieldWork/deleteWork', { workId })
 
@@ -206,10 +225,12 @@ export const remoteTrajectoryByCoord = (params = {}) => api.getLandPlotByCoordin
 export const remoteTrajectoryInfo = (data = {}) => api.postEffectiveTrajectory(data)
 
 /* ---------- 结算 / 复核 / 单价 ---------- */
+export const remoteSettlementOperators = () => get('/settlement/operators')
 export const remoteSettlementList = (params = {}) => api.getSettlementList(params)
 export const remoteSettlementDetail = (id) => api.getSettlementById(String(id))
 export const remoteSettlementItems = (id) => api.getSettlementItemsById(String(id))
 export const remoteSettlementGenerate = (params = {}) => post('/settlement/generate', undefined, params)
+export const remoteSettlementSupplement = (params = {}) => post('/settlement/supplement', undefined, params)
 /**
  * 结算状态更新：后端 PUT /settlement/status 接收 @RequestParam Long id + Short status。
  * 雪花 Long 主键先转字符串防丢精度。
@@ -221,6 +242,7 @@ export const remoteReviewSubmit = (data) => post('/reviewRequest', data)
  * 复核接口后端使用 @RequestParam Long id 接收 ReviewRequest 主键。
  * 雪花 Long 需先转字符串再交给 request 层处理，避免 JS Number 丢精度。
  */
+export const remoteReviewApplyArea = (id) => post(`/reviewRequest/${id}/apply-area`, {})
 export const remoteReviewInitial = (id, pass, comment) => put('/reviewRequest/initial', undefined, { id: String(id), pass, comment })
 export const remoteReviewFinal = (id, pass, comment) => put('/reviewRequest/final', undefined, { id: String(id), pass, comment })
 export const remotePriceRuleList = (params = {}) => api.getPricingRuleList(params)
@@ -245,6 +267,8 @@ export const remoteKnowledgeStats = () => get('/knowledge/stats')
 export const remoteKnowledgeList = () => get('/knowledge/list')
 export const remoteKnowledgeSearch = (question, topK = 4) => get('/knowledge/search', { question, topK })
 export const remoteKnowledgeAsk = (question) => get('/knowledge/ask', { question })
+/** 管理员上传知识文档：multipart(file, title, category, source)，解析后增量入 ES/pgvector */
+export const remoteKnowledgeUpload = (form) => post('/knowledge/upload', form)
 export const remoteKnowledgeFaqList = () => get('/knowledge/faq/list')
 /* ---------- RAG 自学习（S14.28D 读，S14.28G 写入口） ----------
  * GET /learning/list?status=PENDING|DRAFTED|APPROVED|REJECTED

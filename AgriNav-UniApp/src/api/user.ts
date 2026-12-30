@@ -154,12 +154,14 @@ export async function fetchPlots(): Promise<Plot[]> {
   })
   const rows = asRows(res)
   return rows.map((p) => ({
-    plotId: Number(p.id ?? 0),
+    // 19 位雪花 ID 不能转 Number（会丢精度，后续按 id 查地块查不到）
+    plotId: String(p.id ?? ''),
     plotName: p.landName || '未命名地块',
-    // 后端 land_plot 无地块编号与作物字段
-    plotNo: '--',
+    // 后端 land_plot 没有独立地块编号字段，用主键 id 作为地块编号展示（不再固定 '--'）
+    plotNo: String(p.id ?? '--'),
     address: p.address || '--',
     area: Number(p.landArea ?? 0),
+    // 作物属于农活（farm_work_crop），地块接口没有作物字段；任务里会用农活作物覆盖
     cropName: '--',
     center: parsePoint(p.centerPoint),
     boundary: parsePolygon(p.boundary)
@@ -168,7 +170,7 @@ export async function fetchPlots(): Promise<Plot[]> {
 
 /** 按 ID 查单个地块：GET /landPlot/{id}（任务关联地块不在列表首页时按需补拉） */
 export async function fetchPlotById(id: number | string): Promise<Plot | null> {
-  if (isMockEnabled()) return mockUser.fetchPlots().find((p) => p.plotId === Number(id)) || null
+  if (isMockEnabled()) return mockUser.fetchPlots().find((p) => String(p.plotId) === String(id)) || null
   const res = await request<AjaxResult>({
     url: `/landPlot/${id}`,
     method: 'GET'
@@ -176,9 +178,9 @@ export async function fetchPlotById(id: number | string): Promise<Plot | null> {
   const p = (res as any)?.data
   if (!p || !p.id) return null
   return {
-    plotId: Number(p.id ?? 0),
+    plotId: String(p.id ?? ''),
     plotName: p.landName || '未命名地块',
-    plotNo: '--',
+    plotNo: String(p.id ?? '--'),
     address: p.address || '--',
     area: Number(p.landArea ?? 0),
     cropName: '--',

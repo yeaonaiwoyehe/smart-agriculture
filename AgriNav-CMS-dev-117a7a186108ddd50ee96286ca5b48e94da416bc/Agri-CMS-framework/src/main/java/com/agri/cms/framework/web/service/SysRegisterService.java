@@ -61,7 +61,7 @@ public class SysRegisterService {
         } else if (!userService.checkUserNameUnique(sysUser)) {
             msg = "保存用户'" + username + "'失败，注册账号已存在";
         } else {
-            // 与手机号登录自动注册保持一致：昵称 = 智航 + 手机号后4位，并落库手机号
+            // 与手机号登录自动注册保持一致：昵称 = 田野通 + 手机号后4位，并落库手机号
             sysUser.setNickName(Constants.USERNAME + username
                     .substring(username.length() - Constants.USERNAME_INTERCEPTION));
             sysUser.setPhonenumber(username);

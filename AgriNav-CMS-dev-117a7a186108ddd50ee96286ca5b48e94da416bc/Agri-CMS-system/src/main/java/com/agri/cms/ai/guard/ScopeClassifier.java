@@ -28,7 +28,7 @@ public class ScopeClassifier {
      * 4. 只允许输出 IN / OUT，便于稳定解析。
      */
     private static final String SYSTEM_PROMPT = """
-            你是「田界智航」农机作业管控平台的服务范围判定器。
+            你是「田野通」农机作业管控平台的服务范围判定器。
             你的唯一任务是判断用户这句话是否属于本平台能处理的业务范围，不需要回答问题本身。
 
             判定为 IN 的情况（只要属于以下任一业务）：

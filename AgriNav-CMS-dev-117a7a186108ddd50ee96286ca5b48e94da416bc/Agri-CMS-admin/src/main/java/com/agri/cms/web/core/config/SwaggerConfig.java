@@ -133,7 +133,7 @@ public class SwaggerConfig {
 
     private Info getApiInfo() {
         return new Info()
-                .title("田界智航 AgriNav 农机作业管控平台 · 接口文档")
+                .title("田野通 AgriNav 农机作业管控平台 · 接口文档")
                 .description("农机作业调度、轨迹管控、面积核算与内部结算的统一后端接口清单，"
                         + "作为 Web 前端（C）与 Android（D）的对接契约。在线文档支持按业务分组浏览，"
                         + "需先登录获取 Token，点击右上角 Authorize 填入 Bearer Token 后调试。")

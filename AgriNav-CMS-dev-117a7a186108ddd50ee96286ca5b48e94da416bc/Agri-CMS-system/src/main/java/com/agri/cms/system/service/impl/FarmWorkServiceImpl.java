@@ -159,6 +159,21 @@ public class FarmWorkServiceImpl implements FarmWorkService {
         //将FarmWorkDTO转为FarmWorkType集合
         List<FarmWorkType> farmWorkType = farmWorkDTO.toFarmWorkType();
         String id = farmWork.getId();
+        // 终态任务不允许再编辑：已下架(1)、已完成(3)、已截止(4)。
+        // 「已截止」不是可恢复状态，需要继续作业请重新发布任务（与前端按钮显隐保持一致）。
+        FarmWork existing = farmWorkInfoService.getById(id);
+        if (existing != null && existing.getStatus() != null) {
+            int current = existing.getStatus();
+            if (current == Constants.EXPIRED) {
+                throw new ServiceException("该任务已截止，不能编辑；如需继续作业请重新发布任务");
+            }
+            if (current == Constants.COMPLETED) {
+                throw new ServiceException("该任务已完成，不能编辑");
+            }
+            if (current == Constants.NO_LONGER_AVAILABLE) {
+                throw new ServiceException("该任务已下架，不能编辑");
+            }
+        }
         //更新农活信息
         farmWork.setUpdateBy(userId);
         farmWork.setUpdateTime(LocalDateTime.now());
@@ -216,15 +231,21 @@ public class FarmWorkServiceImpl implements FarmWorkService {
     }
 
     @Override
-    @Scheduled(cron = "0 59 23 * * ?")
+    // 原来只在每天 23:59 跑一次：当天 00:00 过期的任务要挂到深夜才变「已下架」，
+    // 一整天都能继续派单。改为每 5 分钟扫一次，过期即时下架。
+    @Scheduled(cron = "0 */5 * * * ?")
     public void checkEffect() {
-        //查询所有截止时间小于当前时间的农活
+        //查询所有截止时间小于当前时间的农活（只处理仍在架上的，避免反复写已下架数据）
         var queryWrapper = new LambdaQueryWrapper<FarmWork>();
-        queryWrapper.le(FarmWork::getEndTime, LocalDateTime.now());
+        queryWrapper.le(FarmWork::getEndTime, LocalDateTime.now())
+                .eq(FarmWork::getStatus, Constants.AVAILABLE);
         List<FarmWork> expiredList = farmWorkInfoService.list(queryWrapper);
-        //将这些数据状态设置为已过期
+        if (expiredList.isEmpty()) {
+            return;
+        }
+        //将这些数据状态设置为「已截止」（与人工下架的「已下架」区分开）
         expiredList.forEach(item -> {
-            item.setStatus(Constants.NO_LONGER_AVAILABLE);
+            item.setStatus(Constants.EXPIRED);
         });
         farmWorkInfoService.updateBatchById(expiredList);
     }
@@ -264,12 +285,13 @@ public class FarmWorkServiceImpl implements FarmWorkService {
             }
             return;
         }
-        // 机手：平台发布的可认领任务（status=0）+ 自己发布的 + 已派给我的农活（含已接收/作业中）
+        // 机手：平台发布的可认领任务（status=0）+ 自己发布的 + 已派给我的农活（含已接收/作业中/已完成/已超时）
         // 若不包含已派单农活，App 端派单任务会查不到农活，导致作业类型、面积、单价全部丢失
+        // （历史只含 DISPATCHED/ACCEPTED 时，已完成的派单看不到农活，任务卡片显示「4005 / 0.00 亩」）
         List<String> dispatchedWorkIds = workDispatchMapper.selectList(
                         new LambdaQueryWrapper<WorkDispatch>()
                                 .eq(WorkDispatch::getAssigneeId, userId)
-                                .in(WorkDispatch::getStatus, "DISPATCHED", "ACCEPTED"))
+                                .in(WorkDispatch::getStatus, "DISPATCHED", "ACCEPTED", "COMPLETED", "TIMEOUT"))
                 .stream()
                 .map(WorkDispatch::getFarmWorkId)
                 .filter(Objects::nonNull)
@@ -444,6 +466,17 @@ public class FarmWorkServiceImpl implements FarmWorkService {
         final Map<String, List<FarmWorkType>> workTypeMap = batchQueryWorkTypes(farmWorkIds);
         final Map<String, List<FarmWorkLandPlot>> landPlotMap = batchQueryLandPlots(farmWorkIds);
 
+        // 2.5 批量查询进行中的派单（待接单/已接单）：列表需要据此显示真实状态并隐藏派单入口。
+        // 农活 status 只在完工后变 3，已派单/已接单期间仍是 0（可接单），光看 status 会误导。
+        final Map<String, WorkDispatch> openDispatchMap = farmWorkIds.isEmpty()
+                ? Collections.emptyMap()
+                : workDispatchMapper.selectList(new LambdaQueryWrapper<WorkDispatch>()
+                                .in(WorkDispatch::getFarmWorkId, farmWorkIds)
+                                .in(WorkDispatch::getStatus, "DISPATCHED", "ACCEPTED"))
+                        .stream()
+                        .collect(Collectors.toMap(WorkDispatch::getFarmWorkId,
+                                dispatch -> dispatch, (a, b) -> a));
+
         // 3. 批量查询详情数据
         Set<Long> cropIds = cropMap.values().stream()
                 .flatMap(List::stream)
@@ -481,7 +514,7 @@ public class FarmWorkServiceImpl implements FarmWorkService {
         // 4. 构建VO对象
         return farmWorks.stream()
                 .map(farmWork -> buildFarmWorkVO(farmWork, cropMap, workTypeMap, landPlotMap,
-                        cropDetailsMap, landPlotDetailsMap))
+                        cropDetailsMap, landPlotDetailsMap, openDispatchMap))
                 .collect(Collectors.toList());
     }
 
@@ -511,10 +544,24 @@ public class FarmWorkServiceImpl implements FarmWorkService {
                                        Map<String, List<FarmWorkType>> workTypeMap,
                                        Map<String, List<FarmWorkLandPlot>> landPlotMap,
                                        Map<Long, Crop> cropDetailsMap,
-                                       Map<Long, LandPlot> landPlotDetailsMap) {
+                                       Map<Long, LandPlot> landPlotDetailsMap,
+                                       Map<String, WorkDispatch> openDispatchMap) {
         FarmWorkVO vo = new FarmWorkVO();
         BeanUtils.copyProperties(farmWork, vo);
-        vo.setCreateBy(userService.selectUserById(Long.parseLong(farmWork.getCreateBy())).getUserName());
+        // 进行中的派单：列表据此显示「待接单/进行中」并隐藏「派单」入口
+        WorkDispatch openDispatch = openDispatchMap.get(farmWork.getId());
+        if (openDispatch != null) {
+            vo.setDispatchStatus(openDispatch.getStatus());
+            vo.setDispatchId(openDispatch.getId());
+            vo.setDispatchAssigneeNick(openDispatch.getAssigneeNick());
+        }
+        // 发布方：账号（手机号）兼容旧前端 + 昵称（App 展示「发布方」用，避免显示成接单人）
+        com.agri.cms.common.core.domain.entity.SysUser creator =
+                userService.selectUserById(Long.parseLong(farmWork.getCreateBy()));
+        if (creator != null) {
+            vo.setCreateBy(creator.getUserName());
+            vo.setCreateByName(creator.getNickName());
+        }
         if (ObjectUtil.isNotEmpty(farmWork.getUpdateBy())){
             String updateBy = userService.selectUserById(Long.parseLong(farmWork.getUpdateBy())).getUserName();
             vo.setUpdateBy(updateBy);

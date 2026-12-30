@@ -17,8 +17,9 @@ import { WORK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDuration, formatMoney, formatTime } from '@/utils/format'
 import { confirmAction, errorMessage, hideLoading, showLoading, toast } from '@/utils/ui'
 import SfDialog from '@/components/SfDialog.vue'
-import { go, goAgent, goBack } from '@/utils/nav'
-import { liveReporter, startLiveReporting, stopLiveReporting } from '@/utils/liveTracker'
+import { go, goAgent, goBack, openNavigation as openMapNavigation } from '@/utils/nav'
+import { liveReporter } from '@/utils/liveTracker'
+import { ensureLiveReporting, stopLiveSession } from '@/utils/liveSession'
 
 const app = useAppStore()
 const store = useWorkStore()
@@ -28,6 +29,7 @@ const nowTs = ref(Date.now())
 const showTrack = ref(true)
 const loading = ref(false)
 const ending = ref(false)
+const pausing = ref(false)
 const result = ref<WorkOrder | null>(null)
 const pageVisible = ref(false)
 const liveTrack = ref<LiveWorkTrack | null>(null)
@@ -37,9 +39,11 @@ let timer: ReturnType<typeof setInterval> | null = null
 
 const order = computed(() => store.current)
 const paused = computed(() => !!order.value && order.value.status === 2)
+/** 作业中但已暂停：作业单保留、计时冻结、停止上报，可继续作业 */
+const isPaused = computed(() => !!order.value && order.value.status === 1 && order.value.paused === true)
 const liveOrderId = computed(() => {
   const current = order.value
-  return pageVisible.value && !app.mockEnabled && !ending.value &&
+  return pageVisible.value && !app.mockEnabled && !ending.value && !isPaused.value &&
     current?.status === 1 && current.trajectoryInfoId.startsWith('WO-')
     ? current.trajectoryInfoId
     : null
@@ -53,15 +57,16 @@ const liveArea = computed<number | null>(() => {
   return area && area > 0 ? area : null
 })
 const receptionStatus = computed(() => {
+  if (isPaused.value) return '已暂停'
   // 真实模式：手机端自己就是定位源，状态看上报结果而不是「等终端」
   if (!app.mockEnabled) {
     if (liveReporter.lastError) return liveReporter.lastError
     if (liveReporter.running && !liveReporter.acceptedPoints) return '定位上报中'
     if (liveReporter.acceptedPoints || pointCount.value) {
       const pushed = Math.max(liveReporter.acceptedPoints, pointCount.value)
-      return liveReporter.pendingPoints
-        ? `已推 ${pushed} 点 · ${liveReporter.pendingPoints} 点待传`
-        : `已推 ${pushed} 点`
+      // 顶部指标只显示已推点数；「待传」在下方「轨迹接收」行展示，
+      // 避免待传文案变长把指标挤成两行、让页面每上报一个点就上下抖动
+      return `已推 ${pushed} 点`
     }
   }
   if (liveError.value) return '轨迹刷新失败'
@@ -71,6 +76,7 @@ const receptionStatus = computed(() => {
 
 // 定位状态：只写来源口径，不再混上报点数
 function gpsStatusText(): string {
+  if (isPaused.value) return '作业已暂停'
   if (getLiveSource() === 'route') return '按地块作业路径'
   return app.gpsLabel
 }
@@ -88,8 +94,8 @@ async function fillTaskPrice() {
     const tasks = await fetchTaskList()
     const plotId = order.value.plotId
     const hit =
-      tasks.find((t) => t.plot?.plotId === plotId && t.workTypeName === order.value!.workTypeName) ||
-      tasks.find((t) => t.plot?.plotId === plotId)
+      tasks.find((t) => String(t.plot?.plotId) === String(plotId) && t.workTypeName === order.value!.workTypeName) ||
+      tasks.find((t) => String(t.plot?.plotId) === String(plotId))
     taskPrice.value = hit?.unitPrice || 0
   } catch {
     // 价格只是展示，取不到保持 —
@@ -98,15 +104,22 @@ async function fillTaskPrice() {
 
 const currentPlot = computed<Plot | null>(() => {
   if (!order.value) return null
-  return plots.value.find((p) => p.plotId === order.value!.plotId) || null
+  return plots.value.find((p) => String(p.plotId) === String(order.value!.plotId)) || null
 })
 
 const elapsedSeconds = computed(() => {
   if (!order.value) return 0
+  const startMs = parseTime(order.value.startTime)
+  const pausedMs = (order.value.pausedSeconds || 0) * 1000
   if (order.value.status === 1) {
-    return Math.max(0, (nowTs.value - parseTime(order.value.startTime)) / 1000)
+    // 暂停中：计时冻结在暂停开始时刻；已暂停时长不计入本次作业
+    if (order.value.paused) {
+      const pauseAt = order.value.pausedAt ? parseTime(order.value.pausedAt) : nowTs.value
+      return Math.max(0, (pauseAt - startMs - pausedMs) / 1000)
+    }
+    return Math.max(0, (nowTs.value - startMs - pausedMs) / 1000)
   }
-  return Math.max(0, (parseTime(order.value.endTime || '') - parseTime(order.value.startTime)) / 1000)
+  return Math.max(0, (parseTime(order.value.endTime || '') - startMs - pausedMs) / 1000)
 })
 
 const executedPoints = computed<TrackPoint[]>(() => {
@@ -118,6 +131,7 @@ const executedPoints = computed<TrackPoint[]>(() => {
 
 onShow(() => {
   pageVisible.value = true
+  void ensureLiveReporting()
   void load()
 })
 
@@ -127,37 +141,52 @@ onHide(() => {
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
-  stopLiveReporting()
+  // 这里不再 stopLiveReporting()：上报已提升到全局（liveSession），
+  // 离开页面 / 返回首页时轨迹要接着传，只有结束作业、退出登录才停。
 })
 
 watch(liveOrderId, async (id, _, onCleanup) => {
   liveTrack.value = null
   liveError.value = ''
   if (!id) {
-    stopLiveReporting()
+    // 作业已结束或未开工：这里不负责停上报，由 liveSession 判断（页面隐藏不该停）。
     return
   }
   // 无终端模式下需要地块边界生成作业路径，先确保地块已加载（列表首页可能没有这一条）
   if (!currentPlot.value && order.value) {
     if (!plots.value.length) plots.value = await fetchPlots().catch(() => [])
-    if (!plots.value.some((p) => p.plotId === order.value!.plotId)) {
+    if (!plots.value.some((p) => String(p.plotId) === String(order.value!.plotId))) {
       const hit = await fetchPlotById(order.value.plotId).catch(() => null)
       if (hit) plots.value.push(hit)
     }
   }
-  // 作业中：手机端开始按 5 秒间隔推定位点，平台监控页据此显示在线状态
-  // 带上地块边界与幅宽，供"路线"来源生成贴地作业路径（设备定位来源忽略这两个参数）
-  startLiveReporting(id, {
-    boundary: currentPlot.value?.boundary,
-    widthMetres: order.value?.width
-  })
+  // 全局兜底：确保上报器在跑（幂等；地块边界由 liveSession 自己查询）
+  await ensureLiveReporting()
   void refreshLiveTrack(id)
-  const interval = setInterval(() => void refreshLiveTrack(id), 3000)
+  const interval = setInterval(() => {
+    // 页面在栈里持续兜底：上报器意外停止时自动拉起（健康状态下 ensure 会立即返回，不发请求）
+    void ensureLiveReporting()
+    void refreshLiveTrack(id)
+  }, 3000)
   onCleanup(() => {
     clearInterval(interval)
-    stopLiveReporting()
+    // 页面销毁不停上报
   })
 })
+
+/** 实时轨迹内容没变时不要替换对象，避免每 3 秒无意义地重绘地图/页面 */
+function isSameLiveTrack(prev: LiveWorkTrack | null, next: LiveWorkTrack): boolean {
+  if (!prev) return false
+  if (prev.truncated !== next.truncated) return false
+  if ((prev.areaMu ?? 0) !== (next.areaMu ?? 0)) return false
+  const a = prev.points || []
+  const b = next.points || []
+  if (a.length !== b.length) return false
+  if (!a.length) return true
+  const al = a[a.length - 1]
+  const bl = b[b.length - 1]
+  return al.longitude === bl.longitude && al.latitude === bl.latitude && al.timestamp === bl.timestamp
+}
 
 async function refreshLiveTrack(id: string) {
   if (fetchingTrackFor || liveOrderId.value !== id) return
@@ -165,7 +194,7 @@ async function refreshLiveTrack(id: string) {
   try {
     const track = await fetchLiveWorkTrack(id)
     if (liveOrderId.value !== id) return
-    liveTrack.value = track
+    if (!isSameLiveTrack(liveTrack.value, track)) liveTrack.value = track
     liveError.value = ''
   } catch (error) {
     if (liveOrderId.value === id) liveError.value = errorMessage(error, '轨迹刷新失败')
@@ -185,7 +214,7 @@ async function load() {
     if (!plots.value.length) plots.value = await fetchPlots()
     await store.refresh()
     // 当前作业的地块可能不在列表首页（前 50 条），按 ID 单独补拉
-    if (order.value && !plots.value.some((p) => p.plotId === order.value!.plotId)) {
+    if (order.value && !plots.value.some((p) => String(p.plotId) === String(order.value!.plotId))) {
       const hit = await fetchPlotById(order.value.plotId).catch(() => null)
       if (hit) plots.value.push(hit)
     }
@@ -223,12 +252,11 @@ function openDetail() {
 function navigateToPlot() {
   const plot = currentPlot.value
   if (!plot) return
-  uni.openLocation({
+  openMapNavigation({
     latitude: plot.center.latitude,
     longitude: plot.center.longitude,
     name: plot.plotName,
-    address: plot.address,
-    fail: () => toast('当前环境不支持地图导航')
+    address: plot.address
   })
 }
 
@@ -250,6 +278,49 @@ async function syncTrajectory() {
   }
 }
 
+/** 暂停作业：作业单保留（不结束、不核算），停止计时与实时上报，之后可继续累加同一张单 */
+async function pauseWork() {
+  if (!order.value || order.value.status !== 1 || isPaused.value || pausing.value || ending.value) return
+  const ok = await confirmAction({
+    title: '确认暂停本次作业？',
+    content: `地块：${order.value.plotName}\n已作业：${formatDuration(elapsedSeconds.value)}\n已上报轨迹点：${pointCount.value} 个\n\n暂停后不再上报轨迹点，作业单保留，可随时继续作业；暂停期间不计入作业时长。`,
+    confirmText: '暂停作业'
+  })
+  if (!ok) return
+  pausing.value = true
+  showLoading('暂停中')
+  try {
+    await store.pause(order.value.trajectoryInfoId)
+    // 暂停后停止实时上报（作业单仍保留，继续作业时会从断点续跑）
+    stopLiveSession()
+    hideLoading()
+    toast('已暂停，可稍后继续作业')
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '暂停失败'))
+  } finally {
+    pausing.value = false
+  }
+}
+
+/** 继续作业：扣减暂停时长后恢复计时与实时上报，继续累加同一张作业单 */
+async function resumeWork() {
+  if (!order.value || !isPaused.value || pausing.value || ending.value) return
+  pausing.value = true
+  showLoading('继续作业中')
+  try {
+    await store.resume(order.value.trajectoryInfoId)
+    await ensureLiveReporting()
+    hideLoading()
+    toast('已继续作业')
+  } catch (e) {
+    hideLoading()
+    toast(errorMessage(e, '继续作业失败'))
+  } finally {
+    pausing.value = false
+  }
+}
+
 async function endWork() {
   if (!order.value || order.value.status !== 1) return
   const ok = await confirmAction({
@@ -263,6 +334,8 @@ async function endWork() {
   showLoading('提交中')
   try {
     const finished = await store.finish(order.value.trajectoryInfoId)
+    // 作业结束：停止全局轨迹上报（只有这里 / 退出登录才停）
+    stopLiveSession()
     if (!app.mockEnabled) {
       hideLoading()
       result.value = finished
@@ -343,12 +416,12 @@ function openResultDetail() {
     <template v-else>
       <view class="work-hero" style="margin-top: 28rpx">
         <view class="row-between">
-          <view class="work-flag" :class="{ 'work-flag--warn': paused, 'work-flag--off': !app.online }">
+          <view class="work-flag" :class="{ 'work-flag--warn': paused || isPaused, 'work-flag--off': !app.online }">
             <view
               class="sync-dot"
               style="width: 12rpx; height: 12rpx; box-shadow: none; background: currentColor"
             />
-            <text>{{ paused ? '待核算' : app.online ? '作业中' : '网络离线' }}</text>
+            <text>{{ paused ? '待核算' : isPaused ? '已暂停' : app.online ? '作业中' : '网络离线' }}</text>
           </view>
           <text class="tiny" style="color: rgba(255, 255, 255, 0.55)">
             {{ order.trajectoryInfoId }}
@@ -364,7 +437,7 @@ function openResultDetail() {
 
         <view class="work-timer">
           {{ formatDuration(elapsedSeconds) }}
-          <text>本次作业</text>
+          <text>{{ isPaused ? '已暂停 · 不计时' : '本次作业' }}</text>
         </view>
 
         <view class="work-metrics">
@@ -389,7 +462,7 @@ function openResultDetail() {
         <view class="map-box">
           <PlotMap
             :plot="currentPlot"
-            :trajectory="showTrack ? visibleTrack : []"
+            :trajectory="showTrack && app.mockEnabled ? visibleTrack : []"
             :executed="showTrack ? executedPoints : []"
             :current="!app.mockEnabled && showTrack ? visibleTrack[visibleTrack.length - 1] ?? null : null"
             :width-rpx="686"
@@ -412,7 +485,7 @@ function openResultDetail() {
           </view>
         </view>
         <view class="tiny muted" style="text-align: center; margin-top: 12rpx">
-          {{ app.mockEnabled ? '演示轨迹' : liveError || (paused ? '完工后等待平台核算面积' : '每 3 秒读取终端已上报的轨迹') }}
+          {{ app.mockEnabled ? '演示轨迹' : liveError || (paused ? '完工后等待平台核算面积' : isPaused ? '作业已暂停，继续作业后恢复轨迹上报' : '每 3 秒读取终端已上报的轨迹') }}
         </view>
       </view>
 
@@ -429,13 +502,15 @@ function openResultDetail() {
           </view>
           <view class="info-row">
             <text>{{ app.mockEnabled ? '数据上传' : '轨迹接收' }}</text>
-            <text :style="{ color: liveReporter.pendingPoints || order.pendingPoints ? '#b8730a' : '#16794a' }">
+            <text :style="{ color: isPaused || liveReporter.pendingPoints || order.pendingPoints ? '#b8730a' : '#16794a' }">
               {{
                 app.mockEnabled
                   ? order.pendingPoints
                     ? `${order.pendingPoints} 条待上传`
                     : '已同步'
-                  : `本机已推 ${Math.max(liveReporter.acceptedPoints, pointCount)} 点 · ${liveReporter.pendingPoints} 点待传`
+                  : isPaused
+                    ? `已暂停 · 已推 ${Math.max(liveReporter.acceptedPoints, pointCount)} 点`
+                    : `本机已推 ${Math.max(liveReporter.acceptedPoints, pointCount)} 点 · ${liveReporter.pendingPoints} 点待传`
               }}
             </text>
           </view>
@@ -489,6 +564,16 @@ function openResultDetail() {
           </view>
         </view>
         <view
+          v-if="order.status === 1 && !app.mockEnabled"
+          class="btn btn--block"
+          :class="{ 'btn--primary': isPaused, 'btn--ghost': !isPaused, 'dock-btn--disabled': pausing || ending }"
+          style="margin-bottom: 16rpx"
+          @tap="isPaused ? resumeWork() : pauseWork()"
+        >
+          <SfIcon :name="isPaused ? 'play' : 'pause'" :size="34" :color="isPaused ? '#ffffff' : '#0e3b2e'" />
+          <text>{{ isPaused ? '继续作业' : '暂停作业' }}</text>
+        </view>
+        <view
           class="btn btn--danger btn--block"
           :class="{ 'dock-btn--disabled': order.status !== 1 || ending }"
           @tap="endWork"
@@ -497,7 +582,7 @@ function openResultDetail() {
           <text>结束本次作业</text>
         </view>
         <view class="tiny muted" style="text-align: center; margin-top: 16rpx">
-          结束后由平台核算面积，需二次确认，也可点底部红色按钮
+          暂停不会结束本单，可跨天继续作业；结束后才由平台核算面积
         </view>
       </view>
     </template>
@@ -621,10 +706,21 @@ function openResultDetail() {
   letter-spacing: 0;
 }
 
+.work-metric {
+  min-width: 0;
+}
+
 .work-metric text:first-child {
+  display: block;
+  max-width: 100%;
   font-size: 36rpx;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+  /* 数值/状态文案变化时保持单行，避免指标行高度变化把页面上下拉扯 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
 }
 
 .work-metric text:last-child {

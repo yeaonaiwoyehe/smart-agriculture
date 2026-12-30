@@ -64,14 +64,7 @@ const deadlineLabel = computed(() => `截止 ${formatDate(props.task.deadline)}`
           <SfIcon name="navigation" :size="30" color="#0e3b2e" />
           <text>导航</text>
         </view>
-        <view
-          v-if="task.status === 'pending' && task.claimable !== false"
-          class="btn btn--lime btn--sm"
-          @tap.stop="emit('claim', task)"
-        >
-          接收任务
-        </view>
-        <view v-else class="btn btn--ghost btn--sm" @tap.stop="emit('view', task)">查看</view>
+        <view class="btn btn--ghost btn--sm" @tap.stop="emit('view', task)">查看</view>
       </view>
     </view>
   </view>

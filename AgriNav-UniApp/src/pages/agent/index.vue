@@ -56,7 +56,38 @@ function otherFields(block: AnswerBlock) {
   return (block.fields || []).filter((f) => f.kind === 'other')
 }
 
-const messages = computed(() => store.messages)
+/**
+ * 兼容旧会话：之前工具状态和回答是两条助手消息，显示时把它们合并成一条。
+ * 只合并「纯工具消息 + 紧随的回答消息」，带确认卡的消息保持原样以免影响幅宽编辑。
+ */
+function mergeLegacyToolMessages(list: AgentMessage[]): AgentMessage[] {
+  const out: AgentMessage[] = []
+  for (let i = 0; i < list.length; i += 1) {
+    const cur = list[i]
+    const next = list[i + 1]
+    if (
+      cur.role === 'agent' &&
+      cur.toolCall &&
+      !cur.text &&
+      !cur.card &&
+      !cur.pick &&
+      !cur.pendingConfirm &&
+      next &&
+      next.role === 'agent' &&
+      next.text &&
+      !next.toolCall &&
+      !next.pendingConfirm
+    ) {
+      out.push({ ...next, toolCall: cur.toolCall })
+      i += 1
+      continue
+    }
+    out.push(cur)
+  }
+  return out
+}
+
+const messages = computed(() => mergeLegacyToolMessages(store.messages))
 const empty = computed(() => messages.value.length === 0 && !store.thinking)
 
 onShow(() => {
@@ -488,32 +519,26 @@ function toolStatusColor(status: string) {
             <SfIcon v-else name="spark" :size="32" color="#c8f45a" />
           </view>
           <view class="msg-col">
-            <view v-if="msg.toolCall" class="tool-card">
-              <view class="tool-card-head">
-                <view class="tool-icon">
-                  <SfIcon :name="toolIcon(msg.toolCall.name)" :size="28" color="#14513d" />
-                </view>
-                <text class="tool-name">{{ msg.toolCall.label }}</text>
-                <view v-if="msg.toolCall.status === 'running'" class="spinner" />
-                <view v-else class="tool-state">
-                  <SfIcon
-                    :name="msg.toolCall.status === 'failed' ? 'close' : 'check'"
-                    :size="26"
-                    :color="toolStatusColor(msg.toolCall.status)"
-                  />
-                  <text :style="{ color: toolStatusColor(msg.toolCall.status) }">
-                    {{ toolStatusText(msg.toolCall.status) }}
-                  </text>
-                </view>
-              </view>
-              <view class="tool-result">
-                <text class="tool-code">{{ msg.toolCall.name }}</text>
-              </view>
-            </view>
-
-            <view v-if="msg.text" class="bubble">
+            <view v-if="msg.text || (msg.role === 'agent' && msg.toolCall)" class="bubble">
               <text v-if="msg.role === 'user'">{{ msg.text }}</text>
               <template v-else>
+                <view v-if="msg.toolCall" class="bubble-tool">
+                  <view class="bubble-tool-icon">
+                    <SfIcon :name="toolIcon(msg.toolCall.name)" :size="22" color="#14513d" />
+                  </view>
+                  <text class="bubble-tool-label">{{ msg.toolCall.label }}</text>
+                  <view v-if="msg.toolCall.status === 'running'" class="spinner" />
+                  <view v-else class="tool-state">
+                    <SfIcon
+                      :name="msg.toolCall.status === 'failed' ? 'close' : 'check'"
+                      :size="22"
+                      :color="toolStatusColor(msg.toolCall.status)"
+                    />
+                    <text :style="{ color: toolStatusColor(msg.toolCall.status) }">
+                      {{ toolStatusText(msg.toolCall.status) }}
+                    </text>
+                  </view>
+                </view>
                 <template v-for="(b, bi) in answerBlocks(msg.text)" :key="bi">
                   <mp-html v-if="b.kind === 'html'" class="bubble-md" :content="b.html" />
                   <view v-else class="task-card" @tap="openTaskDetail(b.taskId)">
@@ -880,6 +905,37 @@ function toolStatusColor(status: string) {
   line-height: 1.75;
   color: var(--ink);
   word-break: break-word;
+}
+
+/* 工具状态并入回答气泡顶部：只显示中文工具名与状态，不展示 query_xxx 这类代码标识 */
+.bubble-tool {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-bottom: 14rpx;
+  padding-bottom: 14rpx;
+  border-bottom: 2rpx dashed var(--line);
+}
+
+.bubble-tool-icon {
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 12rpx;
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.bubble-tool-label {
+  font-size: 23rpx;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.bubble-tool .tool-state {
+  margin-left: auto;
 }
 
 .task-card {

@@ -83,21 +83,19 @@ export const useAgentStore = defineStore('agent', {
         if (reply.conversationId) {
           this.session!.remoteId = reply.conversationId
         }
-        if (reply.tool) {
-          this.push({
-            role: 'agent',
-            text: '',
-            toolCall: {
-              name: reply.tool.name,
-              label: reply.tool.label,
-              params: reply.tool.params,
-              status: 'success'
-            }
-          })
-        }
+        // 工具状态不再单独发一条消息：和回答合在同一条助手消息里，
+        // 前端只在气泡顶部显示一行中文工具名与状态，不展示英文工具标识
         this.push({
           role: 'agent',
           text: reply.text,
+          toolCall: reply.tool
+            ? {
+                name: reply.tool.name,
+                label: reply.tool.label,
+                params: reply.tool.params,
+                status: 'success'
+              }
+            : undefined,
           card: reply.card,
           pick: reply.pick,
           pendingConfirm: reply.confirm

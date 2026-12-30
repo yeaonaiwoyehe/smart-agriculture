@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class ReportServiceImpl implements ReportService {
@@ -35,6 +36,11 @@ public class ReportServiceImpl implements ReportService {
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private static final int MAX_ARCHIVES = 200;
     private static final int MAX_ARCHIVED_POINTS = 250_000;
+    /** 确认类异常：系统/人工剔除、定位跳点、严重超速；其余规则只作为疑似提示，不计入异常率。 */
+    private static final Set<String> HARD_ANOMALY_TYPES =
+            Set.of("系统剔除片段", "人工标记点", "人工剔除点", "定位跳点", "严重超速");
+    /** 农机田间作业不可能持续超过 60 km/h；超过该速度视为严重超速（确认类），20~60 仅作疑似提示。 */
+    private static final double SEVERE_OVERSPEED_KMH = 60.0;
 
     private final ReportMapper reportMapper;
     private final LandPlotGroupingMapper plotGrouping;
@@ -121,8 +127,18 @@ public class ReportServiceImpl implements ReportService {
         List<Assessment> inPeriod = all;
         Counts anomaly = counts(inPeriod);
         report.setAnomalyChecked(anomaly.checked());
-        if (anomaly.checked() < taskCount) {
-            report.getWarnings().add("部分作业缺少可用归档轨迹或超出本次在线分析上限，异常率按已判定的作业计算。");
+        report.setAnomalyAbnormal(anomaly.abnormal());
+        report.setAnomalySuspected(anomaly.suspected());
+        if (taskCount > 0) {
+            int unchecked = taskCount - anomaly.checked();
+            StringBuilder note = new StringBuilder("异常率按确认类异常单 ÷ 已判定作业单计算：已判定 ")
+                    .append(anomaly.checked()).append(" 张（确认类异常 ").append(anomaly.abnormal())
+                    .append(" 张；疑似类提示 ").append(anomaly.suspected()).append(" 张，仅作复核提示、不计入异常率）");
+            if (unchecked > 0) {
+                note.append("；另有 ").append(unchecked).append(" 张缺少可用归档轨迹或超出在线分析上限，未参与判定");
+            }
+            note.append("。");
+            report.getWarnings().add(note.toString());
         }
 
         ReportVO.Kpi kpi = new ReportVO.Kpi();
@@ -176,7 +192,9 @@ public class ReportServiceImpl implements ReportService {
                             case GAP -> "疑似漏采";
                             case ARCHIVE_GAP -> "归档断点";
                             case STOP -> "停留";
-                            case OVERSPEED -> "推断超速";
+                            // 超过 60 km/h 明显超出农机田间作业可能速度，归为确认类；20~60 仅作疑似提示
+                            case OVERSPEED -> event.inferredSpeedKmh() != null
+                                    && event.inferredSpeedKmh() > SEVERE_OVERSPEED_KMH ? "严重超速" : "推断超速";
                             case GPS_SPIKE -> "定位跳点";
                             case TRANSFER_CANDIDATE -> "疑似转场";
                         }, 1);
@@ -185,8 +203,9 @@ public class ReportServiceImpl implements ReportService {
                     // 损坏、超长或已失去访问权限的单条归档不能作为无异常的证据。
                 }
             }
+            boolean hard = types.keySet().stream().anyMatch(HARD_ANOMALY_TYPES::contains);
             result.add(new Assessment(LocalDate.parse(text(row, "day")), text(row, "district"),
-                    text(row, "operator_key"), analyzed || !types.isEmpty(), types));
+                    text(row, "operator_key"), analyzed || !types.isEmpty(), hard, types));
         }
         return result;
     }
@@ -311,17 +330,18 @@ public class ReportServiceImpl implements ReportService {
     }
 
     private record Assessment(LocalDate day, String district, String operator, boolean checked,
-                              Map<String, Integer> types) {
+                              boolean hard, Map<String, Integer> types) {
         Counts counts() {
-            return new Counts(checked ? 1 : 0, types.isEmpty() ? 0 : 1);
+            boolean suspected = checked && !hard && !types.isEmpty();
+            return new Counts(checked ? 1 : 0, hard ? 1 : 0, suspected ? 1 : 0);
         }
     }
 
-    private record Counts(int checked, int abnormal) {
-        static final Counts ZERO = new Counts(0, 0);
+    private record Counts(int checked, int abnormal, int suspected) {
+        static final Counts ZERO = new Counts(0, 0, 0);
 
         Counts plus(Counts other) {
-            return new Counts(checked + other.checked, abnormal + other.abnormal);
+            return new Counts(checked + other.checked, abnormal + other.abnormal, suspected + other.suspected);
         }
     }
 

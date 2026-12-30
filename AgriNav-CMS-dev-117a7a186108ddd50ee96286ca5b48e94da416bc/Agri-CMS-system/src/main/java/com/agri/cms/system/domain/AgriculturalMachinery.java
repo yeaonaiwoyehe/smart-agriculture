@@ -61,6 +61,18 @@ public class AgriculturalMachinery {
      * 适用作业类型（work 表 ID，逗号分隔，如 "4001,4002"）：派单时按任务作业类型筛选可用农机
      */
     private String workTypeIds;
+    /**
+     * 所属片区（sys_dept.dept_id）：一个片区的机手只能使用同一片区的农机
+     */
+    private Long deptId;
+
+    public Long getDeptId() {
+        return deptId;
+    }
+
+    public void setDeptId(Long deptId) {
+        this.deptId = deptId;
+    }
 
     public String getWorkTypeIds() {
         return workTypeIds;

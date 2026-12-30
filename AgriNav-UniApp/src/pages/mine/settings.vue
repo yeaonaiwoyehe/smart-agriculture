@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import SfIcon from '@/components/SfIcon.vue'
 import { getLiveSource, setLiveSource, setMockEnabled } from '@/config'
+import { ensureLiveReporting, stopLiveSession } from '@/utils/liveSession'
 import { getApiBaseUrl } from '@/api/request'
 import { resetDb } from '@/mock/db'
 import { useAppStore } from '@/stores/app'
@@ -43,6 +44,9 @@ async function toggleLiveSource(e: any) {
   }
   setLiveSource(next ? 'route' : 'gps')
   liveSource.value = next ? 'route' : 'gps'
+  // 来源变了：停掉当前上报器，按新来源重新规划（否则要退出作业页才生效）
+  stopLiveSession()
+  void ensureLiveReporting()
   switchingSource.value = false
   toast(next ? '已开启，作业中按地块路径上报' : '已改回设备定位')
 }
@@ -169,6 +173,9 @@ async function checkGps() {
           </view>
           <switch :key="liveSourceLabel" :checked="liveSourceOn" :disabled="switchingSource" color="#14513d" @change="toggleLiveSource" />
         </view>
+        <text class="tiny muted" style="display: block; padding: 6rpx 30rpx 0; line-height: 1.6">
+          提示：真机后台继续上报需在系统设置中把定位权限设为「始终允许」，并允许应用后台运行；若被系统回收后台权限，请保持 App 在前台作业。
+        </text>
       </view>
     </view>
 

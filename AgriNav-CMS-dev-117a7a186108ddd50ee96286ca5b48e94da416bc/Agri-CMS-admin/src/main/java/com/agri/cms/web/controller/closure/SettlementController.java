@@ -31,6 +31,13 @@ public class SettlementController extends BaseController {
         this.settlementService = settlementService;
     }
 
+    @Operation(summary = "查询机手下拉选项（全部机手，不按片区过滤）")
+    @GetMapping("/operators")
+    @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance')")
+    public AjaxResult operators() {
+        return success(settlementService.listOperatorOptions());
+    }
+
     @Operation(summary = "查询结算单列表")
     @GetMapping("/list")
     @PreAuthorize("@ss.hasAnyRoles('admin,company_admin,team_leader,finance,operator')")
@@ -65,6 +72,17 @@ public class SettlementController extends BaseController {
         return success(settlement);
     }
 
+    @Operation(summary = "生成补差结算单（按当前有效面积与已结算差额）")
+    @PostMapping("/supplement")
+    @PreAuthorize("@ss.hasAnyRoles('admin,finance')")
+    public AjaxResult supplement(@RequestParam Short periodType,
+                                 @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
+                                 @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodEnd,
+                                 @RequestParam String phoneNumber) {
+        Settlement settlement = settlementService.generateSupplement(periodType, periodStart, periodEnd,
+                phoneNumber, getUsername());
+        return success(settlement);
+    }
     @Operation(summary = "更新结算单状态")
     @PutMapping("/status")
     @PreAuthorize("@ss.hasAnyRoles('admin,finance')")

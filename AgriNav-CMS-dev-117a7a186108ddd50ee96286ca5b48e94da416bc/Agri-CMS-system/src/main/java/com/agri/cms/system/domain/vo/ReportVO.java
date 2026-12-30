@@ -26,6 +26,10 @@ public class ReportVO {
     private boolean hasData;
     private int trajectoryCount;
     private int anomalyChecked;
+    /** 确认类异常作业单数（系统/人工剔除、定位跳点、严重超速），计入异常率 */
+    private int anomalyAbnormal;
+    /** 疑似类作业单数（仅命中推断超速/疑似转场/归档断点等提示规则），不计入异常率 */
+    private int anomalySuspected;
     private final List<String> warnings = new ArrayList<>();
 
     private Kpi kpi = new Kpi();
@@ -90,6 +94,22 @@ public class ReportVO {
 
     public void setAnomalyChecked(int anomalyChecked) {
         this.anomalyChecked = anomalyChecked;
+    }
+
+    public int getAnomalyAbnormal() {
+        return anomalyAbnormal;
+    }
+
+    public void setAnomalyAbnormal(int anomalyAbnormal) {
+        this.anomalyAbnormal = anomalyAbnormal;
+    }
+
+    public int getAnomalySuspected() {
+        return anomalySuspected;
+    }
+
+    public void setAnomalySuspected(int anomalySuspected) {
+        this.anomalySuspected = anomalySuspected;
     }
 
     public List<String> getWarnings() {

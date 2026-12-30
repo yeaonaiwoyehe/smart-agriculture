@@ -3,6 +3,10 @@ package com.agri.cms.ai.routing;
 import com.agri.cms.ai.agent.TaskCard;
 import com.agri.cms.ai.agent.TaskQueryResult;
 import com.agri.cms.ai.agent.TaskQueryService;
+import com.agri.cms.ai.agent.UnfinishedWorksService;
+import com.agri.cms.ai.agent.AiFarmWorkCreateService;
+import com.agri.cms.ai.agent.DispatchSuggestionResult;
+import com.agri.cms.ai.agent.DispatchSuggestionService;
 import com.agri.cms.ai.agent.WorkOrderService;
 import com.agri.cms.ai.client.LlmClient;
 import com.agri.cms.ai.conversation.AgentConversation;
@@ -29,10 +33,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -58,6 +65,12 @@ public class QuestionRoutingService {
     private final ConversationService conversationService;
     private final TaskQueryService taskQueryService;
     private final WorkOrderService workOrderService;
+    private final UnfinishedWorksService unfinishedWorksService;
+    private final AiFarmWorkCreateService aiFarmWorkCreateService;
+    private final DispatchSuggestionService dispatchSuggestionService;
+    /** 按用户限制 AI 调用频率（默认 30 次/分钟），防止脚本刷模型额度；单机内存窗口即可满足当前部署 */
+    private static final int AI_RATE_LIMIT_PER_MINUTE = 30;
+    private final Map<Long, Deque<Long>> aiRateWindows = new ConcurrentHashMap<>();
     private final AiScopeGuard scopeGuard;
     private final ScopeClassifier scopeClassifier;
     private final PromptTemplateManager promptTemplateManager;
@@ -69,6 +82,9 @@ public class QuestionRoutingService {
                                   ConversationService conversationService,
                                   TaskQueryService taskQueryService,
                                   WorkOrderService workOrderService,
+                                  UnfinishedWorksService unfinishedWorksService,
+                                  AiFarmWorkCreateService aiFarmWorkCreateService,
+                                  DispatchSuggestionService dispatchSuggestionService,
                                   AiScopeGuard scopeGuard,
                                   ScopeClassifier scopeClassifier,
                                   PromptTemplateManager promptTemplateManager) {
@@ -79,6 +95,9 @@ public class QuestionRoutingService {
         this.conversationService = conversationService;
         this.taskQueryService = taskQueryService;
         this.workOrderService = workOrderService;
+        this.unfinishedWorksService = unfinishedWorksService;
+        this.aiFarmWorkCreateService = aiFarmWorkCreateService;
+        this.dispatchSuggestionService = dispatchSuggestionService;
         this.scopeGuard = scopeGuard;
         this.scopeClassifier = scopeClassifier;
         this.promptTemplateManager = promptTemplateManager;
@@ -123,6 +142,15 @@ public class QuestionRoutingService {
         if (message == null || message.isBlank()) {
             return RoutedAnswer.unknown("请输入你的问题。");
         }
+        try {
+            Long rateUser = SecurityUtils.getUserId();
+            if (rateUser != null && !allowAiRequest(rateUser)) {
+                return RoutedAnswer.businessReply("请求过于频繁，请稍后再试（每分钟最多 "
+                        + AI_RATE_LIMIT_PER_MINUTE + " 次提问）。");
+            }
+        } catch (Exception ignored) {
+            // 无登录上下文（例如内部调用）不在这里拦截
+        }
 
         // 1. 续接或新建会话，先留存用户提问
         AgentConversation conversation =
@@ -133,7 +161,7 @@ public class QuestionRoutingService {
         conversationService.saveUserMessage(conversation.getId(), message);
 
         // 2. 意图识别 + 路由分发，得到带来源标注的回答
-        RoutedAnswer answer = doRoute(message, side, history, agentCode);
+        RoutedAnswer answer = doRoute(message, side, history, agentCode, conversation.getId());
 
         // 3. 留存助手回答并刷新会话计数，最后把会话 ID 与耗时回传给前端
         long costMs = System.currentTimeMillis() - start;
@@ -142,11 +170,27 @@ public class QuestionRoutingService {
         return answer.withConversation(conversation.getId(), costMs);
     }
 
+    /** 滑动窗口限流：每个用户 60 秒内最多 30 次 AI 请求。 */
+    private boolean allowAiRequest(Long userId) {
+        long now = System.currentTimeMillis();
+        Deque<Long> window = aiRateWindows.computeIfAbsent(userId, k -> new ArrayDeque<>());
+        synchronized (window) {
+            while (!window.isEmpty() && now - window.peekFirst() > 60_000L) {
+                window.pollFirst();
+            }
+            if (window.size() >= AI_RATE_LIMIT_PER_MINUTE) {
+                return false;
+            }
+            window.addLast(now);
+            return true;
+        }
+    }
+
     /**
      * 意图识别并按路由类型分发到对应链路。
      */
     private RoutedAnswer doRoute(String message, String side, List<AgentConversationMessage> history,
-                                 String agentCode) {
+                                 String agentCode, Long conversationId) {
         // 记录当前端：工具层据此剔除不适用于该端的工具
         // （App 端只能查本人，不存在 query_operator_tasks，无法查他人数据）
         AiSideContext.set(side);
@@ -162,6 +206,45 @@ public class QuestionRoutingService {
                 return RoutedAnswer.refused(hardRefusal);
             }
 
+            // 管理端创建农活进行中：当前消息是上一个追问的回答（或确认/取消）
+            if (conversationId != null && aiFarmWorkCreateService.hasPending(conversationId)) {
+                String text = aiFarmWorkCreateService.answer(
+                        conversationId, message, SecurityUtils.getUsername(), SecurityUtils.getUserId());
+                return RoutedAnswer.fromTool(
+                        ToolConversation.reply(text).withTool("create_farm_work", "{}"));
+            }
+
+            // 管理端明确要求创建农活：开始逐项追问（不设默认参数，确认后才创建）
+            RoutedAnswer createFarmWork = answerCreateFarmWork(message, conversationId);
+            if (createFarmWork != null) {
+                return createFarmWork;
+            }
+
+            // 管理端问“机手列表/有哪些机手/可派机手”：直接返回真实机手候选与派单建议
+            RoutedAnswer operatorList = answerOperatorList(message);
+            if (operatorList != null) {
+                return operatorList;
+            }
+
+            // 管理端问“怎么派单/派单流程”：直接给出平台操作路径，避免查不到接口
+            RoutedAnswer dispatchGuide = answerDispatchHowTo(message);
+            if (dispatchGuide != null) {
+                return dispatchGuide;
+            }
+
+            // 管理端的数据/操作指令（查/增/删/改各类业务记录）先交给模型带工具处理，
+            // 避免像「公告」「用户」这类后台数据被农业范围判定直接拒绝
+            if (AiSideContext.ADMIN.equals(AiSideContext.get()) && looksLikeDataCommand(message)) {
+                try {
+                    ToolConversation conv = toolCallingService.handle(agentPrompt, message, history);
+                    if (conv != null && ((conv.reply() != null && !conv.reply().isBlank())
+                            || "NEED_CONFIRM".equals(conv.status()) || "NEED_PARAMS".equals(conv.status()))) {
+                        return RoutedAnswer.fromTool(conv);
+                    }
+                } catch (Exception e) {
+                    log.warn("管理端数据指令工具调用失败：{}", e.getMessage());
+                }
+            }
             // 1. 服务范围判定放在意图识别之前：越界问题不再消耗意图识别与路由的模型调用
             if (!isInServiceScope(message, history)) {
                 return RoutedAnswer.refused(scopeGuard.outOfScopeReply(message));
@@ -179,11 +262,47 @@ public class QuestionRoutingService {
                 case BUSINESS_DATA -> handleBusinessData(intent, message, history, agentPrompt);
                 case KNOWLEDGE ->
                         RoutedAnswer.knowledge(knowledgeQaService.answer(message));
-                case CHITCHAT ->
-                        RoutedAnswer.chitchat(llmClient.chat(
-                                agentPrompt != null ? agentPrompt : CHITCHAT_SYSTEM_PROMPT, message, 0.3));
-                case UNKNOWN ->
-                        RoutedAnswer.unknown("抱歉，我暂时无法理解这个问题，你可以换个说法，或联系人工客服。");
+                case CHITCHAT -> {
+                    RoutedAnswer followUp = answerContextualFollowUp(message, history, agentPrompt);
+                    if (followUp != null) {
+                        yield followUp;
+                    }
+                    // 管理端操作类指令（改/删/新增某条记录等）若被误判为闲聊，也要给模型工具再试一次
+                    if (AiSideContext.ADMIN.equals(AiSideContext.get()) && looksLikeDataCommand(message)) {
+                        try {
+                            ToolConversation conv = toolCallingService.handle(agentPrompt, message, history);
+                            if (conv != null && ((conv.reply() != null && !conv.reply().isBlank())
+                                    || "NEED_CONFIRM".equals(conv.status()) || "NEED_PARAMS".equals(conv.status()))) {
+                                yield RoutedAnswer.fromTool(conv);
+                            }
+                        } catch (Exception e) {
+                            log.warn("管理端 CRUD 指令工具调用失败：{}", e.getMessage());
+                        }
+                    }
+                    yield RoutedAnswer.chitchat(llmClient.chat(
+                            agentPrompt != null ? agentPrompt : CHITCHAT_SYSTEM_PROMPT, message, 0.3));
+                }
+                case UNKNOWN -> {
+                    RoutedAnswer followUp = answerContextualFollowUp(message, history, agentPrompt);
+                    if (followUp != null) {
+                        yield followUp;
+                    }
+                    RoutedAnswer fallback = RoutedAnswer.unknown("抱歉，我暂时无法理解这个问题，你可以换个说法，或联系人工客服。");
+                    // 管理端兜底：意图识别没认出来的话（改/删/新增某条记录、确认/取消等操作类指令）
+                    // 仍带全部管理端工具再问一次模型，避免 agent 只会回复「无法理解」
+                    if (AiSideContext.ADMIN.equals(AiSideContext.get())) {
+                        try {
+                            ToolConversation conv = toolCallingService.handle(agentPrompt, message, history);
+                            if (conv != null && ((conv.reply() != null && !conv.reply().isBlank())
+                                    || "NEED_CONFIRM".equals(conv.status()) || "NEED_PARAMS".equals(conv.status()))) {
+                                fallback = RoutedAnswer.fromTool(conv);
+                            }
+                        } catch (Exception e) {
+                            log.warn("管理端兜底工具调用失败：{}", e.getMessage());
+                        }
+                    }
+                    yield fallback;
+                }
             };
         } finally {
             AiSideContext.clear();
@@ -215,7 +334,7 @@ public class QuestionRoutingService {
      * 闲聊/寒暄的约束提示词：只做简短回应与能力引导，不回答范围外的知识性问题。
      */
     private static final String CHITCHAT_SYSTEM_PROMPT = """
-            你是「田界智航」农机作业管控平台的智能助手，当前用户只是打招呼、寒暄或询问你能做什么。
+            你是「田野通」农机作业管控平台的智能助手，当前用户只是打招呼、寒暄或询问你能做什么。
             要求：
             1. 用 1~2 句话礼貌回应，并说明你能帮他做什么（作业任务与派单、地块与边界、作业单与轨迹、
                异常复核、结算与单价、农事农技口径）；
@@ -240,6 +359,11 @@ public class QuestionRoutingService {
         if (scopeGuard.isContinuation(message, history)) {
             return true;
         }
+        // 指代/延续上一轮业务内容的追问（如「它们分别是什么作业」「可以啊，帮我选机手」）不按孤立句子判越界
+        if (isFollowUpContext(message) && hasAssistantHistory(history)) {
+            log.info("指代/延续上一轮业务内容的追问，放行");
+            return true;
+        }
         Boolean inScope = scopeClassifier.classify(message);
         if (Boolean.TRUE.equals(inScope)) {
             log.info("关键词未命中，语义判定在服务范围内，放行");
@@ -247,6 +371,14 @@ public class QuestionRoutingService {
         }
         log.info("消息超出农业服务范围，直接拒答（语义判定={}）", inScope);
         return false;
+    }
+
+    /** 判断当前句是否是上一轮助手的追问/延续（指代、肯定继续、或带业务关键词的短追问）。 */
+    private boolean isFollowUpContext(String message) {
+        if (message == null || message.isBlank()) return false;
+        return FOLLOW_UP_CONTEXT.matcher(message).find()
+                || FOLLOW_UP_AFFIRMATIVE.matcher(message).find()
+                || FOLLOW_UP_BUSINESS.matcher(message).find();
     }
 
     /** 默认作业幅宽（厘米），与 StartWorkTool 保持一致 */
@@ -260,6 +392,38 @@ public class QuestionRoutingService {
     private static final Pattern WIDTH_M = Pattern.compile("(\\d(?:\\.\\d)?)\\s*(?:米|m)(?![m])");
     private static final Pattern WIDTH_KEYWORD = Pattern.compile("幅宽\\s*(?:调到|设为|改成|为|是)?\\s*(\\d{2,3})");
 
+    /** 管理端全局待办类问题（不是「我的作业单」）。 */
+    private static final Pattern UNFINISHED_WORKS_QUESTION = Pattern.compile(
+            "(未干完|没干完|未完成|没完成|没做完|未结束|进行中|待作业|待处理|还没干|还没做).{0,12}(作业|任务|活)"
+                    + "|(作业|任务|活).{0,10}(未干完|没干完|未完成|没完成|没做完|进行中|还没干|还没做)");
+
+    /** 指代上一轮回答内容的追问，如“告诉我这两个单的机手是谁”。 */
+    private static final Pattern FOLLOW_UP_CONTEXT = Pattern.compile(
+            "(这|那|上述|上面|前面|刚才|它们|他们|她们|这些|那些|该|此).{0,12}(单|条|个|项|任务|作业|派单|机手|地块|记录|人)"
+                    + "|^(它们|他们|她们|它|他|她)");
+
+    /** 管理端明确要求创建农活/作业需求（疑问式“怎么创建/需要什么”不在此列）。 */
+    private static final Pattern CREATE_FARM_WORK_REQUEST = Pattern.compile(
+            "(创建|新建|新增|添加|发布|建一个|建个|弄一个|弄个).{0,8}(农活|作业需求|作业任务|任务)");
+
+    /** 管理端询问机手列表/候选机手。 */
+    private static final Pattern OPERATOR_LIST_QUESTION = Pattern.compile(
+            "(机手列表|机手名单|机手候选|机手信息|机手情况|有哪些机手|机手有哪些|可派机手|可用机手"
+                    + "|给我机手|机手给我|选机手|推荐机手|机手推荐)");
+
+    /** 管理端询问派单操作流程。 */
+    private static final Pattern DISPATCH_HOWTO_QUESTION = Pattern.compile(
+            "(怎么|如何|怎样|流程|步骤|操作).{0,8}派单|派单.{0,8}(怎么|如何|流程|步骤|操作)");
+
+    /** 对上一轮助手提议的肯定/继续类回复（如“可以啊，帮我选机手”）。 */
+    private static final Pattern FOLLOW_UP_AFFIRMATIVE = Pattern.compile(
+            "^(可以|好的|好|行|嗯|对|是的|没问题|那就|那你|你帮我|帮我|给我|继续|来|要|选|推荐|安排|派"
+                    + "|那|然后|接着|接下来|之后|还有|所以|怎么|为什么|呢|再)");
+
+    /** 追问中出现的业务关键词（即使没有“这/那”指代，也应按上下文继续业务问答）。 */
+    private static final Pattern FOLLOW_UP_BUSINESS = Pattern.compile(
+            "(机手|列表|名单|派单|调度|选机|推荐|农机|农活|作业单|任务|地块|结算|异常|轨迹|面积|单价|空闲|在途)");
+
     /**
      * 业务数据问答：对「开始作业」做确定性处理，其余交给大模型工具调用。
      *
@@ -271,6 +435,17 @@ public class QuestionRoutingService {
     private RoutedAnswer handleBusinessData(IntentResult intent, String message,
                                             List<AgentConversationMessage> history,
                                             String agentPrompt) {
+        // 管理端「未干完的作业」必须查管理范围，不能落到只查本人的 query_my_work_orders。
+        // 命中时直接走确定性汇总，既保证超级管理员能看到全平台待办，也避免模型误选个人工具。
+        if (isUnfinishedWorksQuestion(message)) {
+            try {
+                String text = unfinishedWorksService.summarize();
+                return RoutedAnswer.fromTool(
+                        ToolConversation.reply(text).withTool("query_unfinished_works", "{}"));
+            } catch (Exception e) {
+                log.warn("管理端未完成作业汇总失败，回退模型工具调用：{}", e.getMessage());
+            }
+        }
         // 问单价时必须查真实单价规则，不能拿制度口径话术顶替具体数字
         if (intent.intent() == IntentType.QUERY_PRICING) {
             String hint = "用户询问作业单价：请调用 query_pricing_rule 工具查询当前有效单价，"
@@ -342,6 +517,220 @@ public class QuestionRoutingService {
         Matcher reported = REPORTED_AREA.matcher(message);
         BigDecimal area = reported.find() ? new BigDecimal(reported.group(1)) : null;
         return proposeWorkStart(card, workType, resolveWidthFromMessage(message), area);
+    }
+
+    /**
+     * 判断是否为管理端全局未完成作业查询：
+     * - 管理端 Web（非 App 端）；
+     * - 当前账号具备管理角色（admin/company_admin/team_leader/finance）；
+     * - 问题询问未干完/未完成/进行中的作业或任务，而不是「我的作业单」。
+     */
+    private boolean isUnfinishedWorksQuestion(String message) {
+        if (message == null || message.isBlank()) return false;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return false;
+        if (message.contains("我的") || message.contains("我名下") || message.contains("本人") || message.contains("自己")) {
+            return false;
+        }
+        if (!UNFINISHED_WORKS_QUESTION.matcher(message).find()) return false;
+        try {
+            Long uid = SecurityUtils.getUserId();
+            return SecurityUtils.isAdmin(uid)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader")
+                    || SecurityUtils.hasRole("finance");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 管理端「帮我创建一个农活」：解析原话中的地块/名称/面积/截止时间/类型/电话，
+     * 缺省用演示默认值直接创建，并返回创建结果与来源；仅管理端管理者可用。
+     */
+    private RoutedAnswer answerCreateFarmWork(String message, Long conversationId) {
+        if (message == null || message.isBlank()) return null;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return null;
+        if (!CREATE_FARM_WORK_REQUEST.matcher(message).find()) return null;
+        boolean manager;
+        try {
+            Long uid = SecurityUtils.getUserId();
+            manager = SecurityUtils.isAdmin(uid)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader");
+        } catch (Exception e) {
+            manager = false;
+        }
+        if (!manager) return null;
+        // 询问“怎么创建/需要什么/流程步骤”时不做创建，直接给可操作说明（避免被判越界/无法识别）
+        if (message.matches(".*(怎么|如何|流程|步骤|教程|需要什么|需要哪些|有哪些|什么条件|教我).*")) {
+            String help = "创建农活有两种方式：\n"
+                    + "1. 直接对我说「帮我创建一个农活」，我会依次问你：农活名称、地块、作业类型、作业面积、截止时间、联系电话；"
+                    + "也可以一开始就带上部分信息（例如「帮我创建一个农活，叫玉米播种，200亩，旋耕」），我只追问缺少的项，"
+                    + "全部问完后展示汇总，回复「确认创建」才写入。\n"
+                    + "2. 到「农田作业管理」→ 新增，手工选择地块、作业类型、面积与截止时间。\n"
+                    + "注意：同一地块同一时间只能有一个未结束农活。";
+            return RoutedAnswer.fromTool(ToolConversation.reply(help).withTool("create_farm_work", "{}"));
+        }
+        if (conversationId == null) {
+            return RoutedAnswer.fromTool(ToolConversation.reply(
+                    "无法开始创建农活：缺少会话标识，请刷新页面后重新说「帮我创建一个农活」。")
+                    .withTool("create_farm_work", "{}"));
+        }
+        try {
+            String text = aiFarmWorkCreateService.start(
+                    conversationId, message, SecurityUtils.getUsername(), SecurityUtils.getUserId());
+            return RoutedAnswer.fromTool(
+                    ToolConversation.reply(text).withTool("create_farm_work", "{}"));
+        } catch (Exception e) {
+            log.warn("AI 创建农活失败：{}", e.getMessage(), e);
+            String msg = e.getMessage() == null || e.getMessage().isBlank()
+                    ? "系统异常，请稍后重试" : e.getMessage();
+            return RoutedAnswer.fromTool(
+                    ToolConversation.reply("创建农活失败：" + msg).withTool("create_farm_work", "{}"));
+        }
+    }
+
+    /**
+     * 管理端询问机手列表/候选机手：直接基于真实派单数据列出机手、状态、完成率与调度建议。
+     */
+    private RoutedAnswer answerOperatorList(String message) {
+        if (message == null || message.isBlank()) return null;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return null;
+        if (!OPERATOR_LIST_QUESTION.matcher(message).find()) return null;
+        boolean manager;
+        try {
+            Long uid = SecurityUtils.getUserId();
+            manager = SecurityUtils.isAdmin(uid)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader");
+        } catch (Exception e) {
+            manager = false;
+        }
+        if (!manager) return null;
+        try {
+            DispatchSuggestionResult result = dispatchSuggestionService.suggest();
+            List<DispatchSuggestionResult.OperatorCandidate> candidates = result == null
+                    || result.operatorCandidates() == null ? List.of() : result.operatorCandidates();
+            StringBuilder sb = new StringBuilder();
+            if (candidates.isEmpty()) {
+                sb.append("当前系统没有可用的机手账号。\n");
+            } else {
+                sb.append("当前系统机手列表（共 ").append(candidates.size()).append(" 人）：\n");
+                int index = 1;
+                for (DispatchSuggestionResult.OperatorCandidate c : candidates) {
+                    String display = c.nickName() != null && !c.nickName().isBlank()
+                            ? c.nickName() : c.userName();
+                    long total = c.completed() + c.inFlight() + c.timeout() + c.cancelled();
+                    sb.append(index++).append(". ").append(display)
+                            .append("（").append(c.userName()).append("）")
+                            .append("｜状态：").append(c.idle() ? "空闲" : "在途 " + c.inFlight() + " 单")
+                            .append("｜累计 ").append(total).append(" 单、已完成 ").append(c.completed())
+                            .append(" 单、完成率 ").append(rateText(c.completionRate())).append("%\n");
+                }
+                sb.append("\n口径：在途=待接收+已接单未完成；完成率=已完成/(已完成+在途+超时)，已取消不计入。\n");
+            }
+            if (result != null && result.recommendations() != null && !result.recommendations().isEmpty()) {
+                sb.append("调度建议：\n");
+                for (String rec : result.recommendations()) sb.append("- ").append(rec).append("\n");
+            }
+            if (result != null && result.dataGaps() != null && !result.dataGaps().isEmpty()) {
+                sb.append("数据缺口（需人工核对）：\n");
+                for (String gap : result.dataGaps()) sb.append("- ").append(gap).append("\n");
+            }
+            sb.append("实际派单请到「作业调度管理」由调度员选择机手与农机；如要我按某条农活给出具体推荐，可以继续问。");
+            return RoutedAnswer.fromTool(
+                    ToolConversation.reply(sb.toString()).withTool("get_dispatch_suggestion", "{}"));
+        } catch (Exception e) {
+            log.warn("机手列表查询失败：{}", e.getMessage(), e);
+            String msg = e.getMessage() == null || e.getMessage().isBlank() ? "系统异常，请稍后重试" : e.getMessage();
+            return RoutedAnswer.fromTool(
+                    ToolConversation.reply("获取机手列表失败：" + msg).withTool("get_dispatch_suggestion", "{}"));
+        }
+    }
+
+    private String rateText(double rate) {
+        return BigDecimal.valueOf(rate).stripTrailingZeros().toPlainString();
+    }
+
+    /**
+     * 管理端「怎么派单/派单流程」：给出真实页面路径与前置条件，避免被当成知识库缺文档或“没有派单接口”。
+     */
+    private RoutedAnswer answerDispatchHowTo(String message) {
+        if (message == null || message.isBlank()) return null;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return null;
+        if (!DISPATCH_HOWTO_QUESTION.matcher(message).find()) return null;
+        boolean manager;
+        try {
+            Long uid = SecurityUtils.getUserId();
+            manager = SecurityUtils.isAdmin(uid)
+                    || SecurityUtils.hasRole("admin")
+                    || SecurityUtils.hasRole("company_admin")
+                    || SecurityUtils.hasRole("team_leader");
+        } catch (Exception e) {
+            manager = false;
+        }
+        if (!manager) return null;
+        String text = "管理端派单流程：\n"
+                + "1. 先确认有待派农活：到「农田作业管理」查看/新增，或直接对我说「帮我创建一个农活」。\n"
+                + "2. 打开「作业调度管理」，选择农活（可批量）、机手、农机、截止时间、单价后提交派单；\n"
+                + "   - 已被进行中派单占用的农机不可选；同一地块同一时间只能有一个未结束农活；\n"
+                + "   - 批量派单会把所选农机绑定到本批全部任务。\n"
+                + "3. 机手接单后开始作业，平台「实时作业监控」会显示位置、在线状态与轨迹。\n"
+                + "4. 也可以直接对我说「派单」「继续派单」「把这个活派给某某」：我会调用派单工具，选好机手和农机后先给出确认卡片，点确认才真正写入。";
+        return RoutedAnswer.fromTool(ToolConversation.reply(text).withTool("dispatch_guide", "{}"));
+    }
+
+    /**
+     * 指代上一轮回答的追问（如“告诉我这两个单的机手是谁”）：不再直接回“无法识别”，
+     * 带完整会话历史走业务工具/模型回答；模型可直接引用上一轮列表并补充工具核实。
+     */
+    private RoutedAnswer answerContextualFollowUp(String message, List<AgentConversationMessage> history,
+                                                  String agentPrompt) {
+        if (message == null || message.isBlank() || history == null || history.isEmpty()) {
+            return null;
+        }
+        if (!isFollowUpContext(message)) {
+            return null;
+        }
+        if (!hasAssistantHistory(history)) {
+            return null;
+        }
+        try {
+            ToolConversation conv = toolCallingService.handle(agentPrompt, message, history);
+            if (conv != null && "REPLY".equals(conv.status())
+                    && conv.reply() != null && !conv.reply().isBlank()) {
+                return RoutedAnswer.fromTool(conv);
+            }
+        } catch (Exception e) {
+            log.warn("上下文追问处理失败：{}", e.getMessage());
+        }
+        return null;
+    }
+
+    /** 会话历史中是否已有助手回答（用于判断当前句是否为指代上一轮内容的追问）。 */
+    /** 管理端明显的增删改指令（用于闲聊/未识别兜底时仍尝试工具调用） */
+    private static boolean looksLikeDataCommand(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        String m = message.trim();
+        if (m.matches(".*(怎么|如何|是什么|为什么|吗|？|\\?).*")) {
+            return false;
+        }
+        // 用户直接点名工具（调试或明确要求走工具）时，直接交给模型带工具处理
+        if (m.matches(".*(manage_records|query_records|dispatch_work|query_pricing_rule|get_dispatch_suggestion).*")) {
+            return true;
+        }
+        String verbs = "(修改|改成|改名为|改名|更新|删除|删掉|移除|新增|添加|创建|新建|取消|确认|付款|标记|审核|通过|驳回|上架|下架|生成|调整|查询|查一下|查看|查|列出|有哪些|列表|显示)";
+        String nouns = "(地块|农活|农机|单价|公告|机手|派单|结算|复核|异常|作业单|用户|记录)";
+        return m.matches(".*" + verbs + ".*" + nouns + ".*") || m.matches(".*" + nouns + ".*" + verbs + ".*");
+    }
+    private boolean hasAssistantHistory(List<AgentConversationMessage> history) {
+        return history != null && history.stream().anyMatch(m ->
+                "assistant".equalsIgnoreCase(m.getRole()) && m.getContent() != null && !m.getContent().isBlank());
     }
 
     public RoutedAnswer prepareWorkStart(String farmWorkId, int widthCm, BigDecimal reportedArea) {

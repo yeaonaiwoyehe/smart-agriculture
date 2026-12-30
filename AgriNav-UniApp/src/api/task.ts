@@ -62,6 +62,7 @@ interface FarmWorkVO {
   status?: number
   createTime?: string
   createBy?: string
+  createByName?: string
   workTypeId?: number[]
   workTypeName?: string[]
   landPlotId?: string[]
@@ -97,15 +98,15 @@ function toTime(value?: string | null): string {
 }
 
 /**
- * 后端容器时区为 UTC，派单/接收等瞬时时间会以 UTC 字符串返回，
- * 这里按 UTC 解析后转成手机本地时间（如 07:37 UTC → 15:37）。
- * 注意：作业截止时间是管理员填写的日期时刻，不做时区换算。
+ * 后端（TZ=Asia/Shanghai）返回的 LocalDateTime 字符串不带时区标记，本身就是北京时间，
+ * 不能再按 UTC 加 8 小时（否则派单时间会显示成 19:23 而实际是 11:23）。
+ * 仅当字符串明确带 Z / ±HH:mm 时才按其时区换算。
  */
 function toLocalText(value?: string | null): string {
   if (!value) return ''
   const raw = String(value).trim()
-  const iso = /([zZ]|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw.replace(' ', 'T')}Z`
-  const d = new Date(iso)
+  const hasZone = /([zZ]|[+-]\d{2}:?\d{2})$/.test(raw)
+  const d = new Date(hasZone ? raw : raw.replace(' ', 'T'))
   if (Number.isNaN(d.getTime())) return raw.replace('T', ' ')
   const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(
@@ -125,16 +126,28 @@ function buildPlot(
 ): Plot {
   const key = plotId === undefined || plotId === null ? '' : String(plotId)
   const hit = key ? plotMap.get(key) : undefined
-  if (hit) return hit
+  // 任务上的作物来自农活（farm_work_crop），地块接口没有作物字段（固定为 '--'）；
+  // 命中地块时也要用任务自带的作物覆盖，否则任务详情永远显示 '--'
+  const cropName =
+    (fallback?.cropName && fallback.cropName !== '--' ? fallback.cropName : '') ||
+    (hit?.cropName && hit.cropName !== '--' ? hit.cropName : '') ||
+    '--'
+  if (hit) {
+    return {
+      ...hit,
+      plotNo: hit.plotNo && hit.plotNo !== '--' ? hit.plotNo : key || '--',
+      cropName
+    }
+  }
   // fallback 兜底：别显示"未知地块"，尽量带上 ID 让用户能识别
   const fbName = fallback?.name || (key ? `地块#${key}` : '未命名地块')
   return {
-    plotId: Number(key) || 0,
+    plotId: key,
     plotName: fbName,
     plotNo: key || '--',
     address: fallback?.address || '',
     area: fallback?.area || 0,
-    cropName: fallback?.cropName || '',
+    cropName,
     boundary: [],
     center: { latitude: 0, longitude: 0 }
   }
@@ -216,10 +229,10 @@ async function fetchMyClaims(): Promise<Map<string, ClaimInfo>> {
 function mapDispatchStatus(status?: string): TaskStatus | null {
   switch (status) {
     case 'DISPATCHED':
-      // 队长已派给我、我还没接收 → 待接收
-      return 'pending'
+      // 取消「接收」环节：历史上待接单的派单也按待作业处理（可直接开工）
+      return 'claimed'
     case 'ACCEPTED':
-      // 我已接收、还没真正开工 → 待作业（开工后由 work store 覆盖为 working）
+      // 派单即生效，还没真正开工 → 待作业（开工后由 work store 覆盖为 working）
       return 'claimed'
     case 'COMPLETED':
       return 'done'
@@ -259,7 +272,7 @@ function farmWorkToTask(
     deadline: toTime(work.endTime),
     publishTime: toLocalText(work.createTime),
     requirement: work.cropName?.[0] ? `${work.cropName[0]}地块，${work.workTypeName?.[0] || ''}` : '',
-    publisher: work.createBy || '',
+    publisher: work.createByName || work.createBy || '',
     contactPhone: work.phoneNumber || '',
     claimedAt: claim?.claimedAt,
     receiptNo: claim?.receiptNo,
@@ -303,7 +316,7 @@ function dispatchToTask(
     deadline: toTime(dispatch.deadline),
     publishTime: toLocalText(dispatch.dispatchTime),
     requirement: dispatch.remark || '',
-    publisher: dispatch.assigneeNick || dispatch.assigneeName || '',
+    publisher: work?.createByName || work?.createBy || '',
     contactPhone: work?.phoneNumber || '',
     claimedAt: toLocalText(dispatch.acceptTime) || claim?.claimedAt,
     receiptNo: claim?.receiptNo,

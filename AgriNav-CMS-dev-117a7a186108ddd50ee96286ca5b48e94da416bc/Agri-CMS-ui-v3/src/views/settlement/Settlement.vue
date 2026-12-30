@@ -7,17 +7,12 @@
       </template>
     </PageHeader>
 
-    <div class="hint-line">
-      <el-icon :size="13"><Lock /></el-icon>
-      <span>财务人员仅可访问结算与单价数据；生成、改价等写操作均需二次确认并记录审计日志。</span>
-    </div>
-
     <!-- S14.53C-8B（FE-2）：拒绝态独立呈现，不进入表格/空态，避免把无权限误读为“暂无数据” -->
     <el-alert v-if="roleBlocked" class="mt-3" type="warning" :closable="false" show-icon
       title="当前账号没有可用的 CMS 角色权限，已停止加载结算单与单价规则（未发起任何请求）" />
 
     <div v-if="!roleBlocked" class="grid cols-4 mt-3">
-      <StatCard label="结算单总数" :value="summary.count ?? '—'" unit="份" icon="Tickets" foot="筛选条件下的后端 total" />
+      <StatCard label="结算单总数" :value="summary.count ?? '—'" unit="份" icon="Tickets" />
       <StatCard label="当前页已生成金额" :value="money(summary.generated)" unit="元" icon="Warning" tone="amber" :foot="pageFoot" />
       <StatCard label="当前页已确认金额" :value="money(summary.confirmed)" unit="元" icon="DataLine" tone="blue" :foot="pageFoot" />
       <StatCard label="当前页已付款金额" :value="money(summary.paid)" unit="元" icon="CircleCheck" tone="green" :foot="pageFoot" />
@@ -37,11 +32,16 @@
             :prefix-icon="Search" @keyup.enter="applyFilter" />
           <el-button type="primary" @click="applyFilter">查询</el-button>
           <el-button @click="resetFilters">重置筛选</el-button>
-          <span class="filter-hint grow">后端金额 = Σ(有效作业面积 × 单价)，不含扣减；后端暂无扣减字段</span>
         </div>
         <PanelCard flush>
           <el-table :data="statements" size="small" style="width: 100%">
             <el-table-column label="结算单号" min-width="148"><template #default="{ row }"><span class="table-link mono" @click="openDetail(row)">{{ row.id }}</span></template></el-table-column>
+            <el-table-column label="类型" width="72" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.settlementType === 1" type="warning" size="small" effect="dark">补差</el-tag>
+                <el-tag v-else type="info" size="small" effect="plain">正常</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="机手手机号" min-width="110"><template #default="{ row }"><span class="cell-main">{{ row.phoneNumber || '—' }}</span></template></el-table-column>
             <el-table-column label="周期" min-width="140"><template #default="{ row }"><div>{{ row.period }}</div></template></el-table-column>
             <el-table-column label="作业面积" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.area !== null && row.area !== undefined ? row.area : '—' }} 亩</span></template></el-table-column>
@@ -52,6 +52,7 @@
                 <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
                 <el-button v-if="canWriteStatements && row.statusRaw === 0" link type="warning" size="small" @click="reviewStatement(row)">确认</el-button>
                 <el-button v-if="canWriteStatements && row.statusRaw === 1" link type="success" size="small" @click="payStatement(row)">标记已付款</el-button>
+                <el-button v-if="canWriteStatements && row.settlementType !== 1" link type="warning" size="small" @click="supplementStatement(row)">补差</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -63,13 +64,13 @@
         </PanelCard>
       </el-tab-pane>
 
-      <el-tab-pane label="单价规则" name="price">
+      <el-tab-pane v-if="!financeUser" label="单价规则" name="price">
         <el-alert v-if="rulesError" :type="rulesError.kind === 'forbidden' ? 'warning' : 'error'"
           :closable="false" show-icon :title="rulesError.message" style="margin-bottom: 10px">
           <el-button v-if="rulesError.kind !== 'forbidden'" size="small" @click="loadRules">重新加载</el-button>
         </el-alert>
         <div class="flex between center" style="margin-bottom: 10px">
-          <span class="hint">单价变更需二次确认，保存后写入审计日志 · 作业项为后端 workType ID，后端无地块等级/生效日期字段</span>
+          <span class="hint">单价变更需二次确认，保存后写入审计日志</span>
           <el-button v-if="canManagePriceRule" type="primary" plain :icon="Plus" @click="openAddRule">新增规则</el-button>
         </div>
         <PanelCard flush>
@@ -89,7 +90,7 @@
         </PanelCard>
       </el-tab-pane>
 
-      <el-tab-pane label="结算周期" name="cycle">
+      <el-tab-pane v-if="!financeUser" label="结算周期" name="cycle">
         <PanelCard title="结算周期配置" sub="配置项变更需二次确认；Agent 仅解释制度口径">
           <el-form label-width="96px" style="max-width: 620px" disabled>
             <el-form-item label="结算周期">
@@ -109,14 +110,30 @@
             </el-form-item>
           </el-form>
           <div class="hint-line"><el-icon :size="13"><Lock /></el-icon><span>依据《合作农机作业结算管理办法》V2.1 第 6 条：次月 5 日前出具结算单，7 个工作日内完成付款。</span></div>
-          <el-button type="primary" class="mt-3" disabled>保存周期配置（后端未接入）</el-button>
+          <el-button type="primary" class="mt-3" disabled>保存周期配置</el-button>
         </PanelCard>
       </el-tab-pane>
     </el-tabs>
 
     <el-dialog v-model="genOpen" title="生成结算单" width="520px" :close-on-click-modal="false">
       <el-form label-width="96px">
-        <el-form-item label="机手手机号"><el-input v-model="genPhoneNumber" placeholder="如 13900001234" /></el-form-item>
+        <el-form-item label="机手">
+          <el-select
+            v-model="genPhoneNumber"
+            filterable
+            clearable
+            :loading="operatorLoading"
+            placeholder="选择机手（可输入姓名或手机号检索）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="o in operatorOptions"
+              :key="o.userName"
+              :label="`${o.nickName || '机手'} · ${o.phoneNumber || o.userName}`"
+              :value="o.phoneNumber || o.userName"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="结算周期类型">
           <el-select v-model="genPeriodType" style="width: 100%">
             <el-option v-for="t in periodTypeOptions" :key="t.value" :label="t.label" :value="t.value" />
@@ -125,7 +142,7 @@
         <el-form-item label="周期起始"><el-date-picker v-model="genPeriodStart" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
         <el-form-item label="周期结束"><el-date-picker v-model="genPeriodEnd" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
       </el-form>
-      <div class="hint-line"><el-icon :size="13"><Warning /></el-icon><span>后端将校验周期内该机手已核算的有效轨迹并按 workType 匹配 PricingRule 单价；同机手 + 同周期重复生成会被拒绝。</span></div>
+      <div class="hint-line"><el-icon :size="13"><Warning /></el-icon><span>可随时开单：只结算周期内尚未开过结算单的已完成作业；已结过的作业不会重复计费（面积变化走「补差」）。没有未结清作业时会提示且不生成空单。</span></div>
       <template #footer><el-button @click="genOpen = false">取消</el-button><el-button type="primary" :loading="genLoading" @click="confirmGenerate">确认生成</el-button></template>
     </el-dialog>
 
@@ -143,7 +160,7 @@
     <el-dialog v-model="addOpen" title="新增单价规则" width="460px" :close-on-click-modal="false">
       <el-form label-width="88px">
         <el-form-item label="规则名称"><el-input v-model="newRule.name" placeholder="如：旋耕 50-100 亩" /></el-form-item>
-        <el-form-item label="作业项 ID"><el-input-number v-model="newRule.workType" :min="1" :controls="false" style="width: 150px" /><span class="hint" style="margin-left: 8px">后端 workType</span></el-form-item>
+        <el-form-item label="作业项 ID"><el-input-number v-model="newRule.workType" :min="1" :controls="false" style="width: 150px" /></el-form-item>
         <el-form-item label="面积区间"><el-input-number v-model="newRule.minArea" :min="0" :controls="false" style="width: 110px" /><span class="hint" style="margin: 0 6px">~</span><el-input-number v-model="newRule.maxArea" :min="0" :controls="false" style="width: 110px" /><span class="hint" style="margin-left: 8px">亩</span></el-form-item>
         <el-form-item label="单价"><el-input-number v-model="newRule.price" :min="0.01" :step="0.5" :precision="2" style="width: 150px" /><span class="hint" style="margin-left: 8px">元/亩</span></el-form-item>
       </el-form>
@@ -169,7 +186,7 @@
           <div class="mini-metric"><div class="v num">¥ {{ money(detail.amount) }}</div><div class="l">结算金额（元）</div></div>
           <div class="mini-metric"><div class="v num">{{ detail.periodType === 1 ? '月度' : detail.periodType === 2 ? '季度' : '—' }}</div><div class="l">结算周期</div></div>
         </div>
-        <div class="row-head mt-3"><span class="strong">结算明细</span><span class="hint" style="font-size: 11px">后端 SettlementItem：轨迹 + 地块 + 面积 × 单价 = 金额</span></div>
+        <div class="row-head mt-3"><span class="strong">结算明细</span></div>
         <el-table :data="detailItems" size="small" style="width: 100%">
           <el-table-column label="轨迹ID" min-width="140"><template #default="{ row }"><span class="mono">{{ row.trajectoryInfoId || '—' }}</span></template></el-table-column>
           <el-table-column label="地块ID" width="100"><template #default="{ row }"><span class="mono">{{ row.plotId || '—' }}</span></template></el-table-column>
@@ -186,14 +203,13 @@
         </div>
         <div class="formula">
           <div class="formula-title">金额构成</div>
-          <div class="formula-line"><span>后端 totalAmount</span><b class="num">¥ {{ money(detail.amount) }}</b></div>
-          <div class="hint" style="margin-top: 6px; font-size: 11px">后端 SettlementServiceImpl 生成本次 Settlement 时：totalAmount = Σ(每条 SettlementItem.area × unitPrice)。后端暂无扣减字段、单价汇总等二次字段，前端不自行推导。</div>
+          <div class="formula-line"><span>结算金额</span><b class="num">¥ {{ money(detail.amount) }}</b></div>
         </div>
-        <div class="row-head mt-3"><span class="strong">状态流转</span><span class="hint" style="font-size: 11px">已生成(0) → 已确认(1) → 已付款(2)</span></div>
+        <div class="row-head mt-3"><span class="strong">状态流转</span></div>
         <el-steps :active="stepActive" align-center finish-status="success" style="margin-top: 8px">
           <el-step title="已生成" :description="(detail.createdAt || '').slice(0, 10)" />
-          <el-step title="已确认" :description="detail.statusRaw === 1 || detail.statusRaw === 2 ? '后端已更新' : '待确认'" />
-          <el-step title="已付款" :description="detail.statusRaw === 2 ? '后端已更新' : '未付款'" />
+          <el-step title="已确认" :description="detail.statusRaw === 1 || detail.statusRaw === 2 ? '已确认' : '待确认'" />
+          <el-step title="已付款" :description="detail.statusRaw === 2 ? '已付款' : '未付款'" />
         </el-steps>
       </div>
     </el-drawer>
@@ -208,7 +224,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Lock, MagicStick, Plus, Search, Warning } from '@element-plus/icons-vue'
-import { createPriceRule, confirmStatement, exportSettlementFile, generateStatements, getStatement, getStatementItems, listPriceRules, listStatements, removePriceRules, updatePriceRule } from '@/services/api'
+import { createPriceRule, confirmStatement, exportSettlementFile, generateStatements, generateSupplementStatement, getStatement, getStatementItems, listPriceRules, listStatements, listSettlementOperators, removePriceRules, updatePriceRule } from '@/services/api'
 import { isAdminRole, isSuperAdmin, isFinance, isAdminUser, isTeamLeader } from '@/stores/permission'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -234,6 +250,23 @@ const aiOpen = ref(false)
 const genOpen = ref(false)
 const genLoading = ref(false)
 const genPhoneNumber = ref('')
+// 机手下拉：全部机手（不按片区过滤），支持按姓名/手机号检索
+const operatorOptions = ref([])
+const operatorLoading = ref(false)
+let operatorOptionsLoaded = false
+async function loadOperatorOptions() {
+  if (operatorOptionsLoaded) return
+  operatorLoading.value = true
+  try {
+    const list = await listSettlementOperators()
+    operatorOptions.value = list
+    operatorOptionsLoaded = true
+  } catch (e) {
+    operatorOptions.value = []
+  } finally {
+    operatorLoading.value = false
+  }
+}
 const genPeriodType = ref(1)
 const genPeriodStart = ref('')
 const genPeriodEnd = ref('')
@@ -289,6 +322,8 @@ const canExportStatements = computed(() => isSuperAdmin() || isAdminRole() || is
 // 也不把“无数据”渲染成空态（与拒绝态严格区分，见模板 roleBlocked 提示）。
 // 与 api.js assertSettlementReadAllowed 同口径，双层防御。
 const canReadStatements = computed(() => isAdminUser() || isTeamLeader() || isFinance())
+// 财务只保留核算（结算单）相关页签，单价规则 / 结算周期属于配置，不对财务开放
+const financeUser = computed(() => isFinance())
 const roleBlocked = computed(() => !canReadStatements.value)
 
 const summary = computed(() => {
@@ -440,6 +475,26 @@ async function payStatement(row) {
   await loadList()
   if (detail.value?.id === row.id) detail.value = statements.value.find((s) => s.id === row.id) || detail.value
 }
+async function supplementStatement(row) {
+  if (!canWriteStatements.value) return ElMessage.warning('当前角色无权生成补差结算单（仅管理员与财务）')
+  try {
+    await ElMessageBox.confirm(
+      `按当前有效面积重新计算手机号 ${row.phoneNumber} 在 ${row.period} 的差额，并生成一张补差结算单？\n原结算单不会改动（含已付款单据）。`,
+      '生成补差结算单', { type: 'warning', confirmButtonText: '确认生成' })
+  } catch { return }
+  try {
+    const res = await generateSupplementStatement({
+      periodType: row.periodType || 1,
+      periodStart: row.periodStart,
+      periodEnd: row.periodEnd,
+      phoneNumber: row.phoneNumber
+    })
+    ElMessage.success(res.message)
+    await loadList()
+  } catch (error) {
+    ElMessage.error('生成补差结算单失败：' + (error?.payload?.msg || error?.message || '未知错误'))
+  }
+}
 function openGenerate() {
   if (!canWriteStatements.value) {
     ElMessage.warning('当前角色无权生成结算单（仅管理员与财务）')
@@ -453,14 +508,15 @@ function openGenerate() {
   genPeriodStart.value = `${y}-${m}-01`
   genPeriodEnd.value = `${y}-${m}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`
   genOpen.value = true
+  loadOperatorOptions()
 }
 async function confirmGenerate() {
   if (!canWriteStatements.value) return ElMessage.warning('当前角色无权生成结算单（仅管理员与财务）')
   const phone = genPhoneNumber.value.trim()
-  if (!phone) return ElMessage.warning('请输入机手手机号')
+  if (!phone) return ElMessage.warning('请选择机手')
   if (!genPeriodStart.value || !genPeriodEnd.value) return ElMessage.warning('请填写结算周期')
   try {
-    await ElMessageBox.confirm(`将为手机号 ${phone} 生成 ${genPeriodStart.value} ~ ${genPeriodEnd.value} 的结算单。后端会校验周期内是否存在该机手已核算的有效轨迹，且防重复生成。`, '生成结算单', { type: 'warning', confirmButtonText: '确认生成' })
+    await ElMessageBox.confirm(`将为手机号 ${phone} 生成 ${genPeriodStart.value} ~ ${genPeriodEnd.value} 的结算单。只结算尚未开过结算单的已完成作业；如果没有未结清作业，不会生成结算单。`, '生成结算单', { type: 'warning', confirmButtonText: '确认生成' })
   } catch { return }
   genLoading.value = true
   try {

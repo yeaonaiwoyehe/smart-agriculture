@@ -36,6 +36,12 @@ public class LandPlotVO {
     @NotBlank(message = "所属者电话不能为空")
     private String ownerPhone;
 
+    /** 所属片区部门 ID（sys_dept，田野通下二级片区）；不传则新增默认取当前账号片区、编辑保持原片区 */
+    private Long deptId;
+
+    /** 所属行政村编码（land_plot_group.group_type=VILLAGE）；不传/空串时新增不归村、编辑清空归村（按地址兜底） */
+    private String villageCode;
+
     List<String> landPlotExcludes;
 
     public String getCenterPoint() {
@@ -117,6 +123,22 @@ public class LandPlotVO {
 
     public void setOwnerPhone(String ownerPhone) {
         this.ownerPhone = ownerPhone;
+    }
+
+    public Long getDeptId() {
+        return deptId;
+    }
+
+    public void setDeptId(Long deptId) {
+        this.deptId = deptId;
+    }
+
+    public String getVillageCode() {
+        return villageCode;
+    }
+
+    public void setVillageCode(String villageCode) {
+        this.villageCode = villageCode;
     }
 
     public List<String> getLandPlotExcludes() {
