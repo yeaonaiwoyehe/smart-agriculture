@@ -109,8 +109,8 @@
           <span class="filter-hint">共 {{ tableMachines.length }} 台</span>
         </div>
 
-        <PanelCard title="农机档案" sub="点击行查看详情" tight>
-          <el-table :data="pagedMachines" size="small" row-key="id" style="width: 100%" @row-click="openDetail">
+        <PanelCard title="农机档案" tight>
+          <el-table :data="pagedMachines" size="small" row-key="id" style="width: 100%">
             <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
             <el-table-column prop="type" label="类型" width="112" show-overflow-tooltip />
             <el-table-column label="片区" width="96" show-overflow-tooltip>
@@ -138,13 +138,12 @@
                 <StatusTag :status="row.workStatus || '闲置'" />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="232" fixed="right">
+            <el-table-column v-if="canWriteMachines" label="操作" width="156" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" size="small" @click.stop="openDetail(row)">详情</el-button>
-                <el-button v-if="canWriteMachines" link type="primary" size="small" @click.stop="openEdit(row)">编辑</el-button>
-                <el-button v-if="canWriteMachines && row.available" link type="warning" size="small" @click.stop="takeDown(row)">下架</el-button>
-                <el-button v-if="canWriteMachines && !row.available" link type="success" size="small" @click.stop="relistRow(row)">上架</el-button>
-                <el-button v-if="canWriteMachines" link type="danger" size="small" @click.stop="removeMachineRow(row)">删除</el-button>
+                <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
+                <el-button v-if="row.available" link type="warning" size="small" @click="takeDown(row)">下架</el-button>
+                <el-button v-else link type="success" size="small" @click="relistRow(row)">上架</el-button>
+                <el-button link type="danger" size="small" @click="removeMachineRow(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -224,83 +223,12 @@
         <el-button type="primary" :loading="typeSubmitting" @click="submitTypeDialog">保存</el-button>
       </template>
     </el-dialog>
-
-    <el-drawer v-model="drawer" title="农机详情" :size="620" destroy-on-close>
-      <div v-if="detail">
-        <div class="detail-head">
-          <div style="min-width: 0">
-            <div class="detail-title">{{ detail.name }} · {{ detail.type }}</div>
-            <div class="detail-sub">{{ detail.address || '地址未填写' }}</div>
-          </div>
-          <StatusTag :status="detail.available ? '已上架' : '已下架'" />
-          <StatusTag :status="detail.workStatus || '闲置'" />
-        </div>
-
-        <div class="detail-grid">
-          <div class="detail-field"><div class="detail-label">累计作业面积</div><div class="detail-value">{{ detail.totalArea === null ? '暂无数据' : `${detail.totalArea} 亩` }}</div></div>
-          <div class="detail-field"><div class="detail-label">有效期至</div><div class="detail-value">{{ formatTime(detail.endTime) || '未设置' }}</div></div>
-        </div>
-
-        <div v-if="detail.image" class="machine-photo mt-3">
-          <el-image
-            :src="detail.image"
-            :preview-src-list="detail.images && detail.images.length ? detail.images : [detail.image]"
-            fit="cover"
-            style="width: 100%; height: 150px; border-radius: 10px"
-          >
-            <template #error><div class="photo-fallback">农机图片暂不可用</div></template>
-          </el-image>
-          <div class="photo-caption">
-            <el-icon><Picture /></el-icon>
-            <span>{{ detail.imageSource === 'backend' ? '农机实拍影像 · 来源于后端农机档案' : '本地农机示意图 · 非后端档案图片' }}</span>
-          </div>
-        </div>
-
-        <FarmMap
-          :machines="[detail]"
-          :lands="[]"
-          :height="180"
-          :show-labels="false"
-          :show-legend="false"
-          class="mt-3"
-        />
-
-        <el-tabs v-model="detailTab" class="mt-3">
-          <el-tab-pane label="历史作业" name="records">
-            <el-table v-if="detail.records && detail.records.length" :data="detail.records" size="small">
-              <el-table-column prop="id" label="作业单号" width="128" />
-              <el-table-column prop="landName" label="地块" min-width="110" />
-              <el-table-column prop="date" label="日期" width="90" />
-              <el-table-column label="面积" width="72" align="right">
-                <template #default="{ row }"><span class="num">{{ row.area }} 亩</span></template>
-              </el-table-column>
-              <el-table-column label="状态" width="76">
-                <template #default="{ row }"><StatusTag :status="row.status" /></template>
-              </el-table-column>
-            </el-table>
-            <div v-else class="empty">暂无历史作业记录</div>
-          </el-tab-pane>
-          <el-tab-pane label="维保信息" name="maint">
-            <div class="detail-grid">
-              <div class="detail-field"><div class="detail-label">购置日期</div><div class="detail-value">{{ detail.purchase || '暂无数据' }}</div></div>
-              <div class="detail-field"><div class="detail-label">下次维保</div><div class="detail-value">{{ detail.maintainAt || '暂无数据' }}</div></div>
-              <div class="detail-field"><div class="detail-label">燃油余量</div><div class="detail-value">{{ detail.fuel === null ? '暂无数据' : `${detail.fuel}%` }}</div></div>
-              <div class="detail-field"><div class="detail-label">当前位置</div><div class="detail-value mono">{{ posText(detail.pos) }}</div></div>
-            </div>
-          </el-tab-pane>
-        </el-tabs>
-      </div>
-      <template #footer>
-        <el-button @click="drawer = false">关闭</el-button>
-        <el-button type="primary" @click="goTracks">查看轨迹</el-button>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Picture, Plus, Refresh, Setting } from '@element-plus/icons-vue'
 import { listMachines, listRecentTrajectoriesByPhone, listMachineTypes, listWorkTypes, listSysUserDeptTree, createMachine, updateMachine, takeDownMachine, relistMachine, removeMachine, addMachineType, updateMachineType, deleteMachineType, MACHINE_TYPE_STATUS } from '@/services/api'
@@ -310,10 +238,8 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
-import FarmMap from '@/components/FarmMap.vue'
 
 const router = useRouter()
-const route = useRoute()
 const loading = ref(false)
 /* S14.43B：本页关键请求逐个超时保护，任一接口挂起不再导致整页永久 Loading */
 const DATA_REQUEST_TIMEOUT = 20000
@@ -385,10 +311,6 @@ const listingOptions = ['全部', '已上架', '已下架']
 const keyword = ref('')
 const page = ref(1)
 const pageSize = ref(6)
-
-const drawer = ref(false)
-const detail = ref(null)
-const detailTab = ref('records')
 
 const stats = computed(() => {
   const total = allMachines.value.length
@@ -765,15 +687,7 @@ async function removeMachineRow(row) {
 }
 const pagedMachines = computed(() => tableMachines.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 
-const posText = (pos) => (Array.isArray(pos) && pos.length >= 2 ? `${pos[0]}, ${pos[1]}` : '暂无定位数据')
-/* 后端 LocalDateTime 以 ISO 字符串返回（2026-12-31T18:00:00），详情按可读格式展示，不改动提交值 */
-const formatTime = (v) => (typeof v === 'string' && v.includes('T') ? v.replace('T', ' ').slice(0, 16) : (v || ''))
-
-/* ---------- 数据加载（S14.43B 重构）----------
- * 农机列表是本页唯一数据来源：loadBase 只发一次 POST /agriculturalMachinery/list（带 20s 超时），
- * 搜索/类型/上架筛选与详情全部在已加载数据上本地完成，不再重复全量请求。
- * 地块边界仅服务地图页签，首次切入地图时经 listLandsForMap() 按需加载 1 次请求（≤200 条）。
- */
+// 搜索、类型和上架状态筛选复用已加载的农机列表。
 async function loadBase() {
   // S14.53C-6C：team_leader（后端无片区范围，无法确认归属）与 finance/未识别角色
   // 不发起农机列表请求，页面显示“暂不可用”，不用全量数据伪装片区隔离
@@ -984,60 +898,12 @@ async function retryBase() {
 onMounted(async () => {
   // 类型字典 / 作物字典 / 农机列表 / 作业类型字典互不依赖，并行加载缩短首屏；地块不在首屏加载
   await Promise.allSettled([loadTypes(), loadCrops(), loadBase(), loadWorkTypeOptions()])
-  // 从地图点进来时带 ?focus=<农机id>：自动打开该农机详情
-  const focusId = route.query.focus
-  if (focusId) {
-    const row = (allMachines.value || []).find((m) => String(m.id) === String(focusId))
-    if (row) openDetail(row)
-  }
 })
-
-function openDetail(row) {
-  if (!row) return
-  detailTab.value = 'records'
-  drawer.value = true
-  // S14.43B：详情复用已加载的农机数据（后端无 GET 详情接口，原实现每次全量抓取列表再按 id 匹配）
-  const machine = allMachines.value.find((m) => String(m.id) === String(row.id))
-  if (machine) {
-    // 后端无 machineId 关联字段（TrajectoryInfo 只存 phoneNumber），历史作业无真实来源
-    detail.value = { ...machine, records: [] }
-  } else if (row && row.name) {
-    // 行数据本身即列表数据（表格/地图点击来源），直接使用，不回退全量请求
-    detail.value = { ...row, records: [] }
-  } else {
-    detail.value = null
-    ElMessage.warning('未查询到该农机档案：数据可能尚未加载完成，请刷新后重试')
-  }
-}
-
-function goTracks() {
-  if (!detail.value) return
-  // 后端轨迹只按手机号关联，没有 machineId 字段，无法按当前农机过滤
-  ElMessage.info('已跳转「轨迹与面积核算」；后端轨迹仅按手机号关联，暂不支持按农机 ID 过滤')
-  router.push('/workorders')
-}
 </script>
 
 <style scoped>
 :deep(.el-table .el-button.is-link) {
   font-size: 11.5px;
   padding: 0;
-}
-.photo-fallback {
-  width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  background: var(--surface-2);
-  color: var(--text-3);
-  font-size: 12px;
-}
-.photo-caption {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--text-3);
 }
 </style>
