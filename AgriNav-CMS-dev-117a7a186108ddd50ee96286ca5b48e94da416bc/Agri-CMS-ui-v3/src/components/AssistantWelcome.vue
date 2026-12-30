@@ -29,17 +29,17 @@ import { computed, ref } from 'vue'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
 
 defineEmits(['choose'])
-const alternate = ref(false)
-const topics = {
-  machine: { icon: 'Van', tone: 'green', label: '农机调度', ask: '目前有哪些空闲农机？', more: '帮我看看农机作业情况。' },
+  const alternate = ref(false)
+  const topics = {
+    task: { icon: 'Tickets', tone: 'green', label: '任务派单', ask: '目前有哪些待派单的农活任务？', more: '帮我看看待派农活和推荐派单。' },
   track: { icon: 'MapLocation', tone: 'amber', label: '轨迹分析', ask: '哪些作业轨迹存在异常？', more: '帮我汇总最近的作业异常。' },
   land: { icon: 'MapLocation', tone: 'green', label: '地块管理', ask: '我负责的地块有多少亩？', more: '帮我汇总各地块的面积。' },
   pricing: { icon: 'Tickets', tone: 'amber', label: '单价规则', ask: '结算时如何确定作业单价？', more: '如何查看当前的单价规则？' },
   detail: { icon: 'Document', tone: 'green', label: '结算明细', ask: '最近一笔结算金额是怎么组成的？', more: '如何核对补差单和原结算单？' },
   payment: { icon: 'Wallet', tone: 'blue', label: '结算查询', ask: '还有哪些结算单待付款？', more: '帮我汇总结算单的付款情况。' }
 }
-const prompts = computed(() => {
-  if (isAdminUser()) return [topics.machine, topics.track, topics.payment]
+  const prompts = computed(() => {
+    if (isAdminUser()) return [topics.task, topics.track, topics.payment]
   if (isTeamLeader()) return [topics.land, topics.pricing, topics.payment]
   if (isFinance()) return [topics.detail, topics.pricing, topics.payment]
   return []
