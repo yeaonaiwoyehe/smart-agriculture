@@ -111,7 +111,7 @@
 
         <PanelCard title="农机档案" tight>
           <el-table :data="pagedMachines" row-key="id" class="machine-table" style="width: 100%">
-            <el-table-column label="名称" min-width="300">
+            <el-table-column label="名称" min-width="250">
               <template #default="{ row }">
                 <div class="machine-name-cell">
                   <el-image
@@ -129,27 +129,27 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="类型" width="158" show-overflow-tooltip>
+            <el-table-column label="类型" width="136" show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="machine-type-tag">{{ row.type || '农机' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="片区" width="100" show-overflow-tooltip>
+            <el-table-column label="片区" width="88" show-overflow-tooltip>
               <template #default="{ row }"><span>{{ row.deptName || '—' }}</span></template>
             </el-table-column>
-            <el-table-column label="适用作业" min-width="130" show-overflow-tooltip>
+            <el-table-column label="适用作业" min-width="105" show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="workTypeLabel(row)">{{ workTypeLabel(row) }}</span>
                 <span v-else class="hint">未设置</span>
               </template>
             </el-table-column>
-            <el-table-column label="地址" min-width="230" show-overflow-tooltip>
+            <el-table-column label="地址" min-width="190" show-overflow-tooltip>
               <template #default="{ row }"><span>{{ row.address || '—' }}</span></template>
             </el-table-column>
-            <el-table-column label="上架状态" width="110">
+            <el-table-column label="上架状态" width="96">
               <template #default="{ row }"><StatusTag :status="row.available ? '已上架' : '已下架'" /></template>
             </el-table-column>
-            <el-table-column label="作业状态" width="110">
+            <el-table-column label="作业状态" width="96">
               <template #header>
                 <el-tooltip content="按派单关联：有进行中派单或进行中作业单=作业中；其余一律=闲置" placement="top">
                   <span>作业状态</span>
@@ -159,7 +159,7 @@
                 <StatusTag :status="row.workStatus || '闲置'" />
               </template>
             </el-table-column>
-            <el-table-column v-if="canWriteMachines" label="操作" width="200" fixed="right">
+            <el-table-column v-if="canWriteMachines" label="操作" width="170">
               <template #default="{ row }">
                 <el-button link size="small" class="machine-op machine-op--edit" @click="openEdit(row)">编辑</el-button>
                 <el-button v-if="row.available" link size="small" class="machine-op machine-op--down" @click="takeDown(row)">下架</el-button>
