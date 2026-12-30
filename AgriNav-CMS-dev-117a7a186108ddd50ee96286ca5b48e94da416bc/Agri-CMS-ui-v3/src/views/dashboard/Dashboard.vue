@@ -1,13 +1,13 @@
 <template>
   <div class="page overview" v-loading="loading">
     <section class="overview-hero">
-      <svg class="field-lines" aria-hidden="true" viewBox="0 0 840 220" preserveAspectRatio="none">
-        <path v-for="i in 25" :key="i" :d="`M${i * 29 - 160} 245 C${i * 30 + 14} 39 ${i * 12 + 470} 218 ${i * 17 + 426} -28`" />
-      </svg>
       <header class="overview-head">
         <div class="overview-title">
           <h1>运营总览</h1>
-          <span v-if="updatedAt">更新于 {{ updatedAt }}</span>
+          <template v-if="updatedAt">
+            <i class="overview-divider" aria-hidden="true" />
+            <span class="overview-update">{{ todayLabel }} <em>更新于 {{ updatedAt }}</em></span>
+          </template>
         </div>
         <div class="overview-actions">
           <button type="button" :disabled="loading" @click="load"><el-icon><Refresh /></el-icon>刷新</button>
@@ -291,6 +291,11 @@ const mapSub = computed(() => {
 })
 
 const updatedAt = ref('')
+const todayLabel = computed(() => {
+  const now = new Date()
+  const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
+  return `${now.getMonth() + 1}月${now.getDate()}日${weekdays[now.getDay()]}`
+})
 const ops = ref({})
 const opsItems = computed(() => [
   { label: '进行中作业', value: ops.value.working ?? '—', unit: '单', tone: 'green', path: '/monitor', hint: '查看实时作业监控' },
@@ -389,28 +394,37 @@ onMounted(load)
 .overview-hero {
   position: relative;
   overflow: hidden;
-  border-radius: 18px;
-  padding: 19px 24px 17px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 210px;
+  border-radius: 20px;
+  padding: 22px 28px 19px;
+  box-sizing: border-box;
   color: #fff;
-  background: radial-gradient(ellipse at 88% 10%, #237558 0%, transparent 64%), linear-gradient(105deg, #0b372c, #10513f);
-  box-shadow: 0 6px 18px rgba(15, 65, 46, .09);
+  background:
+    linear-gradient(90deg, rgba(4, 38, 28, 0.96) 0%, rgba(5, 45, 32, 0.86) 26%, rgba(6, 48, 34, 0.5) 56%, rgba(6, 42, 30, 0.24) 100%),
+    linear-gradient(180deg, rgba(3, 28, 20, 0.06) 0%, rgba(3, 28, 20, 0.28) 100%),
+    url('/images/login-bg.jpg') 38% 38% / cover no-repeat;
+  box-shadow: 0 8px 24px rgba(11, 52, 37, 0.14);
 }
-.field-lines { position: absolute; inset: 0 0 0 auto; width: 68%; height: 100%; fill: none; stroke: #b0efc0; stroke-width: 1; opacity: .12; pointer-events: none; }
 .overview-head, .overview-title, .overview-actions, .ops-label, .overview-actions button, .metric-title, .panel-link, .jobs-tabs {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .overview-head { position: relative; justify-content: space-between; flex-wrap: wrap; }
-.overview-title { gap: 16px; flex-wrap: wrap; }
-.overview-title h1 { color: white; font-size: 23px; letter-spacing: .5px; line-height: 1.35; }
-.overview-title span { font-size: 12px; color: #ccdfd7; }
+.overview-title { gap: 14px; flex-wrap: wrap; }
+.overview-title h1 { color: white; font-size: 24px; letter-spacing: .5px; line-height: 1.35; }
+.overview-divider { width: 1px; height: 16px; background: rgba(255, 255, 255, 0.38); }
+.overview-update { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: #d9ebe2; }
+.overview-update em { font-style: normal; color: #c1ddd0; }
 .overview button { cursor: pointer; font-family: inherit; border: 0; }
 .overview-actions button { padding: 8px 13px; border-radius: 9px; background: #ffffff18; color: white; font-size: 13px; font-weight: 550; }
 .overview-actions .analyse { background: #e0f9db; color: #0a4932; }
 .overview-actions button:hover { background: #fff; color: #0a4932; }
-.ops-strip { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 17px; padding-top: 15px; border-top: 1px solid #ffffff2b; }
-.ops-item { position: relative; display: grid; gap: 6px; color: #fff; text-align: left; padding: 3px 24px; background: transparent; }
+.ops-strip { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 20px; padding-top: 16px; border-top: 1px solid #ffffff2b; }
+.ops-item { position: relative; display: grid; gap: 7px; color: #fff; text-align: left; padding: 5px 28px; background: transparent; }
 .ops-item:first-child { padding-left: 0; }
 .ops-item + .ops-item { border-left: 1px solid #ffffff29; }
 .ops-item:hover { background: #ffffff09; }

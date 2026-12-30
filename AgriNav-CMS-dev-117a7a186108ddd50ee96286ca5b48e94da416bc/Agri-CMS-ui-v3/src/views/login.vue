@@ -1,22 +1,31 @@
 <template>
   <div class="login-page">
-    <div class="login-bg" />
-    <div class="login-overlay" />
+    <section class="login-visual" aria-label="田野通">
+      <div class="visual-content">
+        <div class="brand">
+          <span class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 44 44" fill="none">
+              <rect x="1" y="1" width="42" height="42" rx="12" fill="#8ed86a" />
+              <path d="M22 33V17" stroke="#0d3d2c" stroke-width="2.8" stroke-linecap="round" />
+              <path d="M22 22c-5.6 0-9.7-3.2-10.4-8.8 5.8.3 9.8 3.4 10.4 8.8Z" fill="#0d3d2c" />
+              <path d="M22 27.2c5.5 0 9.6-3.3 10.3-8.7-5.8.3-9.8 3.4-10.3 8.7Z" fill="#0d3d2c" />
+              <path d="M16 32.6c3.9 1.6 8.2 1.6 12 0" stroke="#0d3d2c" stroke-width="2.4" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span class="brand-name">田野通</span>
+        </div>
+        <div class="visual-copy">
+          <h1>农机作业智能管理平台</h1>
+          <p>地块管理 · 农机调度 · 作业监控 · 面积核算</p>
+        </div>
+      </div>
+    </section>
 
-    <div class="login-wrap">
+    <section class="login-panel">
       <div class="login-card">
-        <div class="login-title">
-          <div class="brand-mark">
-            <span class="brand-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="22" height="22">
-                <path d="M3 21h18" />
-                <path d="M5 21V11l7-5 7 5v10" />
-                <path d="M9 21v-6h6v6" />
-              </svg>
-            </span>
-            <span class="brand-name">田野通</span>
-          </div>
-          <h1 class="title">农机作业管控智能管理平台</h1>
+        <div class="login-heading">
+          <h2>欢迎回来</h2>
+          <p>使用手机号登录管理平台</p>
         </div>
 
         <el-form ref="formRef" :model="form" :rules="rules" class="login-form" @keyup.enter="onSubmit">
@@ -61,13 +70,22 @@
                 placeholder="请输入图形验证码"
                 size="large"
                 maxlength="4"
+                @focus="showCaptcha = true"
               >
                 <template #prefix>
                   <el-icon class="input-icon"><Key /></el-icon>
                 </template>
               </el-input>
+              <button
+                v-if="!showCaptcha"
+                type="button"
+                class="preview-btn"
+                :disabled="previewLoading || loading"
+                title="一键进入演示预览"
+                @click="onLocalPreview"
+              >{{ previewLoading ? '进入中…' : '本地预览' }}</button>
               <img
-                v-if="captchaUrl"
+                v-else-if="captchaUrl"
                 :src="captchaUrl"
                 class="captcha-img"
                 alt="图形验证码"
@@ -107,10 +125,9 @@
           >冀ICP备2026054930号</a>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </template>
-
 <script setup>
 import { reactive, ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -133,6 +150,10 @@ const showPassword = ref(false)
 const captchaUrl = ref('')
 const captchaUuid = ref('')
 const captchaLoading = ref(false)
+const showCaptcha = ref(false)
+const previewLoading = ref(false)
+// 本地预览：使用演示管理员账号走后端演示免验证码登录（sms.login.skip-captcha 默认开启）
+const PREVIEW_PHONE = '15888888888'
 
 const form = reactive({ phone: '', password: '', code: '' })
 const rules = {
@@ -204,10 +225,31 @@ async function refreshCaptcha() {
   }
 }
 
+// 本地预览一键进入：不依赖密码/图形验证码，使用演示管理员账号调用 /login
+async function onLocalPreview() {
+  if (loading.value || previewLoading.value) return
+  previewLoading.value = true
+  try {
+    await userStore.login(PREVIEW_PHONE, '')
+    await initializeAuthState({ force: true })
+    ElMessage.success('已进入本地预览')
+    const fallback = isFinance() ? '/settlement' : isTeamLeader() ? '/dispatch' : '/dashboard'
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : fallback
+    router.push(redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : fallback)
+  } catch (err) {
+    console.error('[login] 本地预览登录失败', err)
+    ElMessage.error(authErrorMessage(err, '本地预览暂不可用，请使用密码登录'))
+  } finally {
+    previewLoading.value = false
+  }
+}
+
 async function onSubmit() {
   try {
     await formRef.value.validate()
   } catch {
+    // 未聚焦验证码输入框时先显示图形验证码，便于继续走正常密码登录
+    showCaptcha.value = true
     return
   }
   loading.value = true
@@ -241,135 +283,226 @@ onMounted(() => {
 <style scoped>
 .login-page {
   position: relative;
-  width: 100vw;
-  height: 100vh;
-  overflow: hidden;
-  background: #0d3a2a;
+  width: 100%;
+  min-height: 100dvh;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 20px;
+  box-sizing: border-box;
+  background:
+    radial-gradient(circle at 82% 12%, rgba(211, 235, 219, 0.55), transparent 36%),
+    #f4f7f2;
   font-family: var(--font-sans);
+  overflow-x: hidden;
 }
 
-.login-bg {
-  position: absolute;
-  inset: 0;
-  background: url('/images/login-bg.jpg') center/cover no-repeat;
+.login-visual {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  border-radius: 26px;
+  overflow: hidden;
+  background: url('/images/login-bg.jpg') 44% 55% / cover no-repeat;
+  box-shadow: 0 18px 44px rgba(12, 54, 38, 0.16);
 }
-
-.login-overlay {
+.login-visual::before {
+  content: '';
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(135deg, rgba(6, 32, 23, 0.55) 0%, rgba(14, 58, 41, 0.25) 45%, rgba(20, 107, 69, 0.18) 100%),
-    linear-gradient(90deg, rgba(6, 32, 23, 0.35) 0%, rgba(6, 32, 23, 0) 55%);
+    linear-gradient(180deg, rgba(7, 46, 33, 0.62) 0%, rgba(7, 46, 33, 0.18) 38%, rgba(6, 36, 26, 0.84) 100%),
+    linear-gradient(90deg, rgba(5, 36, 26, 0.45) 0%, rgba(5, 36, 26, 0) 55%);
 }
-
-.login-wrap {
+.visual-content {
   position: relative;
   z-index: 1;
+  height: 100%;
+  min-height: calc(100dvh - 40px);
+  box-sizing: border-box;
+  padding: clamp(26px, 3vw, 44px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: #fff;
+}
+.brand-logo {
+  width: 46px;
+  height: 46px;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.brand-logo svg {
   width: 100%;
   height: 100%;
+  display: block;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.12));
+}
+.brand-name {
+  font-size: 29px;
+  font-weight: 750;
+  letter-spacing: 1.5px;
+  line-height: 1;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+}
+.visual-copy {
+  padding-bottom: clamp(10px, 2.2vh, 24px);
+}
+.visual-copy h1 {
+  margin: 0;
+  color: #fff;
+  font-size: clamp(34px, 3.25vw, 52px);
+  font-weight: 750;
+  letter-spacing: 1.2px;
+  line-height: 1.24;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.24);
+}
+.visual-copy p {
+  margin: 16px 0 0;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: clamp(14px, 1.2vw, 18px);
+  letter-spacing: 2.2px;
+  line-height: 1.6;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+}
+
+.login-panel {
+  flex: 0 0 46%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 clamp(24px, 6vw, 10vw);
+  padding: 26px clamp(16px, 3.6vw, 64px);
+  box-sizing: border-box;
 }
-
 .login-card {
-  flex-shrink: 0;
-  width: min(440px, 92vw);
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  border-radius: var(--radius-lg);
+  width: min(500px, 100%);
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #ebf1ec;
+  border-radius: 24px;
+  padding: 46px 46px 30px;
   box-shadow:
-    0 24px 48px rgba(6, 32, 23, 0.22),
-    0 8px 16px rgba(6, 32, 23, 0.08);
-  padding: 40px 44px 32px;
-  color: var(--text-1);
+    0 24px 64px rgba(15, 60, 42, 0.08),
+    0 2px 8px rgba(15, 60, 42, 0.04);
 }
-
-.login-title {
-  margin-bottom: 28px;
+.login-heading {
+  margin-bottom: 32px;
 }
-
-.brand-mark {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  background: rgba(27, 134, 85, 0.1);
-  border-radius: 999px;
-  color: var(--brand-700);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  margin-bottom: 16px;
+.login-heading h2 {
+  margin: 0;
+  font-size: clamp(28px, 2.2vw, 36px);
+  line-height: 1.3;
+  font-weight: 800;
+  color: #0b3d2c;
+  letter-spacing: 0.5px;
 }
-.brand-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--brand-600);
-}
-
-.title {
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 1.35;
-  color: var(--brand-950);
-  letter-spacing: 0.3px;
-}
-
-.subtitle {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--text-2);
+.login-heading p {
+  margin: 12px 0 0;
+  font-size: 14.5px;
   line-height: 1.6;
+  color: #788a81;
 }
 
 .login-form :deep(.el-form-item) {
   margin-bottom: 18px;
 }
-
-.input-icon {
-  color: var(--text-3);
-  font-size: 16px;
+.login-form :deep(.el-input__wrapper) {
+  min-height: 52px;
+  border-radius: 11px;
+  padding: 1px 15px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #dbe5df inset;
+  transition: box-shadow 0.18s ease;
 }
-
+.login-form :deep(.el-input__wrapper:hover) {
+  box-shadow: 0 0 0 1px #c8d8cf inset;
+}
+.login-form :deep(.el-input__wrapper.is-focus) {
+  box-shadow:
+    0 0 0 1.5px #1b7d57 inset,
+    0 0 0 3px rgba(27, 125, 87, 0.08);
+}
+.login-form :deep(.el-input__inner) {
+  height: 50px;
+  line-height: 50px;
+  font-size: 15px;
+  color: #163c2d;
+}
+.login-form :deep(.el-input__inner::placeholder) {
+  color: #9baaa2;
+}
+.login-form :deep(.el-form-item__error) {
+  padding-top: 4px;
+  font-size: 12px;
+}
+.input-icon {
+  color: #8fa198;
+  font-size: 17px;
+}
 .pwd-toggle {
+  color: #8fa198;
+  font-size: 17px;
   cursor: pointer;
-  color: var(--text-3);
-  font-size: 16px;
 }
 .pwd-toggle:hover {
-  color: var(--brand-600);
+  color: #1b7d57;
 }
 
 .code-row {
   display: flex;
+  align-items: stretch;
   gap: 12px;
   width: 100%;
-  align-items: center;
 }
 .code-row :deep(.el-input) {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.preview-btn {
+  flex: 0 0 124px;
+  height: 52px;
+  border: 1px solid #e3efe8;
+  border-radius: 11px;
+  background: #eaf5ef;
+  color: #14563d;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s;
+}
+.preview-btn:hover:not(:disabled) {
+  background: #e0f0e7;
+  border-color: #cfe6da;
+}
+.preview-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
 .captcha-img {
-  flex-shrink: 0;
-  width: 120px;
-  height: 40px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  cursor: pointer;
+  flex: 0 0 124px;
+  width: 124px;
+  height: 52px;
+  box-sizing: border-box;
+  border-radius: 11px;
+  border: 1px solid #dbe5df;
+  background: #f5f8f6;
   object-fit: cover;
-  background: #f5f7f6;
+  cursor: pointer;
 }
 .captcha-placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  color: var(--text-3);
+  color: #8fa198;
 }
 .captcha-placeholder.is-loading {
   cursor: default;
@@ -377,45 +510,121 @@ onMounted(() => {
 
 .login-btn {
   width: 100%;
-  height: 44px;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 4px;
+  height: 52px;
+  margin-top: 4px;
   border: none;
-  border-radius: var(--radius-sm);
-  background: var(--ai-gradient);
-  box-shadow: var(--ai-glow);
+  border-radius: 11px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 5px;
   color: #fff;
+  background: linear-gradient(100deg, #0b563a 0%, #0e6f48 100%);
+  box-shadow: 0 10px 24px rgba(13, 95, 64, 0.22);
 }
-.login-btn:hover {
-  filter: brightness(1.06);
-  box-shadow: 0 14px 32px rgba(31, 174, 107, 0.34);
+.login-btn:hover,
+.login-btn:focus {
+  color: #fff;
+  background: linear-gradient(100deg, #0c5e40 0%, #108052 100%);
 }
-.login-btn:active { filter: brightness(0.98); }
+.login-btn:active {
+  filter: brightness(0.97);
+}
 
 .login-footer {
-  margin-top: 22px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-3);
+  margin-top: 26px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
   align-items: center;
+  gap: 7px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #91a097;
 }
-
 .icp-link {
-  color: var(--text-3);
+  color: #91a097;
   text-decoration: none;
 }
-
 .icp-link:hover {
-  color: var(--brand-600);
+  color: #1b7d57;
   text-decoration: underline;
 }
 
-@media (max-width: 480px) {
-  .login-card { padding: 28px 22px 24px; }
-  .title { font-size: 18px; }
+@media (max-width: 1180px) {
+  .login-panel {
+    flex-basis: 48%;
+    padding-inline: 28px;
+  }
+  .login-card {
+    padding: 38px 34px 26px;
+  }
+  .login-visual {
+    background-position: 40% 55%;
+  }
+}
+@media (max-width: 960px) {
+  .login-page {
+    flex-direction: column;
+    padding: 14px;
+    overflow-y: auto;
+  }
+  .login-visual {
+    flex: none;
+    min-height: 230px;
+    max-height: 300px;
+    border-radius: 20px;
+  }
+  .visual-content {
+    min-height: 230px;
+    padding: 24px 26px;
+  }
+  .visual-copy h1 {
+    font-size: 30px;
+  }
+  .visual-copy p {
+    margin-top: 10px;
+    font-size: 13px;
+    letter-spacing: 1.2px;
+  }
+  .brand-logo {
+    width: 38px;
+    height: 38px;
+  }
+  .brand-name {
+    font-size: 24px;
+  }
+  .login-panel {
+    flex: none;
+    padding: 18px 0 6px;
+  }
+  .login-card {
+    padding: 32px 28px 24px;
+  }
+}
+@media (max-width: 560px) {
+  .login-visual {
+    display: none;
+  }
+  .login-page {
+    background:
+      radial-gradient(circle at 80% 0%, rgba(214, 236, 222, 0.8), transparent 42%),
+      #f4f7f2;
+  }
+  .login-panel {
+    min-height: calc(100dvh - 28px);
+    padding: 12px 0;
+  }
+  .login-card {
+    padding: 30px 22px 24px;
+    border-radius: 20px;
+  }
+  .login-heading {
+    margin-bottom: 24px;
+  }
+  .preview-btn,
+  .captcha-img {
+    flex-basis: 104px;
+    width: 104px;
+  }
 }
 </style>
