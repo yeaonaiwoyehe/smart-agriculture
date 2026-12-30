@@ -196,13 +196,20 @@ public record RoutedAnswer(
                 confirmToken, confirmDetail, receiptNo, toolName, costMs, conversationId);
     }
 
+    /** 替换回答文本（用于统一清洗面向用户的输出）。 */
+    public RoutedAnswer withAnswer(String newAnswer) {
+        return new RoutedAnswer(
+                routeType, routeName, status, newAnswer, source,
+                confirmToken, confirmDetail, receiptNo, toolName, costMs, conversationId);
+    }
+
     private static String buildDataSource(ToolConversation conv) {
         return switch (conv.status()) {
             case "REPLY" -> conv.toolName() != null
-                    ? "数据来源：业务系统（工具：" + conv.toolName() + "）"
+                    ? "数据来源：业务系统"
                     : "数据来源：智能助手（未调用业务工具）";
-            case "NEED_CONFIRM" -> "数据来源：业务系统（待确认写操作：" + conv.toolName() + "）";
-            case "NEED_PARAMS" -> "数据来源：业务系统（待补充参数：" + conv.toolName() + "）";
+            case "NEED_CONFIRM" -> "数据来源：业务系统（等待确认）";
+            case "NEED_PARAMS" -> "数据来源：业务系统（待补充信息）";
             default -> "来源：—（处理失败）";
         };
     }

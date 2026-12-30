@@ -115,6 +115,37 @@ public class SubmitAlertTool implements AgentTool {
     }
 
     @Override
+    public String buildSummary(Map<String, Object> arguments) {
+        String alertType = ToolArgs.toText(ToolArgs.get(arguments, ALERT_TYPE));
+        if (!List.of("设备故障", "定位异常", "作业争议", "陷车", "障碍物", "其他").contains(alertType)) {
+            alertType = "其他";
+        }
+        String description = ToolArgs.toText(ToolArgs.get(arguments, DESCRIPTION));
+        if (description == null) {
+            description = "";
+        } else if (description.length() > 160) {
+            description = description.substring(0, 160) + "…";
+        }
+        StringBuilder sb = new StringBuilder("确认上报异常？\n- 异常类型：").append(alertType);
+        if (!description.isBlank()) {
+            sb.append("\n- 现象：").append(description);
+        }
+        String workOrderId = ToolArgs.toText(ToolArgs.get(arguments, WORK_ORDER_ID));
+        if (workOrderId != null && !workOrderId.isBlank()) {
+            sb.append("\n- 关联作业单：").append(workOrderId);
+        }
+        if (ToolArgs.toLong(ToolArgs.get(arguments, PLOT_ID)) != null) {
+            sb.append("\n- 关联地块：已选择");
+        }
+        String occurTime = ToolArgs.toText(ToolArgs.get(arguments, OCCUR_TIME));
+        if (occurTime != null && !occurTime.isBlank()) {
+            sb.append("\n- 发生时间：").append(occurTime);
+        }
+        sb.append("\n确认后将生成异常工单，由片区生产队长在 24 小时内处理。");
+        return sb.toString();
+    }
+
+    @Override
     public ToolResult execute(Map<String, Object> arguments) {
         Long userId = SecurityUtils.getUserId();
         String userName = SecurityUtils.getUsername();

@@ -162,6 +162,8 @@ public class QuestionRoutingService {
 
         // 2. 意图识别 + 路由分发，得到带来源标注的回答
         RoutedAnswer answer = doRoute(message, side, history, agentCode, conversation.getId());
+        // 兜底清洗：不向普通用户暴露工具名、代码围栏等内部实现细节
+        answer = answer.withAnswer(UserFacingTextSanitizer.clean(answer.answer()));
 
         // 3. 留存助手回答并刷新会话计数，最后把会话 ID 与耗时回传给前端
         long costMs = System.currentTimeMillis() - start;

@@ -72,6 +72,17 @@ public class ClaimTaskTool implements AgentTool {
     }
 
     @Override
+    public String buildSummary(Map<String, Object> arguments) {
+        Object rawId = arguments == null ? null : arguments.get(FARM_WORK_ID);
+        String farmWorkId = rawId == null ? null : String.valueOf(rawId).trim();
+        String workName = taskClaimService.farmWorkName(farmWorkId);
+        if (workName == null || workName.isBlank()) {
+            return "确认领取这条农活任务？领取后会生成认领回执，可在「我的任务」中查看。";
+        }
+        return "确认领取农活「" + workName + "」？领取后会生成认领回执，可在「我的任务」中查看。";
+    }
+
+    @Override
     public ToolResult execute(Map<String, Object> arguments) {
         Long userId = SecurityUtils.getUserId();
         String userName = SecurityUtils.getUsername();

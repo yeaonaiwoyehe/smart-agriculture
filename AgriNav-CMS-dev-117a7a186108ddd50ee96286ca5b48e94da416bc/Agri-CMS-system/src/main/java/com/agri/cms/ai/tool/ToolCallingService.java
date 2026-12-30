@@ -332,7 +332,7 @@ public class ToolCallingService {
                 String rawArguments = call.function().arguments();
                 AgentTool tool = toolRegistry.getTool(call.function().name());
                 if (tool == null) {
-                    return ToolConversation.failed("模型请求了未知工具：" + call.function().name());
+                return ToolConversation.failed("我暂时无法完成这个操作，请换个说法再试试。");
                 }
 
                 Map<String, Object> arguments = parseArguments(rawArguments);
@@ -345,8 +345,15 @@ public class ToolCallingService {
 
                 List<String> missing = argumentValidator.validate(tool, arguments);
                 if (!missing.isEmpty()) {
-                    return ToolConversation.needParams("缺少必要信息：" + String.join("、", missing)
-                            + "，请补充后再试").withTool(tool.name(), rawArguments);
+                    List<String> labels = new ArrayList<>();
+                    for (String name : missing) {
+                        String label = friendlyParameterLabel(name);
+                        if (!labels.contains(label)) {
+                            labels.add(label);
+                        }
+                    }
+                    return ToolConversation.needParams("还需要补充：" + String.join("、", labels)
+                            + "。请补充后再试。").withTool(tool.name(), rawArguments);
                 }
 
                 if (tool.isWriteOperation()) {
@@ -446,7 +453,41 @@ public class ToolCallingService {
      * 生成写操作的确认摘要。
      */
     private String buildSummary(AgentTool tool, Map<String, Object> arguments) {
-        return "请确认执行「" + tool.name() + "」，参数：" + arguments;
+        return "请确认是否执行本次操作？确认后将写入业务数据。";
+    }
+
+    /** 把内部参数名换成普通人能看懂的中文，避免在回复中暴露字段名。 */
+    private static String friendlyParameterLabel(String name) {
+        if (name == null) {
+            return "必要信息";
+        }
+        return switch (name) {
+            case "farm_work_id" -> "农活";
+            case "work_type" -> "作业类型";
+            case "plot_id" -> "地块";
+            case "work_no" -> "作业单号";
+            case "width" -> "作业幅宽";
+            case "reported_area" -> "上报面积";
+            case "trajectory_info_id" -> "作业单";
+            case "description" -> "异常描述";
+            case "alert_type" -> "异常类型";
+            case "work_order_id" -> "关联作业单";
+            case "occur_time" -> "发生时间";
+            case "entity" -> "业务类型";
+            case "action" -> "操作";
+            case "id" -> "业务编号";
+            case "data" -> "业务信息";
+            case "operator_name" -> "机手姓名";
+            case "operator_id" -> "机手";
+            case "machine_id" -> "农机";
+            case "deadline" -> "截止时间";
+            case "unit_price" -> "单价";
+            case "remark" -> "备注";
+            case "longitude" -> "经度";
+            case "latitude" -> "纬度";
+            case "plot_name" -> "地块名称";
+            default -> "必要信息";
+        };
     }
 
     private long elapsedMillis(long startNanos) {

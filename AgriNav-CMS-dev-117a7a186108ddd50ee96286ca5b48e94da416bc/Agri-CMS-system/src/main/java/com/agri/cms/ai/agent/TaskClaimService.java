@@ -39,6 +39,19 @@ public class TaskClaimService {
         this.receiptGenerator = receiptGenerator;
     }
 
+    /** 查询农活名称，用于写操作确认摘要（找不到时返回 null）。 */
+    public String farmWorkName(String farmWorkId) {
+        if (farmWorkId == null || farmWorkId.isBlank()) {
+            return null;
+        }
+        try {
+            FarmWork work = farmWorkMapper.selectById(farmWorkId);
+            return work == null ? null : work.getName();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /**
      * 认领指定农活。
      *

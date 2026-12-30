@@ -64,9 +64,9 @@ public class ToolAccessControl {
      */
     public String denyReason(AgentTool tool) {
         if (tool != null && tool.isAdminOnly()) {
-            return "该功能仅管理员可使用，您当前账号无权调用「" + tool.name() + "」。";
+            return "该功能仅管理员可使用，您当前账号无权使用。";
         }
-        return "您没有调用工具「" + (tool == null ? "未知" : tool.name()) + "」的权限。";
+        return "您当前账号没有使用该功能的权限。";
     }
 
     private boolean isAdministrator(LoginUser loginUser) {

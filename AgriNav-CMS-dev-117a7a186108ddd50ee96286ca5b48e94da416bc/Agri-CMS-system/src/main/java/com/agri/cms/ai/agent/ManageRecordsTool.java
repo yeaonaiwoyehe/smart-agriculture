@@ -333,10 +333,13 @@ public class ManageRecordsTool implements AgentTool {
             if (desc != null) {
                 sb.append("- 对象：").append(desc).append("\n");
             }
-            if ("create".equals(action) || "generate".equals(action)) {
-                sb.append("- 参数：").append(objectMapper.writeValueAsString(keepSummaryFields(data))).append("\n");
-            } else if (!data.isEmpty()) {
-                sb.append("- 变更：").append(objectMapper.writeValueAsString(keepSummaryFields(data))).append("\n");
+            String details = summarizeFields(data);
+            if (!details.isBlank()) {
+                if ("create".equals(action) || "generate".equals(action)) {
+                    sb.append("- 内容：").append(details).append("\n");
+                } else {
+                    sb.append("- 变更：").append(details).append("\n");
+                }
             }
             if ("delete".equals(action) && !"agricultural_machinery".equals(entity) && !"operator".equals(entity)) {
                 sb.append("- 注意：删除/下架后会影响后续派单与统计，请确认。\n");
@@ -923,6 +926,119 @@ public class ManageRecordsTool implements AgentTool {
             }
         }
         return out;
+    }
+
+    /**
+     * 把待写入的业务字段转成面向管理人员的口语化摘要，避免在确认文案里
+     * 暴露字段名、JSON 或内部参数。
+     */
+    private String summarizeFields(Map<String, Object> data) {
+        if (data == null || data.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Object> e : keepSummaryFields(data).entrySet()) {
+            String label = summaryFieldLabel(e.getKey());
+            if (label == null) {
+                continue;
+            }
+            String value = summaryValueText(e.getKey(), e.getValue());
+            if (value.isBlank()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append("；");
+            }
+            sb.append(label).append("：").append(value);
+        }
+        return sb.toString();
+    }
+
+    private String summaryFieldLabel(String field) {
+        if (field == null) {
+            return null;
+        }
+        return switch (field) {
+            case "name" -> "名称";
+            case "landName" -> "地块名称";
+            case "landType" -> "地块类型";
+            case "address" -> "地址";
+            case "addressPrefix" -> "地址前缀";
+            case "landArea" -> "地块面积（亩）";
+            case "area" -> "作业面积（亩）";
+            case "endTime" -> "截止时间";
+            case "phoneNumber" -> "联系电话";
+            case "workTypeId" -> "作业类型";
+            case "workType" -> "作业类型";
+            case "cropId" -> "作物";
+            case "typeId" -> "类型";
+            case "workTypeIds" -> "作业类型";
+            case "ownerName" -> "户主";
+            case "ownerPhone" -> "户主电话";
+            case "measurementMethod" -> "测量方式";
+            case "location" -> "位置";
+            case "ruleName" -> "规则名称";
+            case "unitPrice" -> "单价（元/亩）";
+            case "minArea" -> "最小面积（亩）";
+            case "maxArea" -> "最大面积（亩）";
+            case "status" -> "状态";
+            case "noticeTitle" -> "公告标题";
+            case "noticeType" -> "公告类型";
+            case "noticeContent" -> "公告内容";
+            case "userName" -> "登录账号";
+            case "nickName" -> "昵称";
+            case "password" -> "密码";
+            case "comment" -> "备注";
+            case "periodType" -> "周期类型";
+            case "periodStart" -> "开始时间";
+            case "periodEnd" -> "结束时间";
+            case "alertType" -> "异常类型";
+            case "description" -> "异常描述";
+            case "handleResult" -> "处理结果";
+            case "remark" -> "备注";
+            case "landPlotId" -> "关联地块";
+            case "deptId" -> "所属片区";
+            case "havingGrainCarrier" -> "带粮仓";
+            default -> null;
+        };
+    }
+
+    private String summaryValueText(String field, Object value) {
+        if (value == null) {
+            return "";
+        }
+        if ("password".equals(field)) {
+            return "已设置";
+        }
+        if (field.endsWith("Id") || field.endsWith("Ids")) {
+            if (value instanceof Collection<?> c) {
+                return c.isEmpty() ? "" : "已选择 " + c.size() + " 项";
+            }
+            return "已选择";
+        }
+        String text;
+        if (value instanceof Collection<?> c) {
+            StringBuilder joined = new StringBuilder();
+            for (Object item : c) {
+                if (item == null) {
+                    continue;
+                }
+                if (joined.length() > 0) {
+                    joined.append("、");
+                }
+                joined.append(item);
+            }
+            text = joined.toString();
+        } else if (value instanceof Map<?, ?>) {
+            text = "已填写";
+        } else {
+            text = String.valueOf(value);
+        }
+        text = text.replaceAll("\\s+", " ").trim();
+        if (text.length() > 120) {
+            text = text.substring(0, 120) + "…";
+        }
+        return text;
     }
 
     private Map<String, Object> collectData(Map<String, Object> arguments) {

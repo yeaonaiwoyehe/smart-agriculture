@@ -485,10 +485,6 @@ function toolStatusColor(status: string) {
                 </view>
               </view>
               <view class="start-links">
-                <view class="start-link" @tap="go('/pages/exception/index')">
-                  <SfIcon name="alert" :size="26" color="#14513d" />
-                  <text>异常上报</text>
-                </view>
                 <view class="start-link" @tap="goSettlement()">
                   <SfIcon name="wallet" :size="26" color="#14513d" />
                   <text>结算明细</text>
@@ -740,10 +736,6 @@ function toolStatusColor(status: string) {
         </view>
 
         <view v-if="!empty" class="assist-row">
-          <view class="quick-mini" @tap="go('/pages/exception/index')">
-            <SfIcon name="alert" :size="24" color="#14513d" />
-            <text>异常上报</text>
-          </view>
           <view class="quick-mini" @tap="goSettlement()">
             <SfIcon name="wallet" :size="24" color="#14513d" />
             <text>结算明细</text>
