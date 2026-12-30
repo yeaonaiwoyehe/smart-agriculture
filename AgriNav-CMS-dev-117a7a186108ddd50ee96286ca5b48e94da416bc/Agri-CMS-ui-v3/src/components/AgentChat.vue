@@ -73,6 +73,54 @@
             </div>
 
             <div v-if="m.sourceText" class="source-line">{{ m.sourceText }}</div>
+            <div v-if="m.dispatchEdit && !m.confirmDone" class="dispatch-edit">
+              <div class="de-head">可修改以下信息（确认前不会写入）</div>
+              <div class="de-row">
+                <span class="de-k">农活</span>
+                <span class="de-static">{{ m.dispatchEdit.farmWorkName }}</span>
+              </div>
+              <div class="de-row">
+                <span class="de-k">机手</span>
+                <el-input
+                  v-model="m.dispatchEdit.operator"
+                  size="small"
+                  placeholder="机手姓名或手机号"
+                  @input="onDispatchOperatorInput(m)"
+                />
+              </div>
+              <div class="de-row">
+                <span class="de-k">农机</span>
+                <el-input
+                  v-model="m.dispatchEdit.machine"
+                  size="small"
+                  placeholder="留空自动选本片区空闲农机"
+                />
+              </div>
+              <div class="de-row">
+                <span class="de-k">截止时间</span>
+                <el-date-picker
+                  v-model="m.dispatchEdit.deadline"
+                  type="datetime"
+                  size="small"
+                  value-format="YYYY-MM-DD HH:mm:ss"
+                  format="YYYY-MM-DD HH:mm"
+                  placeholder="选择截止时间"
+                  style="width: 100%"
+                />
+              </div>
+              <div class="de-row">
+                <span class="de-k">单价</span>
+                <el-input
+                  v-model="m.dispatchEdit.unitPrice"
+                  size="small"
+                  placeholder="元/亩，留空按计价规则"
+                />
+              </div>
+              <div class="de-row">
+                <span class="de-k">备注</span>
+                <el-input v-model="m.dispatchEdit.remark" size="small" placeholder="可选" />
+              </div>
+            </div>
             <div v-if="m.confirmToken && !m.confirmDone" class="confirm-row">
               <el-button type="primary" size="small" :loading="m.confirming" @click="confirmTool(m)">确认执行</el-button>
               <el-button size="small" :disabled="m.confirming" @click="cancelConfirm(m)">取消</el-button>
@@ -349,7 +397,24 @@ async function send(text, skipUser = false) {
       if (res.status === 'NEED_CONFIRM') {
         msg.confirmToken = res.confirmToken || ''
         msg.confirmDone = false
-        msg.notice = '这是写操作，确认后才会真正写入。点「确认执行」继续，或点「取消」放弃。'
+        if (res.confirmDetail?.type === 'dispatch_work' && res.confirmToken) {
+          const detail = res.confirmDetail
+          msg.dispatchEdit = {
+            farmWorkName: detail.farmWorkName || '',
+            operator: detail.operatorName || detail.operatorPhone || '',
+            machine: detail.machineName || '',
+            deadline: detail.deadline || '',
+            unitPrice: detail.unitPrice === null || detail.unitPrice === undefined ? '' : String(detail.unitPrice),
+            remark: detail.remark || '',
+            origOperator: detail.operatorName || detail.operatorPhone || '',
+            origMachine: detail.machineName || ''
+          }
+          msg.plainText = true
+          msg.text = '请核对并修改下面的派单信息，确认后才会写入。'
+          msg.notice = ''
+        } else {
+          msg.notice = '这是写操作，确认后才会真正写入。点「确认执行」继续，或点「取消」放弃。'
+        }
       } else if (res.status === 'NEED_PARAMS') {
         msg.notice = '后端需要补充参数，请按回答中的提示完善后重新提问。'
       } else if (res.status === 'FAILED') {
@@ -421,14 +486,50 @@ function retry(m) {
   if (m.lastText) send(m.lastText, true)
 }
 
+/** 改机手后，如果农机还是原来的自动匹配项，先清空让后端按新机手片区重新自动选 */
+function onDispatchOperatorInput(m) {
+  const e = m?.dispatchEdit
+  if (!e) return
+  if (e.operator !== e.origOperator && e.machine === e.origMachine) {
+    e.machine = ''
+  }
+}
+
 /** 确认执行智能体发起的写操作（如派单）：调用 /llm/tool/confirm 消费确认令牌 */
 async function confirmTool(m) {
   if (!m?.confirmToken || m.confirming) return
+  let overrides
+  if (m.dispatchEdit) {
+    const e = m.dispatchEdit
+    const operator = String(e.operator || '').trim()
+    const deadline = String(e.deadline || '').trim()
+    const priceText = String(e.unitPrice ?? '').trim()
+    if (!operator) {
+      m.notice = '请填写机手姓名或手机号后再确认。'
+      return
+    }
+    if (!deadline) {
+      m.notice = '请选择截止时间后再确认。'
+      return
+    }
+    if (priceText && !(Number(priceText) > 0)) {
+      m.notice = '单价需要是大于 0 的数字，或留空按计价规则。'
+      return
+    }
+    overrides = {
+      operator,
+      machine: String(e.machine || '').trim(),
+      deadline,
+      unit_price: priceText,
+      remark: String(e.remark || '').trim()
+    }
+  }
   m.confirming = true
   try {
-    const res = await confirmLlmTool(m.confirmToken)
+    const res = await confirmLlmTool(m.confirmToken, overrides)
     m.confirmToken = ''
     m.confirmDone = true
+    m.dispatchEdit = undefined
     m.notice = ''
     messages.value.push({
       role: 'assistant',
@@ -453,6 +554,7 @@ async function confirmTool(m) {
 function cancelConfirm(m) {
   m.confirmToken = ''
   m.confirmDone = true
+  m.dispatchEdit = undefined
   m.notice = '已取消，本次未写入任何数据。'
 }
 
@@ -705,6 +807,47 @@ defineExpose({ send, reset, newSession, loadConversation })
   align-items: center;
   gap: 8px;
   margin-top: 8px;
+}
+
+/* 派单确认卡片：确认前可直接修改机手/农机/截止时间/单价/备注 */
+.dispatch-edit {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid #d9e5dc;
+  border-radius: 10px;
+  background: #f8fbf9;
+}
+
+.de-head {
+  font-size: 11px;
+  color: #5f7168;
+  margin-bottom: 8px;
+}
+
+.de-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.de-row :deep(.el-input),
+.de-row :deep(.el-date-editor) {
+  flex: 1;
+  min-width: 0;
+}
+
+.de-k {
+  flex: none;
+  width: 58px;
+  font-size: 12px;
+  color: #4a6358;
+}
+
+.de-static {
+  font-size: 12px;
+  font-weight: 600;
+  color: #10231b;
 }
 .retry-row button {
   border: 1px solid var(--border);

@@ -171,10 +171,28 @@ public class LlmTestController extends BaseController {
      */
     @GetMapping("/tool/confirm")
     public AjaxResult toolConfirm(@RequestParam String token,
-                                  @RequestParam(required = false) Integer width) {
+                                  @RequestParam(required = false) Integer width,
+                                  @RequestParam(required = false) String overridesJson) {
         java.util.Map<String, Object> overrides = new java.util.HashMap<>();
         if (width != null) {
             overrides.put("width", width);
+        }
+        // 确认卡片上编辑过的字段（JSON，如 {"operator":"农机手2","machine":"M005"}）
+        if (overridesJson != null && !overridesJson.isBlank()) {
+            try {
+                java.util.Map<String, Object> parsed = new com.fasterxml.jackson.databind.ObjectMapper()
+                        .readValue(overridesJson,
+                                new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>() { });
+                if (parsed != null) {
+                    parsed.forEach((k, v) -> {
+                        if (k != null && v != null) {
+                            overrides.put(k, v);
+                        }
+                    });
+                }
+            } catch (Exception e) {
+                return AjaxResult.error("确认参数格式不正确，请刷新后重试");
+            }
         }
         ToolConversation result = toolCallingService.confirm(token, overrides);
         if ("FAILED".equals(result.status())) {

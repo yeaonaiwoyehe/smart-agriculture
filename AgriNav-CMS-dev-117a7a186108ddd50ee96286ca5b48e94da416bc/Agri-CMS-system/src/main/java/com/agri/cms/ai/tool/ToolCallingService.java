@@ -174,7 +174,8 @@ public class ToolCallingService {
      */
     public ToolConversation confirm(String confirmToken, Map<String, Object> overrides) {
         long startNanos = System.nanoTime();
-        PendingConfirmation pending = confirmationManager.consume(confirmToken);
+        // 先查看令牌但不消费：确认参数校验失败时保留令牌，用户可以改完再点确认，不必重新发起
+        PendingConfirmation pending = confirmationManager.peek(confirmToken);
         if (pending == null) {
             ToolConversation result = ToolConversation.failed("确认令牌无效或已过期，请重新发起操作");
             writeAudit("确认执行写操作（令牌已失效）", result, elapsedMillis(startNanos));
@@ -203,6 +204,24 @@ public class ToolCallingService {
                     arguments.put(k, v);
                 }
             });
+        }
+
+        // 预校验：确认卡片上改过的参数不合法时，保留令牌并把原因返回给用户
+        String invalid = tool.validateForWrite(arguments);
+        if (invalid != null && !invalid.isBlank()) {
+            ToolConversation conv = ToolConversation.failed(
+                    "操作未成功：" + invalid)
+                    .withTool(tool.name(), writeArguments(arguments));
+            writeAudit(pending.summary(), conv, elapsedMillis(startNanos));
+            return conv;
+        }
+
+        // 校验通过后再真正消费令牌，防止重复提交
+        PendingConfirmation consumed = confirmationManager.consume(confirmToken);
+        if (consumed == null) {
+            ToolConversation result = ToolConversation.failed("确认令牌无效或已过期，请重新发起操作");
+            writeAudit("确认执行写操作（令牌已失效）", result, elapsedMillis(startNanos));
+            return result;
         }
 
         ToolResult result = tool.execute(arguments);

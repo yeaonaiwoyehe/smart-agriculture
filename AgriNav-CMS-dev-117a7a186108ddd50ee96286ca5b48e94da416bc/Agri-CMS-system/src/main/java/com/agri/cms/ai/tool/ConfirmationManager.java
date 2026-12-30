@@ -40,4 +40,15 @@ public class ConfirmationManager {
         }
         return pending.remove(token);
     }
+
+    /**
+     * 只查看待确认操作，不移除令牌。
+     * 用于确认前的参数预校验：用户改错了参数时可以继续修改并重试，不必重新发起操作。
+     */
+    public PendingConfirmation peek(String token) {
+        if (token == null || token.isBlank()) {
+            return null;
+        }
+        return pending.get(token);
+    }
 }

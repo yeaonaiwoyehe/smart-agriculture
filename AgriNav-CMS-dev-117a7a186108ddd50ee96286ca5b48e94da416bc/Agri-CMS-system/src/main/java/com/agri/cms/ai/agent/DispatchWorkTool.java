@@ -308,6 +308,7 @@ public class DispatchWorkTool implements AgentTool {
         Resolved r = new Resolved();
         String workArg = ToolArgs.toText(ToolArgs.get(arguments, FARM_WORK));
         r.work = (workArg == null || workArg.isBlank()) ? pickLatestPendingWork() : matchWork(workArg);
+        ensureAssignable(r.work);
         r.workTypeName = resolveWorkTypeName(r.work == null ? null : r.work.getId());
         r.operator = resolveOperator(ToolArgs.toText(ToolArgs.get(arguments, OPERATOR)));
         r.machine = resolveMachine(ToolArgs.toText(ToolArgs.get(arguments, MACHINE)), r.operator, r.work);
@@ -315,6 +316,38 @@ public class DispatchWorkTool implements AgentTool {
         r.unitPrice = resolveUnitPrice(ToolArgs.get(arguments, UNIT_PRICE));
         r.remark = ToolArgs.toText(ToolArgs.get(arguments, REMARK));
         return r;
+    }
+
+    /** 派单前校验农活状态：已下架/已完成/已截止/已过期/已被占用或认领的农活提前拦下，不弹确认卡片 */
+    private void ensureAssignable(FarmWork work) {
+        if (work == null) {
+            throw new IllegalArgumentException("未找到待派农活，请先创建农活。");
+        }
+        Integer status = work.getStatus();
+        if (status != null && status != 0) {
+            String state = status == 1 ? "已下架" : status == 3 ? "已完成" : status == 4 ? "已截止" : "状态" + status;
+            throw new IllegalArgumentException("农活「" + work.getName() + "」当前" + state
+                    + "，不能派单" + (status == 1 ? "，请重新发布或创建新的农活后再派单。" : "。"));
+        }
+        if (work.getEndTime() != null && work.getEndTime().isBefore(LocalDateTime.now())) {
+            throw new IllegalArgumentException("农活「" + work.getName() + "」已过截止时间，请先延长截止时间再派单。");
+        }
+        Long open = workDispatchMapper.selectCount(new LambdaQueryWrapper<WorkDispatch>()
+                .eq(WorkDispatch::getFarmWorkId, work.getId())
+                .in(WorkDispatch::getStatus, OPEN_STATUSES));
+        if (open != null && open > 0) {
+            throw new IllegalArgumentException("农活「" + work.getName() + "」已有进行中的派单，请勿重复派单。");
+        }
+        AgentTaskClaim claim = claimMapper.selectOne(new LambdaQueryWrapper<AgentTaskClaim>()
+                .eq(AgentTaskClaim::getFarmWorkId, work.getId())
+                .eq(AgentTaskClaim::getStatus, "CLAIMED")
+                .last("limit 1"));
+        if (claim != null) {
+            String who = claim.getNickName() == null || claim.getNickName().isBlank()
+                    ? claim.getUserName() : claim.getNickName();
+            throw new IllegalArgumentException("农活「" + work.getName() + "」已被机手「" + who
+                    + "」认领或正在作业，不能重复派单。");
+        }
     }
 
     private FarmWork matchWork(String arg) {

@@ -239,6 +239,13 @@ public class QuestionRoutingService {
                 return continueDispatch;
             }
 
+            // 兜底：上一条助手消息在追问创建农活字段/要求「确认创建」，但服务端已没有草稿
+            // （服务重启、30 分钟超时，或那条其实只是模型自己编的文字）时，不让模型继续假装创建
+            RoutedAnswer staleCreate = answerStaleCreateDraft(message, history);
+            if (staleCreate != null) {
+                return staleCreate;
+            }
+
             // 管理端的数据/操作指令（查/增/删/改各类业务记录）先交给模型带工具处理，
             // 避免像「公告」「用户」这类后台数据被农业范围判定直接拒绝
             if (AiSideContext.ADMIN.equals(AiSideContext.get()) && looksLikeDataCommand(message)) {
@@ -421,6 +428,18 @@ public class QuestionRoutingService {
     /** 管理端询问派单操作流程。 */
     private static final Pattern DISPATCH_HOWTO_QUESTION = Pattern.compile(
             "(怎么|如何|怎样|流程|步骤|操作).{0,8}派单|派单.{0,8}(怎么|如何|流程|步骤|操作)");
+
+    /** 管理端指派某个机手的派单表达（如「能不能派给农机手张智贤」「把小麦收割派给张智贤」）。 */
+    private static final Pattern ASSIGN_DISPATCH_PHRASE = Pattern.compile(
+            "(派给|拍给|派单给|分派给|指派给|安排给|交给|交由)");
+
+    /** 从「把 X 派给谁」里取出农活名称；X 是「这个/这条」等指代时改用上一轮刚创建的农活。 */
+    private static final Pattern ASSIGN_WORK_NAME = Pattern.compile(
+            "(?:把|将)\\s*(.{1,30}?)\\s*(?:派给|派单给|分派给|指派给|安排给|交给|交由)");
+
+    /** 只是问派单规则/建议/查询、不是要派单时，不触发确定性派单。 */
+    private static final Pattern DISPATCH_QUERY_EXCLUDE = Pattern.compile(
+            "(怎么|如何|流程|步骤|建议|推荐|谁|哪位|哪个|哪些|列表|查询|查一下|查看|记录|进度|状态|统计|多少|几条|取消|撤销|完成|历史)");
 
     /** 对上一轮助手提议的肯定/继续类回复（如“可以啊，帮我选机手”）。 */
     private static final Pattern FOLLOW_UP_AFFIRMATIVE = Pattern.compile(
@@ -737,7 +756,15 @@ public class QuestionRoutingService {
                 + "派单(?:吧|啊|了|一下)?");
         boolean bareContinue = compact.matches("(?:好|好的|行|可以|嗯|对|那就|那)?"
                 + "(?:继续|继续吧|继续执行|接着|接下来|下一步|下一步吧|然后呢|来吧)");
-        if (!explicit && !(bareContinue && lastAssistantOffersDispatch(history))) {
+        // 「能不能派给农机手张智贤」「把小麦收割派给张智贤」等：识别为派单意图并点名机手
+        // 只有出现「派给/安排给/交给」这类指派表达时才查机手候选，避免普通问答也触发调度建议查询
+        String operator = null;
+        boolean assignToOperator = false;
+        if (ASSIGN_DISPATCH_PHRASE.matcher(message).find() && !DISPATCH_QUERY_EXCLUDE.matcher(message).find()) {
+            operator = findOperatorInMessage(message);
+            assignToOperator = operator != null;
+        }
+        if (!explicit && !assignToOperator && !(bareContinue && lastAssistantOffersDispatch(history))) {
             return null;
         }
         boolean manager;
@@ -750,9 +777,17 @@ public class QuestionRoutingService {
         }
         if (!manager) return null;
         Map<String, Object> args = new LinkedHashMap<>();
-        String farmWorkId = lastCreatedFarmWorkId(history);
-        if (farmWorkId != null) {
-            args.put("farm_work", farmWorkId);
+        String workFromMessage = workNameFromAssignment(message);
+        if (workFromMessage != null) {
+            args.put("farm_work", workFromMessage);
+        } else {
+            String farmWorkId = lastCreatedFarmWorkId(history);
+            if (farmWorkId != null) {
+                args.put("farm_work", farmWorkId);
+            }
+        }
+        if (operator != null) {
+            args.put("operator", operator);
         }
         try {
             ToolConversation conv = toolCallingService.proposeWrite("dispatch_work", args);
@@ -763,6 +798,101 @@ public class QuestionRoutingService {
             log.warn("继续派单处理失败，回退模型工具调用：{}", e.getMessage());
         }
         return null;
+    }
+
+    /** 从消息里识别当前可派机手（按姓名、去掉「农机手」后缀的姓名或手机号匹配）。 */
+    private String findOperatorInMessage(String message) {
+        if (message == null || message.isBlank()) return null;
+        try {
+            DispatchSuggestionResult suggestion = dispatchSuggestionService.suggest();
+            if (suggestion == null || suggestion.operatorCandidates() == null) {
+                return null;
+            }
+            String best = null;
+            int bestScore = 0;
+            for (DispatchSuggestionResult.OperatorCandidate c : suggestion.operatorCandidates()) {
+                if (c == null) continue;
+                String nick = c.nickName();
+                String phone = c.userName();
+                int score = 0;
+                String token = null;
+                if (nick != null && !nick.isBlank() && message.contains(nick)) {
+                    score = nick.length();
+                    token = nick;
+                } else if (nick != null && nick.startsWith("农机手") && nick.length() >= 5) {
+                    String bare = nick.substring(3);
+                    if (message.contains(bare)) {
+                        score = bare.length();
+                        token = nick;
+                    }
+                }
+                if (phone != null && phone.length() >= 4 && message.contains(phone)) {
+                    int phoneScore = phone.length();
+                    if (phoneScore > score) {
+                        score = phoneScore;
+                        token = nick != null && !nick.isBlank() ? nick : phone;
+                    }
+                }
+                if (token != null && score > bestScore) {
+                    bestScore = score;
+                    best = token;
+                }
+            }
+            return best;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 从「把 X 派给谁」里取农活名称；X 是「这个/这条」等指代时返回 null，交给上下文取刚创建的农活。 */
+    private static String workNameFromAssignment(String message) {
+        if (message == null) return null;
+        Matcher m = ASSIGN_WORK_NAME.matcher(message);
+        if (!m.find()) return null;
+        String raw = m.group(1) == null ? "" : m.group(1).trim().replaceAll("[「」\"']", "");
+        if (raw.length() < 2) return null;
+        if (raw.matches(".*(这个|这条|这块|这单|这项|该|它|此).*")) {
+            return null;
+        }
+        return raw;
+    }
+
+    /** 创建农活草稿丢失时，拦住模型继续“假装创建”；提示用户重新发起。 */
+    private RoutedAnswer answerStaleCreateDraft(String message, List<AgentConversationMessage> history) {
+        if (message == null || message.isBlank() || history == null || history.isEmpty()) return null;
+        if (AiSideContext.APP.equals(AiSideContext.get())) return null;
+        String last = null;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            AgentConversationMessage m = history.get(i);
+            if ("assistant".equalsIgnoreCase(m.getRole()) && m.getContent() != null) {
+                last = m.getContent();
+                break;
+            }
+        }
+        if (last == null) return null;
+        boolean createPrompt = last.contains("你要创建的农活叫什么名字")
+                || last.contains("要在哪块地上创建")
+                || last.contains("作业类型是什么")
+                || last.contains("作业面积是多少")
+                || last.contains("截止时间是什么时候")
+                || last.contains("联系电话是多少")
+                || last.contains("请确认创建以下农活")
+                || last.contains("回复「确认创建」")
+                || last.contains("信息已齐，汇总如下");
+        if (!createPrompt) return null;
+        if (CREATE_FARM_WORK_REQUEST.matcher(message).find()) return null;
+        if (ASSIGN_DISPATCH_PHRASE.matcher(message).find()) return null;
+        String compact = message.trim().replaceAll("[\\s，。,.!！?？~～、]", "");
+        boolean looksLikeAnswer = compact.contains("确认创建") || compact.contains("取消")
+                || compact.matches("(?:确认|确定|创建吧|可以|好的|好|行|对|不绑定|用当前账号"
+                + "|耕地|旋耕|播种|植保|收割|秸秆还田|400[1-6]|\\d{1,4}(?:\\.\\d+)?|1[3-9]\\d{9}"
+                + "|.*\\d{4}[-/年]\\d{1,2}[-/月].*)")
+                || compact.matches(".*(改|修改).*(面积|地块|类型|名称|名字|截止|电话|手机号).*")
+                || (compact.length() <= 20 && !compact.matches(".*(怎么|如何|什么|吗|？|\\?|派|查|任务|结算|异常|创建|新建|新增|取消).*"));
+        if (!looksLikeAnswer) return null;
+        String text = "当前没有待确认的农活创建草稿（可能服务重启或已超时；上一条只是模型文字，并未真正进入创建流程）。"
+                + "请重新说「我想创建一个农活」再创建；创建过程中可以随时回复「改面积 80」「改地块 河北师范大学」等命令修改。";
+        return RoutedAnswer.fromTool(ToolConversation.reply(text).withTool("create_farm_work", "{}"));
     }
 
     /** 上一条助手消息是否提示了可以继续派单。 */

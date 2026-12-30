@@ -67,6 +67,23 @@ public class AiFarmWorkCreateService {
             "(?:叫|名称\\s*(?:为|是|[:：])?|名字\\s*(?:为|是|[:：])?|农活名称\\s*(?:为|是|[:：])?)\\s*([^，。,.\\s的]{2,20})");
     private static final Pattern WORK_TYPE_ID_PATTERN = Pattern.compile("400[1-6]");
 
+    /** 编辑提示：用户在创建农活过程中说「改面积 80」「把地块换成…」等 */
+    private static final Pattern EDIT_CUE = Pattern.compile(
+            "(改|修改|更正|更新|换|调成|调整为|写成|写错|错了|不对|应为|应该是|把|将)");
+    private static final String EDIT_PREFIX = "^(?:请|帮我)?(?:修改|改|更正|更新|换|调整|把|将)?(?:一下)?\\s*";
+    private static final Pattern EDIT_AREA = Pattern.compile(
+            EDIT_PREFIX + "(?:作业面积|面积|亩数)[^\\d]{0,12}(\\d+(?:\\.\\d+)?)");
+    private static final Pattern EDIT_PHONE = Pattern.compile(
+            EDIT_PREFIX + "(?:联系电话|电话号码|电话|手机号|手机).*?(1[3-9]\\d{9}|用当前账号)");
+    private static final Pattern EDIT_DEADLINE = Pattern.compile(
+            EDIT_PREFIX + "(?:截止时间|截止日期|截止|时间)\\s*(?:改为|改成|换成|调整为|为|是|:|：)?\\s*(.+)$");
+    private static final Pattern EDIT_TYPE = Pattern.compile(
+            EDIT_PREFIX + "(?:作业类型|类型)\\s*(?:改为|改成|换成|调整为|为|是|:|：)?\\s*(耕地|旋耕|播种|植保|收割|秸秆还田|400[1-6])");
+    private static final Pattern EDIT_PLOT = Pattern.compile(
+            EDIT_PREFIX + "(?:地块|土地)\\s*(?:改为|改成|换成|调整为|为|是|:|：)?\\s*(.+)$");
+    private static final Pattern EDIT_NAME = Pattern.compile(
+            EDIT_PREFIX + "(?:农活名称|名称|名字)\\s*(?:改为|改成|换成|调整为|为|是|:|：)?\\s*(.+)$");
+
     private final FarmWorkService farmWorkService;
     private final FarmWorkInfoMapper farmWorkInfoMapper;
     private final FarmWorkLandPlotMapper farmWorkLandPlotMapper;
@@ -152,7 +169,22 @@ public class AiFarmWorkCreateService {
             if (isConfirm(msg)) {
                 return createFromDraft(d);
             }
-            return "请回复「确认创建」我就写入；回复「取消」放弃本次创建（如需修改，请回复「取消」后重新发起）。";
+            String edited = tryApplyEdits(d, msg, username);
+            if (edited != null) {
+                return edited;
+            }
+            if (EDIT_CUE.matcher(msg).find() || msg.contains("修改")) {
+                return editHelp(d);
+            }
+            return "请回复「确认创建」我就写入；回复「取消」放弃本次创建。\n" + editExamples();
+        }
+
+        // 任意步骤都允许修改之前填过的字段，例如正在问电话时说「改面积 80」
+        if (EDIT_CUE.matcher(msg).find()) {
+            String edited = tryApplyEdits(d, msg, username);
+            if (edited != null) {
+                return edited;
+            }
         }
 
         String label = "";
@@ -264,7 +296,115 @@ public class AiFarmWorkCreateService {
                 + "- 作业面积：" + areaText(d.area) + " 亩\n"
                 + "- 截止时间：" + d.deadline.format(DT_FMT) + "\n"
                 + "- 联系电话：" + d.phone + "\n"
-                + "回复「确认创建」我就创建；回复「取消」放弃。";
+                + "回复「确认创建」我就创建；回复「取消」放弃。\n"
+                + editExamples();
+    }
+
+    /** 修改提示：在确认汇总时告诉用户可以直接改哪一项。 */
+    private static String editExamples() {
+        return "要修改哪一项可以直接回复，例如：「改面积 80」「改地块 河北师范大学」「改类型 收割」"
+                + "「改截止时间 2027-01-05 18:00」「改联系电话 17632087155」「改名称 小麦收割」。";
+    }
+
+    /** 返回当前草稿和可用的修改命令，供用户核对后修改。 */
+    private String editHelp(Draft d) {
+        StringBuilder sb = new StringBuilder("当前草稿：\n");
+        sb.append("- 名称：").append(d.name == null ? "未填" : d.name).append("\n");
+        sb.append("- 地块：").append(!d.plotAnswered ? "未填" : (d.plotId == null ? "不绑定" : d.plotName)).append("\n");
+        sb.append("- 作业类型：").append(d.workTypeId == null ? "未填" : d.workTypeName).append("\n");
+        sb.append("- 作业面积：").append(d.area == null ? "未填" : areaText(d.area) + " 亩").append("\n");
+        sb.append("- 截止时间：").append(d.deadline == null ? "未填" : d.deadline.format(DT_FMT)).append("\n");
+        sb.append("- 联系电话：").append(d.phone == null ? "未填" : d.phone).append("\n");
+        sb.append(editExamples()).append("\n全部无误后回复「确认创建」，放弃回复「取消」。");
+        return sb.toString();
+    }
+
+    /**
+     * 尝试按「改字段 值」的方式更新草稿；返回更新后的提示，未匹配任何字段返回 null。
+     * 所有修改只改内存草稿，用户再次回复「确认创建」前不会写入数据库。
+     */
+    private String tryApplyEdits(Draft d, String msg, String username) {
+        if (msg == null || msg.isBlank()) return null;
+        String m = msg.trim();
+        String label = null;
+        Matcher nameMatcher = EDIT_NAME.matcher(m);
+        if (nameMatcher.find()) {
+            String name = cleanName(nameMatcher.group(1));
+            if (name == null) {
+                return "农活名称需要 2~30 个字，请重新回复，例如「改名称 小麦收割」。";
+            }
+            d.name = name;
+            label = "名称「" + name + "」";
+        }
+        if (label == null) {
+            Matcher areaMatcher = EDIT_AREA.matcher(m);
+            if (areaMatcher.find()) {
+                BigDecimal area = positive(areaMatcher.group(1));
+                if (area == null) return "面积请回复一个大于 0 的数字，例如「改面积 80」。";
+                d.area = area;
+                label = "面积 " + areaText(area) + " 亩";
+            }
+        }
+        if (label == null) {
+            Matcher plotMatcher = EDIT_PLOT.matcher(m);
+            if (plotMatcher.find()) {
+                String value = plotMatcher.group(1).trim();
+                if (value.contains("不绑定") || value.contains("无地块")) {
+                    d.plotId = null;
+                    d.plotName = null;
+                    d.plotAnswered = true;
+                    label = "地块「不绑定」";
+                } else {
+                    LandPlot plot = matchPlot(value);
+                    if (plot == null) {
+                        return "没有找到地块「" + value + "」。请从下面选择：\n" + plotListText()
+                                + "\n要改成不绑定请回复「改地块 不绑定」。";
+                    }
+                    d.plotId = plot.getId();
+                    d.plotName = plot.getLandName();
+                    d.plotAnswered = true;
+                    label = "地块「" + plot.getLandName() + "」";
+                }
+            }
+        }
+        if (label == null) {
+            Matcher typeMatcher = EDIT_TYPE.matcher(m);
+            if (typeMatcher.find()) {
+                Long wt = parseWorkType(typeMatcher.group(1));
+                if (wt == null) {
+                    return "没有识别到作业类型，请回复：耕地、旋耕、播种、植保、收割、秸秆还田（例如「改类型 收割」）。";
+                }
+                d.workTypeId = wt;
+                d.workTypeName = WORK_TYPES.get(wt);
+                label = "类型「" + d.workTypeName + "」";
+            }
+        }
+        if (label == null) {
+            Matcher deadlineMatcher = EDIT_DEADLINE.matcher(m);
+            if (deadlineMatcher.find()) {
+                LocalDateTime end = parseEndTime(deadlineMatcher.group(1));
+                if (end == null || !end.isAfter(LocalDateTime.now())) {
+                    return "截止时间没识别到或已经过期，请按「改截止时间 2027-01-05 18:00」的格式告诉我。";
+                }
+                d.deadline = end;
+                label = "截止时间 " + end.format(DT_FMT);
+            }
+        }
+        if (label == null) {
+            Matcher phoneMatcher = EDIT_PHONE.matcher(m);
+            if (phoneMatcher.find()) {
+                String phone = parsePhoneAnswer(phoneMatcher.group(1), username);
+                if (phone == null) {
+                    return "联系电话需要 11 位手机号，或回复「改联系电话 用当前账号」。";
+                }
+                d.phone = phone;
+                label = "电话 " + phone;
+            }
+        }
+        if (label == null) {
+            return null;
+        }
+        return promptNext(d, "已更新" + label + "。");
     }
 
     /** 草稿齐全并确认后，走正式 FarmWorkService 创建。 */

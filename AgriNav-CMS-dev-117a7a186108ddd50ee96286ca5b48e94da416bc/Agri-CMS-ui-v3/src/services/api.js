@@ -1766,6 +1766,7 @@ export async function routeQuestion({ message, side = 'ma', conversationId, agen
     answer: typeof d.answer === 'string' ? d.answer : '',
     source: d.source || '',
     confirmToken: d.confirmToken || null,
+    confirmDetail: d.confirmDetail || null,
     receiptNo: d.receiptNo || null,
     toolName: d.toolName || null,
     costMs: d.costMs ?? null,
@@ -1779,9 +1780,13 @@ export async function routeQuestion({ message, side = 'ma', conversationId, agen
  * 消费写操作的确认令牌（GET /llm/tool/confirm?token=）。
  * 智能体对话里「确认执行」按钮调用：后端执行派单等写工具并返回回执。
  */
-export async function confirmLlmTool(token) {
+export async function confirmLlmTool(token, overrides) {
   if (!token) throw new Error('缺少确认令牌')
-  const payload = await remote.remoteLlmToolConfirm({ token }, { timeout: 60000 })
+  const params = { token }
+  if (overrides && Object.keys(overrides).length) {
+    params.overridesJson = JSON.stringify(overrides)
+  }
+  const payload = await remote.remoteLlmToolConfirm(params, { timeout: 60000 })
   const d = payload?.data || {}
   return {
     status: d.status || '',
