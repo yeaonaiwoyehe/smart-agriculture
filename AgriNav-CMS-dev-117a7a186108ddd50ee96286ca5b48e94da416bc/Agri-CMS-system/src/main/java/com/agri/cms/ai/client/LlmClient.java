@@ -89,6 +89,7 @@ public class LlmClient {
             return properties.getFallbackMessage();
         }
         String content = response.choices().get(0).message().content();
+        content = DsmlSanitizer.clean(content);
         if (content == null || content.isBlank()) {
             return properties.getFallbackMessage();
         }
