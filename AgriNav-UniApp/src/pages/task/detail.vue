@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onHide, onLoad, onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
+import CampusPlanMap from '@/components/CampusPlanMap.vue'
+import { campusOrderId, isCampusPlot } from '@/utils/campusPlan'
 import type { Task } from '@/types'
 import { fetchTaskDetail } from '@/api/task'
-import { fetchWorkHistory } from '@/api/work'
+import { fetchWorkHistory, taskHasCompletedOrder } from '@/api/work'
 import { useWorkStore } from '@/stores/work'
 import { TASK_STATUS_TEXT } from '@/utils/constants'
 import { formatArea, formatDate, formatMoney } from '@/utils/format'
@@ -18,6 +20,15 @@ const task = ref<Task | null>(null)
 const loading = ref(true)
 const error = ref('')
 const workStore = useWorkStore()
+const showPlan = ref(false)
+const planMap = ref<InstanceType<typeof CampusPlanMap> | null>(null)
+onHide(() => planMap.value?.pause())
+onShow(() => {
+  const current = task.value
+  if (current && isCampusPlot(current.plot.plotId) && !loading.value && !showPlan.value) {
+    void load(current.id, true)
+  }
+})
 
 const amount = computed(() => (task.value ? task.value.area * task.value.unitPrice : 0))
 
@@ -46,11 +57,14 @@ onLoad(async (query) => {
   await load(id)
 })
 
-async function load(id: string) {
+async function load(id: string, refresh = false) {
   loading.value = true
   error.value = ''
   try {
-    task.value = await fetchTaskDetail(id)
+    const detail = await fetchTaskDetail(id, refresh)
+    task.value = detail
+    showPlan.value = isCampusPlot(detail.plot.plotId) && !!detail.plot.boundary.length
+      && await taskHasCompletedOrder(detail, campusOrderId).catch(() => false)
   } catch (e) {
     error.value = errorMessage(e, '任务加载失败')
     task.value = null
@@ -115,11 +129,16 @@ function navigateToPlot() {
 
 function openMap() {
   if (!task.value) return
-  go(`/pages/map/index?plotId=${task.value.plot.plotId}`)
+  const orderQuery = showPlan.value ? `&orderId=${campusOrderId}` : ''
+  go(`/pages/map/index?plotId=${task.value.plot.plotId}${orderQuery}`)
 }
 
 /** 面积复核按「作业单」申请：任务完成后直达对应作业单详情；找不到则回作业记录列表 */
 async function openWorkHistory() {
+  if (showPlan.value) {
+    go(`/pages/work/detail?id=${campusOrderId}`)
+    return
+  }
   const farmWorkId = task.value?.farmWorkId || ''
   if (farmWorkId) {
     try {
@@ -184,8 +203,9 @@ function askAgent() {
             <text class="status" :class="statusClass">{{ TASK_STATUS_TEXT[task.status] }}</text>
           </view>
 
+          <CampusPlanMap v-if="showPlan" ref="planMap" :plot="task.plot" :height-rpx="380" />
           <view
-            v-if="task.plot.boundary.length"
+            v-else-if="task.plot.boundary.length"
             class="task-hero-map"
             style="height: 380rpx; margin-top: 24rpx"
           >
@@ -281,7 +301,7 @@ function askAgent() {
       </view>
 
       <view class="task-actions" style="padding: 0 32rpx; margin-top: 32rpx">
-        <view class="btn btn--soft grow" @tap="openMap">查看地块地图</view>
+        <view class="btn btn--soft grow" @tap="openMap">{{ showPlan ? '查看归档轨迹' : '查看地块地图' }}</view>
         <view v-if="task.status === 'done'" class="btn btn--primary grow" @tap="openWorkHistory">查看作业单 / 申请复核</view>
       </view>
 

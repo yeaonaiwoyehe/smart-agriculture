@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onHide, onLoad, onShow } from '@dcloudio/uni-app'
 import SfIcon from '@/components/SfIcon.vue'
 import PlotMap from '@/components/PlotMap.vue'
+import CampusPlanMap from '@/components/CampusPlanMap.vue'
+import { campusOrderId, isCampusPlot } from '@/utils/campusPlan'
 import type { Plot, WorkOrder } from '@/types'
 import { fetchWorkDetail, fetchWorkReview, submitWorkReview } from '@/api/work'
 import SfDialog from '@/components/SfDialog.vue'
@@ -17,6 +19,11 @@ import { useWorkStore } from '@/stores/work'
 const store = useWorkStore()
 const order = ref<WorkOrder | null>(null)
 const plot = ref<Plot | null>(null)
+const planMap = ref<InstanceType<typeof CampusPlanMap> | null>(null)
+const showPlan = computed(() => isCampusPlot(plot.value?.plotId) && !!plot.value?.boundary.length
+  && order.value?.trajectoryInfoId === campusOrderId && !!order.value.endTime
+  && String(order.value.plotId) === String(plot.value?.plotId) && order.value.status !== 1)
+onHide(() => planMap.value?.pause())
 const loading = ref(true)
 const refreshing = ref(false)
 const error = ref('')
@@ -234,7 +241,8 @@ async function handleSync() {
             </view>
           </view>
 
-          <view class="task-hero-map" style="height: 440rpx">
+          <CampusPlanMap v-if="showPlan && plot" ref="planMap" :plot="plot" :height-rpx="440" />
+          <view v-else class="task-hero-map" style="height: 440rpx">
             <PlotMap
               :plot="plot"
               :trajectory="order.trajectory"
@@ -246,7 +254,7 @@ async function handleSync() {
           <view class="task-actions">
             <view class="btn btn--ghost btn--block" @tap="openMap">
               <SfIcon name="play" :size="30" color="#10231b" />
-              <text>轨迹回放</text>
+              <text>{{ showPlan ? '归档轨迹回放' : '轨迹回放' }}</text>
             </view>
           </view>
         </view>

@@ -24,6 +24,7 @@ const props = withDefaults(
     heightRpx?: number
     widthRpx?: number
     legend?: boolean
+    planned?: boolean
     /** schematic（示意图，默认） / normal（普通地图） / satellite（卫星影像） */
     mode?: 'schematic' | 'normal' | 'satellite'
     /** 是否允许用户在 UI 上切换模式 */
@@ -175,6 +176,8 @@ const gcjCurrent = computed<MapPoint | null>(() => {
 })
 
 const mapContainerId = `${canvasId}_amap`
+// 小地图里矩形短边仅约 20px，演示播放头用小圆点，避免挡住转角。
+const planMarker = '<div style="width:10px;height:10px;background:#14513d;border:2px solid white;border-radius:50%;box-shadow:0 1px 4px #0006"></div>'
 
 // ------------------- H5：原生 AMap JS API -------------------
 // #ifdef H5
@@ -200,7 +203,7 @@ function syncOverlays() {
 
   const exePath = toPath(gcjExecuted.value)
   const exeKey = pathKey(exePath)
-  if (exeKey && exeKey !== aExecutedKey) {
+  if (exeKey !== aExecutedKey) {
     if (!aPolyExecuted) {
       aPolyExecuted = new window.AMap.Polyline({
         path: exePath,
@@ -213,8 +216,11 @@ function syncOverlays() {
         zIndex: 60
       })
       aPolyExecuted.setMap(aMap)
+    } else if (!exeKey) {
+      aPolyExecuted.hide()
     } else {
       aPolyExecuted.setPath(exePath)
+      if (!aExecutedKey) aPolyExecuted.show()
     }
     aExecutedKey = exeKey
   }
@@ -227,7 +233,7 @@ function syncOverlays() {
         path: trkPath,
         strokeColor: '#FFE066',
         strokeWeight: 4,
-        strokeStyle: 'dashed',
+        strokeStyle: props.planned ? 'solid' : 'dashed',
         isOutline: true,
         outlineColor: 'rgba(10,18,12,0.7)',
         borderWeight: 1.5,
@@ -259,7 +265,7 @@ function syncOverlays() {
       aCurMarker = new window.AMap.Marker({
         position: [cur.longitude, cur.latitude],
         anchor: 'center',
-        content:
+        content: props.planned ? planMarker :
           '<div style="width:34px;height:34px;border-radius:50%;background:#1C6A4F;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;font-size:18px;line-height:1;">🚜</div>',
         zIndex: 90
       })
@@ -377,6 +383,7 @@ const amapRenderData = computed(() => ({
   executed: gcjExecuted.value,
   trajectory: gcjTrajectory.value,
   current: gcjCurrent.value,
+  planMarker: props.planned ? planMarker : '',
   plotName: props.plot?.plotName || '地块',
   active: currentMode.value !== 'schematic',
   mapType: currentMode.value === 'satellite' ? 'satellite' : 'normal',
@@ -767,7 +774,7 @@ function render(data, retry) {
   const executedKey = executed.length > 1
     ? `${executed.length}|${executed[0].longitude},${executed[0].latitude}|${executed[executed.length - 1].longitude},${executed[executed.length - 1].latitude}`
     : ''
-  if (executedKey && executedKey !== kExecuted) {
+  if (executedKey !== kExecuted) {
     const path = executed.map((p) => [p.longitude, p.latitude])
     if (!oExecuted) {
       oExecuted = new AMap.Polyline({
@@ -776,8 +783,11 @@ function render(data, retry) {
       })
       oExecuted.setMap(aMap)
       aOverlays.push(oExecuted)
+    } else if (!executedKey) {
+      oExecuted.hide()
     } else {
       oExecuted.setPath(path)
+      if (!kExecuted) oExecuted.show()
     }
     kExecuted = executedKey
   }
@@ -792,7 +802,7 @@ function render(data, retry) {
     if (!oTrack) {
       oTrack = new AMap.Polyline({
         path,
-        strokeColor: '#FFE066', strokeWeight: 4, strokeStyle: 'dashed', isOutline: true, outlineColor: 'rgba(10,18,12,0.7)', borderWeight: 1.5, zIndex: 55
+        strokeColor: '#FFE066', strokeWeight: 4, strokeStyle: data.planMarker ? 'solid' : 'dashed', isOutline: true, outlineColor: 'rgba(10,18,12,0.7)', borderWeight: 1.5, zIndex: 55
       })
       oTrack.setMap(aMap)
       aOverlays.push(oTrack)
@@ -810,7 +820,7 @@ function render(data, retry) {
         oCurrent = new AMap.Marker({
           position: [data.current.longitude, data.current.latitude],
           anchor: 'center',
-          content:
+          content: data.planMarker ||
             '<div style="width:34px;height:34px;border-radius:50%;background:#1C6A4F;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;font-size:18px;line-height:1;">🚜</div>',
           zIndex: 90
         })
@@ -868,6 +878,9 @@ export default {
 
 <template>
   <view class="plot-map">
+    <view v-if="planned" class="plot-map__switch plot-map__plan" :class="{ 'plot-map__plan--expanded': expanded }">
+      计划路线
+    </view>
     <!-- 模式切换按钮（右上角浮层） -->
     <view
       v-if="switchable"
@@ -931,7 +944,7 @@ export default {
     />
     <!-- #endif -->
 
-    <view v-if="legend" class="plot-map__legend">
+    <view v-if="legend && !planned" class="plot-map__legend">
       <view class="legend-item"><view class="legend-dot legend-dot--plot" />地块边界</view>
       <view class="legend-item"><view class="legend-dot legend-dot--track" />作业轨迹</view>
       <view class="legend-item"><view class="legend-dot legend-dot--done" />已作业</view>
@@ -958,6 +971,18 @@ export default {
   background: rgba(255, 255, 255, 0.94);
   border-radius: 30rpx;
   box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.15);
+}
+
+.plot-map__plan {
+  left: 16rpx;
+  right: auto;
+  pointer-events: none;
+}
+.plot-map__plan--expanded {
+  position: fixed;
+  top: calc(25vh + 12rpx);
+  left: 6vw;
+  z-index: 1001;
 }
 
 .plot-map__zoom {

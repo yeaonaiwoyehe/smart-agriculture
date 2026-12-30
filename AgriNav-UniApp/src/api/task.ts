@@ -76,7 +76,7 @@ interface DispatchVO {
   dispatchNo?: string
   farmWorkId?: string
   farmWorkName?: string
-  plotId?: number
+  plotId?: number | string
   workType?: string
   assigneeName?: string
   assigneeNick?: string
@@ -156,6 +156,7 @@ function buildPlot(
 async function fetchFarmWorks(): Promise<FarmWorkVO[]> {
   const res = await request<any>({
     url: '/farmWork/list',
+    raw: true,
     method: 'POST',
     query: { pageNum: 1, pageSize: 50 },
     data: {},
@@ -167,6 +168,7 @@ async function fetchFarmWorks(): Promise<FarmWorkVO[]> {
 async function fetchDispatches(): Promise<DispatchVO[]> {
   const res = await request<any>({
     url: '/dispatch/list',
+    raw: true,
     method: 'GET',
     query: { pageNum: 1, pageSize: 50 },
     timeout: 30000
@@ -394,9 +396,9 @@ export async function fetchTodayTasks(): Promise<Task[]> {
   return all.filter((t) => t.status === 'claimed' || t.status === 'working')
 }
 
-export async function fetchTaskDetail(id: string): Promise<Task> {
+export async function fetchTaskDetail(id: string, refresh = false): Promise<Task> {
   if (isMockEnabled()) return mockTask.fetchTaskDetail(id)
-  const all = await buildAllTasks()
+  const all = await buildAllTasks(refresh)
   // 助手卡片可能用农活 UUID 作为编号，这里同时按农活 ID 匹配
   const hit = all.find((t) => t.id === id || t.taskNo === id || t.farmWorkId === id)
   if (hit) return hit
