@@ -1,5 +1,5 @@
 <template>
-  <div class="page" v-loading="loading">
+  <div class="page" v-loading="loading || listLoading">
     <PageHeader title="内部结算管理" desc="结算单生成与付款跟踪">
       <template #actions>
         <el-button v-if="canExportStatements" :icon="Download" @click="exportCsv">导出当前页 CSV</el-button>
@@ -11,11 +11,10 @@
     <el-alert v-if="roleBlocked" class="mt-3" type="warning" :closable="false" show-icon
       title="当前账号没有可用的 CMS 角色权限，已停止加载结算单与单价规则（未发起任何请求）" />
 
-    <div v-if="!roleBlocked" class="grid cols-4 mt-3">
-      <StatCard label="结算单总数" :value="summary.count ?? '—'" unit="份" icon="Tickets" />
-      <StatCard label="当前页已生成金额" :value="money(summary.generated)" unit="元" icon="Warning" tone="amber" :foot="pageFoot" />
-      <StatCard label="当前页已确认金额" :value="money(summary.confirmed)" unit="元" icon="DataLine" tone="blue" :foot="pageFoot" />
-      <StatCard label="当前页已付款金额" :value="money(summary.paid)" unit="元" icon="CircleCheck" tone="green" :foot="pageFoot" />
+    <div v-if="!roleBlocked" class="grid cols-4 mt-3 settlement-stats">
+      <StatCard label="结算单总数" :value="total ?? '—'" unit="份" icon="Tickets" foot="当前筛选范围 · 含补差单" />
+      <StatCard v-for="(item, status) in summary" :key="status" :label="item.label"
+        :value="money(item.amount)" unit="元" :icon="item.icon" :tone="item.tone" :foot="item.foot" />
     </div>
 
     <el-tabs v-if="!roleBlocked" v-model="tab" class="mt-3">
@@ -25,7 +24,7 @@
           <el-button v-if="listError.kind !== 'forbidden'" size="small" @click="loadList">重新加载</el-button>
         </el-alert>
         <div class="filter-bar">
-          <el-select v-model="filters.status" style="width: 120px" @change="applyFilter">
+          <el-select v-model="filters.status" placeholder="全部状态" style="width: 120px" @change="applyFilter">
             <el-option v-for="s in statusOptions" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
           <el-input v-model="filters.keyword" placeholder="结算单号 / 机手手机号" clearable style="width: 210px"
@@ -45,7 +44,7 @@
             <el-table-column label="机手手机号" min-width="110"><template #default="{ row }"><span class="cell-main">{{ row.phoneNumber || '—' }}</span></template></el-table-column>
             <el-table-column label="周期" min-width="140"><template #default="{ row }"><div>{{ row.period }}</div></template></el-table-column>
             <el-table-column label="作业面积" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.area !== null && row.area !== undefined ? row.area : '—' }} 亩</span></template></el-table-column>
-            <el-table-column label="结算金额" width="118" align="right"><template #default="{ row }"><b class="num">¥ {{ money(row.amount) }}</b></template></el-table-column>
+            <el-table-column label="结算金额" width="148" align="right"><template #default="{ row }"><b class="num">¥ {{ money(row.amount) }}</b></template></el-table-column>
             <el-table-column label="状态" width="88" align="center"><template #default="{ row }"><StatusTag :status="statusLabel(row.statusRaw)" /></template></el-table-column>
             <el-table-column label="操作" width="146">
               <template #default="{ row }">
@@ -59,7 +58,7 @@
           <div v-if="total !== null" class="panel-pager">
             <el-pagination v-model:current-page="listPage" v-model:page-size="pageSize"
               :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next" size="small"
-              @current-change="loadList" @size-change="onListSize" />
+              @size-change="listPage = 1" />
           </div>
         </PanelCard>
       </el-tab-pane>
@@ -193,7 +192,7 @@
           <el-table-column label="类型" width="72"><template #default="{ row }">{{ row.type || '—' }}</template></el-table-column>
           <el-table-column label="面积" width="80" align="right"><template #default="{ row }"><span class="num">{{ row.area !== null && row.area !== undefined ? row.area : '—' }}</span></template></el-table-column>
           <el-table-column label="单价" width="80" align="right"><template #default="{ row }"><span class="num">{{ row.price !== null && row.price !== undefined ? row.price : '—' }}</span></template></el-table-column>
-          <el-table-column label="金额" width="96" align="right"><template #default="{ row }"><span class="num">{{ money(row.amount) }}</span></template></el-table-column>
+          <el-table-column label="金额" width="130" align="right"><template #default="{ row }"><span class="num">{{ money(row.amount) }}</span></template></el-table-column>
           <el-table-column label="时间" min-width="130"><template #default="{ row }"><span class="hint" style="font-size: 11px">{{ row.createTime || '—' }}</span></template></el-table-column>
         </el-table>
         <el-alert v-if="itemsError" :type="itemsError.kind === 'forbidden' ? 'warning' : 'error'"
@@ -236,8 +235,9 @@ const loading = ref(false)
 const listError = ref(null)
 const rulesError = ref(null)
 const tab = ref('list')
-const statements = ref([])
-const total = ref(null)
+const listLoading = ref(false)
+const matchedStatements = ref(null)
+const total = computed(() => matchedStatements.value?.length ?? null)
 const rules = ref([])
 const rulesTotal = ref(null)
 const detail = ref(null)
@@ -292,13 +292,17 @@ const periodTypeOptions = [
 ]
 const listPage = ref(1)
 const pageSize = ref(10)
+const statements = computed(() => {
+  const start = (listPage.value - 1) * pageSize.value
+  return matchedStatements.value?.slice(start, start + pageSize.value) ?? []
+})
 const rulePage = ref(1)
 const ruleSize = ref(10)
 const money = (n) => {
   if (n === null || n === undefined || n === '') return '—'
   const num = Number(n)
   if (!Number.isFinite(num)) return '—'
-  return num.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+  return num.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 const statusLabel = (v) => ({ 0: '已生成', 1: '已确认', 2: '已付款' }[v] ?? '')
 // 单价规则维护入口（S14.53C-5C）：仅正式 admin（公司管理员兼技术超管）可见新增/编辑/删除。
@@ -326,15 +330,21 @@ const canReadStatements = computed(() => isAdminUser() || isTeamLeader() || isFi
 const financeUser = computed(() => isFinance())
 const roleBlocked = computed(() => !canReadStatements.value)
 
-const summary = computed(() => {
-  const list = statements.value
-  const sum = (statusRaw) => list
-    .filter((s) => s.statusRaw === statusRaw)
-    .reduce((a, b) => a + (Number.isFinite(Number(b.amount)) ? Number(b.amount) : 0), 0)
-  // 计数使用后端 total（筛选条件下全量）；金额仅统计当前页
-  return { count: total.value, generated: sum(0), confirmed: sum(1), paid: sum(2) }
-})
-const pageFoot = computed(() => (statements.value.length ? `仅当前页 ${statements.value.length} 条` : '当前页暂无记录'))
+const summary = computed(() => [
+  { label: '待确认金额', icon: 'Warning', tone: 'amber' },
+  { label: '待付款金额', icon: 'DataLine', tone: 'blue' },
+  { label: '已付款金额', icon: 'CircleCheck', tone: 'green' }
+].map((card, status) => {
+  const rows = matchedStatements.value?.filter(row => row.statusRaw === status)
+  // 按当前状态互斥汇总，补差单保留正负号，以分累加。
+  const cents = rows?.reduce((sum, row) =>
+    Number.isFinite(row.amount) ? sum + Math.round(row.amount * 100) : NaN, 0)
+  return {
+    ...card,
+    amount: Number.isSafeInteger(cents) ? cents / 100 : null,
+    foot: rows ? `${statusLabel(status)} · ${rows.length} 份` : '—'
+  }
+}))
 /** 后端 status: 0 已生成 / 1 已确认 / 2 已付款 → 步骤 active index */
 const stepActive = computed(() => {
   const raw = detail.value?.statusRaw
@@ -360,23 +370,38 @@ function keywordQuery() {
   return /^1\d{10}$/.test(keyword) ? { phoneNumber: keyword } : { settlementNo: keyword }
 }
 
+let listRequest = 0
 const loadList = async () => {
   // S14.53C-8B（FE-2）：未知角色/未加载角色零请求，避免把“无权限”渲染成空列表
   if (roleBlocked.value) return
+  const request = ++listRequest
+  listLoading.value = true
   try {
-    const res = await listStatements({
-      pageNum: listPage.value,
-      pageSize: pageSize.value,
-      status: filters.status,
-      ...keywordQuery()
-    })
-    statements.value = res.list
-    total.value = res.total
+    const query = { status: filters.status, ...keywordQuery(), pageSize: 100 }
+    const rows = []
+    const ids = new Set()
+    let expected
+    for (let pageNum = 1; ; pageNum++) {
+      const res = await listStatements({ ...query, pageNum })
+      if (request !== listRequest) return
+      if (pageNum === 1) expected = res.total
+      rows.push(...res.list)
+      res.list.forEach(row => ids.add(row.settlementId))
+      if (!Number.isSafeInteger(expected) || res.total !== expected || rows.length > expected ||
+          ids.size !== rows.length || (!res.list.length && rows.length < expected)) {
+        throw new Error('结算单列表不完整或发生变化，请重新加载。')
+      }
+      if (rows.length === expected) break
+    }
+    matchedStatements.value = rows
+    listPage.value = Math.min(listPage.value, Math.max(1, Math.ceil(rows.length / pageSize.value)))
     listError.value = null
   } catch (err) {
-    statements.value = []
-    total.value = null
+    if (request !== listRequest) return
+    matchedStatements.value = null
     listError.value = toError(err)
+  } finally {
+    if (request === listRequest) listLoading.value = false
   }
 }
 const loadRules = async () => {
@@ -406,10 +431,6 @@ async function load() {
 onMounted(load)
 
 function applyFilter() {
-  listPage.value = 1
-  loadList()
-}
-function onListSize() {
   listPage.value = 1
   loadList()
 }
@@ -670,6 +691,13 @@ function exportCsv() {
 </script>
 
 <style scoped>
+.settlement-stats :deep(.stat-value) { font-size: clamp(21px, 1.85vw, 28px); font-variant-numeric: tabular-nums; }
+@media (max-width: 1380px) {
+  .settlement-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .settlement-stats { grid-template-columns: minmax(0, 1fr); }
+}
 .panel-pager { padding: 4px 14px 10px; }
 .warn { color: var(--amber-600); }
 .row-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }

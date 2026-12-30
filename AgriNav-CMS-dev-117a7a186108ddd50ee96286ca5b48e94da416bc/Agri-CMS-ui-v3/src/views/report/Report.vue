@@ -261,37 +261,39 @@ function onOpSort({ prop, order }) {
   opPage.value = 1
 }
 
+const dualAxisLayout = {
+  grid: { left: 12, right: 12, top: 46, bottom: 12, containLabel: true },
+  legend: { type: 'scroll', left: 'center', top: 0, itemGap: 18, itemWidth: 12, itemHeight: 10, textStyle: { fontSize: 11 } }
+}
 const comboOption = computed(() => {
   const t = report.value.trend6m || {}
   return {
-    grid: { left: 44, right: 44, top: 34, bottom: 24, containLabel: true },
-    legend: { show: true, right: 0, top: 0, itemWidth: 9, itemHeight: 9, textStyle: { fontSize: 10.5 } },
+    ...dualAxisLayout,
     tooltip: { renderMode: 'richText', trigger: 'axis' },
     xAxis: { type: 'category', data: t.months || [], axisTick: { show: false } },
     yAxis: [
-      { type: 'value', name: '亩', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { lineStyle: { color: '#eef3f0' } } },
-      { type: 'value', name: '万元', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { show: false } }
+      { type: 'value', splitLine: { lineStyle: { color: '#eef3f0' } } },
+      { type: 'value', splitLine: { show: false } }
     ],
     series: [
-      { name: '作业面积', type: 'bar', barWidth: 20, data: t.area || [], itemStyle: { borderRadius: [5, 5, 0, 0], color: '#146b45' } },
-      { name: '结算金额', type: 'line', yAxisIndex: 1, smooth: true, symbolSize: 6, data: t.amount || [], lineStyle: { width: 2, color: '#84cc16' }, itemStyle: { color: '#84cc16' } }
+      { name: '作业面积（亩）', type: 'bar', barWidth: 20, data: t.area || [], itemStyle: { borderRadius: [5, 5, 0, 0], color: '#146b45' } },
+      { name: '结算金额（万元）', type: 'line', yAxisIndex: 1, smooth: true, symbolSize: 6, data: t.amount || [], lineStyle: { width: 2, color: '#84cc16' }, itemStyle: { color: '#84cc16' } }
     ]
   }
 })
 const districtOption = computed(() => {
   const list = visibleDistricts.value
   return {
-    grid: { left: 44, right: 44, top: 34, bottom: 24, containLabel: true },
-    legend: { show: true, right: 0, top: 0, itemWidth: 9, itemHeight: 9, textStyle: { fontSize: 10.5 } },
+    ...dualAxisLayout,
     tooltip: { renderMode: 'richText', trigger: 'axis' },
     xAxis: { type: 'category', data: list.map((d) => d.name), axisTick: { show: false }, axisLabel: { fontSize: 10 } },
     yAxis: [
-      { type: 'value', name: '%', max: 100, nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { lineStyle: { color: '#eef3f0' } } },
-      { type: 'value', name: '亩/小时', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { show: false } }
+      { type: 'value', max: 100, splitLine: { lineStyle: { color: '#eef3f0' } } },
+      { type: 'value', splitLine: { show: false } }
     ],
     series: [
-      { name: '派单完成率', type: 'bar', barWidth: 26, data: list.map((d) => d.rate), itemStyle: { borderRadius: [5, 5, 0, 0], color: '#1fae6b' } },
-      { name: '平均效率', type: 'line', yAxisIndex: 1, smooth: true, symbolSize: 6, data: list.map((d) => d.eff), lineStyle: { width: 2, color: '#e08a12' }, itemStyle: { color: '#e08a12' } }
+      { name: '派单完成率（%）', type: 'bar', barWidth: 26, data: list.map((d) => d.rate), itemStyle: { borderRadius: [5, 5, 0, 0], color: '#1fae6b' } },
+      { name: '平均效率（亩/小时）', type: 'line', yAxisIndex: 1, smooth: true, symbolSize: 6, data: list.map((d) => d.eff), lineStyle: { width: 2, color: '#e08a12' }, itemStyle: { color: '#e08a12' } }
     ]
   }
 })
@@ -328,17 +330,16 @@ const pieOption = computed(() => ({
 const trend7Option = computed(() => {
   const t = report.value.trend7 || {}
   return {
-    grid: { left: 44, right: 40, top: 32, bottom: 24, containLabel: true },
-    legend: { show: true, right: 0, top: 0, itemWidth: 9, itemHeight: 9, textStyle: { fontSize: 10.5 } },
+    ...dualAxisLayout,
     tooltip: { renderMode: 'richText', trigger: 'axis' },
     xAxis: { type: 'category', data: t.days || [], axisTick: { show: false } },
     yAxis: [
-      { type: 'value', name: '亩', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { lineStyle: { color: '#eef3f0' } } },
-      { type: 'value', name: '个', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { show: false } }
+      { type: 'value', splitLine: { lineStyle: { color: '#eef3f0' } } },
+      { type: 'value', splitLine: { show: false } }
     ],
     series: [
-      { name: '作业面积', type: 'line', smooth: true, symbolSize: 6, data: t.area || [], lineStyle: { width: 2.5, color: '#146b45' }, itemStyle: { color: '#146b45' }, areaStyle: { color: 'rgba(31,174,107,.12)' } },
-      { name: '已识别异常作业', type: 'bar', yAxisIndex: 1, barWidth: 12, data: t.abnormal || [], itemStyle: { borderRadius: [4, 4, 0, 0], color: '#e08a12' } }
+      { name: '作业面积（亩）', type: 'line', smooth: true, symbolSize: 6, data: t.area || [], lineStyle: { width: 2.5, color: '#146b45' }, itemStyle: { color: '#146b45' }, areaStyle: { color: 'rgba(31,174,107,.12)' } },
+      { name: '已识别异常作业（个）', type: 'bar', yAxisIndex: 1, barWidth: 12, data: t.abnormal || [], itemStyle: { borderRadius: [4, 4, 0, 0], color: '#e08a12' } }
     ]
   }
 })
