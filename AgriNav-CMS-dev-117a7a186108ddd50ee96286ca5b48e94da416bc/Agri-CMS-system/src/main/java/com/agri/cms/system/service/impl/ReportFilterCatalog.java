@@ -41,8 +41,8 @@ final class ReportFilterCatalog {
         var ids = new TreeSet<String>();
         var phones = new TreeSet<String>();
         for (var row : rows) {
-            districts.put(text(row, "district_key"), text(row, "district"));
-            types.put(text(row, "work_key"), text(row, "work_name"));
+            if (!text(row, "district_key").isEmpty()) districts.put(text(row, "district_key"), text(row, "district"));
+            if (!text(row, "work_key").isEmpty()) types.put(text(row, "work_key"), text(row, "work_name"));
             String id = text(row, "assignee_id");
             String phone = text(row, "phone_number");
             if (id.matches("[1-9][0-9]{0,18}")) ids.add(id);

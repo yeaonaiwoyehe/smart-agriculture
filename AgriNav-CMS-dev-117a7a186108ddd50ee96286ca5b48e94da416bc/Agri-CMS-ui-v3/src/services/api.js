@@ -133,7 +133,6 @@ function dashboardNumber(value) {
  *   - 热力：GET /landPlot/heatmap（独立接口，不截断）
  *   - 地块总面积：GET /screen/getLandPlotsTotalArea
  *   - 作业完成率：GET /screen/getFinishedFarmWorkPercentage
- *   - 用户活跃率：GET /screen/getActiveUserPercentage
  * 各模块独立返回 { value/list, error }，页面据此展示 loading/空/403/错误。
  */
 function dashboardGated() {
@@ -168,16 +167,13 @@ export async function getDashboard() {
   const admin = isAdminUser()
   const tlOnly = !admin && isTeamLeader()
   const landsAllowed = admin || tlOnly
-  const [landRes, countRes, machineRes, areaRes, completionRes, activeRes, agentAuditRes] = await Promise.all([
+  const [landRes, countRes, machineRes, areaRes, completionRes] = await Promise.all([
     landsAllowed ? dashboardCall(() => listLandsForDashboard()) : Promise.resolve(dashboardGated()),
     landsAllowed ? dashboardCall(() => getDashboardLandCount()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => listMachines()) : Promise.resolve(dashboardGated()),
     admin ? dashboardCall(() => remote.remoteScreen.totalArea()) : Promise.resolve(dashboardGated()),
     // 完成率改为实时统计（原 /screen 接口读 Redis 日更缓存，数据变化后页面上是旧值）
-    admin ? dashboardCall(() => fetchFarmWorkCompletion()) : Promise.resolve(dashboardGated()),
-    admin ? dashboardCall(() => remote.remoteScreen.activeUser()) : Promise.resolve(dashboardGated()),
-    // 仅取真实分页总数，pageSize=1 避免拉取无用明细；total 为后端 TableDataInfo 原值
-    admin ? dashboardCall(() => listAgentAuditLogs({ pageNum: 1, pageSize: 1 })) : Promise.resolve(dashboardGated())
+    admin ? dashboardCall(() => fetchFarmWorkCompletion()) : Promise.resolve(dashboardGated())
   ])
 
   const lands = Array.isArray(landRes.value) ? landRes.value : []
@@ -213,10 +209,7 @@ export async function getDashboard() {
       total: completionRes.value?.total ?? null,
       error: completionRes.error,
       gated: !admin
-    },
-    activeRate: { value: dashboardNumber(activeRes.value?.percent), error: activeRes.error, gated: !admin },
-    // Agent 交互审计记录数（分页 total，不是工具调用次数/tokens）
-    agentAudit: { total: dashboardNumber(agentAuditRes.value?.total), error: agentAuditRes.error, gated: !admin }
+    }
   }
 }
 

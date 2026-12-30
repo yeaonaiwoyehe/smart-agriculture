@@ -64,8 +64,24 @@
     </div>
 
     <div class="grid cols-2 mt-3" v-if="canLoadReport">
-      <PanelCard title="农机效率排行" sub="按每小时有效作业面积排序">
-        <ChartPanel :option="machineOption" :height="252" />
+      <PanelCard title="农机效率排行" :sub="machineSummary">
+        <div v-if="machines.length" class="machine-list">
+          <div v-for="(m, i) in machines" :key="i" class="machine-row">
+            <span class="machine-rank">{{ m.eff == null ? '—' : i + 1 }}</span>
+            <div class="machine-info">
+              <div class="machine-name">{{ m.name }}</div>
+              <div class="machine-meta">{{ m.measured }} / {{ m.tasks }} 单可核算<template v-if="m.eff != null"> · {{ m.area }} 亩 · {{ formatHours(m.hours) }}</template></div>
+            </div>
+            <div class="machine-rate">
+              <template v-if="m.eff != null">
+                <b>{{ m.eff }}</b> 亩/小时
+                <div class="eff-track"><span :style="{ width: (machines[0].eff ? m.eff / machines[0].eff * 100 : 0) + '%' }" /></div>
+              </template>
+              <span v-else>暂无核算数据</span>
+            </div>
+          </div>
+        </div>
+        <el-empty v-else-if="!loading && !reportError" description="暂无可关联到农机的核算数据" :image-size="76" />
       </PanelCard>
       <PanelCard title="异常类型分布" sub="确认类与疑似类事件数（按事件计数，非作业单数）">
         <ChartPanel :option="pieOption" :height="252" />
@@ -73,14 +89,18 @@
     </div>
 
     <div class="grid cols-2 mt-3" v-if="canLoadReport">
-      <PanelCard title="机手工作量排行" sub="按作业面积排序，可点击表头切换" flush>
+      <PanelCard title="机手工作量排行" :sub="`共 ${visibleOperators.length} 人 · ${activeOperators} 人有作业记录 · 跨片区作业合并统计`" flush>
         <el-table :data="pagedOperators" size="small" style="width: 100%" :default-sort="{ prop: 'area', order: 'descending' }" @sort-change="onOpSort">
         <el-table-column prop="name" label="机手" min-width="100">
           <template #default="{ row }"><span class="cell-main">{{ row.name }}</span></template>
         </el-table-column>
-        <el-table-column prop="district" label="片区" min-width="110" />
+        <el-table-column prop="district" label="片区" min-width="86">
+          <template #default="{ row }">
+            <div v-for="part in (row.district || '—').split('、')" :key="part">{{ part }}</div>
+          </template>
+        </el-table-column>
         <el-table-column prop="area" label="作业面积（亩）" min-width="130" sortable="custom" align="right" />
-        <el-table-column prop="tasks" label="任务数" width="100" sortable="custom" align="right" />
+        <el-table-column prop="tasks" label="任务数" width="82" sortable="custom" align="right" />
         <el-table-column prop="rate" label="无确认异常占比" width="150" sortable="custom" align="right">
           <template #default="{ row }">
             <div v-if="row.rate != null" class="rate-cell">
@@ -91,8 +111,8 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="panel-pager">
-        <el-pagination v-model:current-page="opPage" :page-size="5" :total="sortedOperators.length" layout="total, prev, pager, next" size="small" />
+      <div v-if="sortedOperators.length > opPageSize" class="panel-pager">
+        <el-pagination v-model:current-page="opPage" :page-size="opPageSize" :total="sortedOperators.length" layout="total, prev, pager, next" size="small" />
       </div>
       </PanelCard>
       <PanelCard title="近期作业趋势" :sub="trendCutoff">
@@ -141,7 +161,7 @@ const anomalyCoverage = computed(() => {
 })
 const trendCutoff = computed(() => report.value.endDate ? `截至 ${report.value.endDate}` : '')
 const kpi = computed(() => report.value.kpi || {})
-const timeDim = ref('week')
+const timeDim = ref('month')
 const timeOptions = [
   { value: 'week', label: '近 7 天' },
   { value: 'month', label: '本月' },
@@ -157,6 +177,7 @@ function availableOptions(key, selected) {
   return [...options, { value: selected, label: previousLabels.get(key + ':' + selected) || '当前区间无匹配记录' }]
 }
 const opPage = ref(1)
+const opPageSize = 8
 const opSort = reactive({ prop: 'area', order: 'descending' })
 
 // S15.5A：只格式化后端返回的真实数值；缺失、空串、非数值统一显示「—」，
@@ -168,6 +189,7 @@ const num = (n) => {
 }
 const visibleDistricts = computed(() => report.value.district || [])
 const visibleOperators = computed(() => report.value.operator || [])
+const activeOperators = computed(() => visibleOperators.value.filter((row) => row.tasks > 0).length)
 const sortedOperators = computed(() => {
   const arr = [...visibleOperators.value]
   if (!opSort.order) return arr
@@ -180,7 +202,7 @@ const sortedOperators = computed(() => {
     return (first - second) * dir
   })
 })
-const pagedOperators = computed(() => sortedOperators.value.slice((opPage.value - 1) * 5, opPage.value * 5))
+const pagedOperators = computed(() => sortedOperators.value.slice((opPage.value - 1) * opPageSize, opPage.value * opPageSize))
 
 async function load() {
   // S14.53C-6B：finance 及未识别角色不发起报表请求（api.js getReport 已同步门禁）
@@ -225,7 +247,7 @@ function resetFilters() {
   filters.district = ''
   filters.workType = ''
   filters.operator = ''
-  selectPreset('week')
+  selectPreset('month')
   filters.dimension = '片区'
   opPage.value = 1
 }
@@ -273,16 +295,17 @@ const districtOption = computed(() => {
     ]
   }
 })
-const machineOption = computed(() => {
-  const list = [...(report.value.machineEff || [])].sort((a, b) => a.eff - b.eff)
-  return {
-    grid: { left: 64, right: 34, top: 16, bottom: 24, containLabel: true },
-    tooltip: { renderMode: 'richText', trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: { type: 'value', name: '亩/小时', nameTextStyle: { fontSize: 10, color: '#8b9992' }, splitLine: { lineStyle: { color: '#eef3f0' } } },
-    yAxis: { type: 'category', data: list.map((m) => m.name), axisTick: { show: false }, axisLabel: { fontSize: 10.5 } },
-    series: [{ name: '平均效率', type: 'bar', barWidth: 13, data: list.map((m) => m.eff), itemStyle: { borderRadius: [0, 5, 5, 0], color: '#146b45' }, label: { show: true, position: 'right', fontSize: 10, color: '#56645d' } }]
-  }
+const machines = computed(() => [...(report.value.machineEff || [])].sort((a, b) => (b.eff ?? -1) - (a.eff ?? -1)))
+const machineSummary = computed(() => {
+  const matched = machines.value.reduce((sum, m) => sum + m.tasks, 0)
+  const unmatched = (report.value.trajectoryCount || 0) - matched
+  return '按派单关联农机，短时作业的折算效率可能偏高' + (unmatched > 0 ? ` · ${unmatched} 单未匹配` : '')
 })
+function formatHours(hours) {
+  const seconds = Math.round(hours * 3600)
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((v, i) => v ? v + ['小时', '分', '秒'][i] : '').join('') || '不足1秒'
+}
 const pieOption = computed(() => ({
   tooltip: { renderMode: 'richText', trigger: 'item' },
   legend: { bottom: 0, itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 10.5 } },
@@ -340,7 +363,7 @@ function exportCsv() {
   const dim = filters.dimension
   let rows
   if (dim === '农机') {
-    rows = [['农机', '类型', '平均效率(亩/小时)', '作业面积(亩)', '作业时长(小时)'], ...(report.value.machineEff || []).map((m) => [m.name, m.model, m.eff, m.area, m.hours])]
+    rows = [['农机', '类型', '平均效率(亩/小时)', '作业面积(亩)', '作业时长(小时)', '可核算单数', '关联单数'], ...machines.value.map((m) => [m.name, m.model, m.eff, m.area, m.hours, m.measured, m.tasks])]
   } else if (dim === '机手') {
     rows = [['机手', '片区', '作业面积(亩)', '任务数', '无确认异常占比(%)'], ...visibleOperators.value.map((o) => [o.name, o.district, o.area, o.tasks, o.rate])]
   } else {
@@ -354,6 +377,19 @@ function exportCsv() {
 </script>
 
 <style scoped>
+.machine-list { max-height: 310px; overflow-y: auto; }
+.machine-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 4px; }
+.machine-row + .machine-row { border-top: 1px solid var(--border); }
+.machine-rank { text-align: center; color: var(--brand-700); font-size: 14px; font-weight: 700; }
+.machine-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.machine-meta, .machine-rate { color: var(--text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.machine-rate { min-width: 112px; text-align: right; }
+.machine-rate b { font-size: 15px; color: var(--text-1); }
+.eff-track { height: 5px; margin-top: 5px; border-radius: 4px; background: var(--surface-3); }
+.eff-track span { display: block; height: 100%; background: var(--brand-600); border-radius: inherit; }
+@media (max-width: 1440px) {
+  .grid.cols-2:has(.panel .el-table) { grid-template-columns: 1fr; }
+}
 .rate-cell {
   display: flex;
   align-items: center;

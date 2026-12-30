@@ -110,6 +110,7 @@ public interface ReportMapper {
     String TRAJECTORY_SOURCE = """
             trajectory_source AS (
                 SELECT ti.trajectory_info_id AS id, ti.phone_number, ti.start_time, ti.plot_id,
+                       ti.farm_work_id, ti.created_by,
                        ti.work_type AS raw_work_type, ti.start_time::date AS day, COALESCE(ti.area, 0) AS area,
                        CASE WHEN ti.area IS NOT NULL AND ti.area >= 0 AND ti.end_time > ti.start_time
                             THEN EXTRACT(EPOCH FROM (ti.end_time - ti.start_time)) / 3600.0 END AS hours,
@@ -218,14 +219,32 @@ public interface ReportMapper {
             </choose>
             """;
 
+    // 与机手管理共用 operator 角色。名册只补齐可见机手，不参与面积、任务或异常统计。
+    String ROSTER = """
+            roster AS (
+                SELECT u.user_id::text AS assignee_id, BTRIM(u.user_name) AS operator_key,
+                       COALESCE(d.dept_name, '未划分片区') AS district, 'dept:' || d.dept_id AS district_key
+                FROM public.sys_user u LEFT JOIN public.sys_dept d ON d.dept_id = u.dept_id
+                WHERE u.del_flag = '0' AND EXISTS (
+                    SELECT 1 FROM public.sys_user_role ur JOIN public.sys_role r ON r.role_id = ur.role_id
+                    WHERE ur.user_id = u.user_id AND r.role_key = 'operator' AND r.del_flag = '0'
+                )
+            ), visible_operators AS (
+                SELECT * FROM roster WHERE (#{window.scope.admin} OR #{window.scope.deptScoped})
+            """ + USER_DEPT_SCOPE + """
+            )
+            """;
+
     @Select(OPEN + "WITH " + TRAJECTORY_SOURCE + "," + DISPATCH_SOURCE + "," + SETTLEMENT_SOURCE + ","
-            + SETTLEMENT_DETAIL_SOURCE + """
+            + SETTLEMENT_DETAIL_SOURCE + "," + ROSTER + """
             SELECT district_key, district, work_key, work_name, phone_number, NULL::text AS assignee_id
             FROM trajectory_dimensions
             UNION
             SELECT district_key, district, work_key, work_name, NULL::text, assignee_id FROM dispatch_dimensions
             UNION
             SELECT district_key, district, work_key, work_name, phone_number, NULL::text FROM settlement_dimensions
+            UNION
+            SELECT district_key, district, NULL::text, NULL::text, operator_key, assignee_id FROM visible_operators
             """ + CLOSE)
     List<Map<String, Object>> selectFilterCatalog(@Param("window") Window window);
 
@@ -278,28 +297,43 @@ public interface ReportMapper {
             """ + CLOSE)
     List<Map<String, Object>> selectDistricts(@Param("window") Window window);
 
-    /** 作业单没有可靠的农机 ID 时，仅使用可唯一匹配的档案；模糊匹配不参与排名。 */
+    /** 同一农活、地块及机手的已完成派单必须能唯一确定农机。重复派单不重复累计轨迹。 */
     @Select(OPEN + TRAJECTORIES + """
-            , unique_machines AS (
-                SELECT phone_number, MIN(id) AS id
-                FROM public.agricultural_machinery
-                WHERE phone_number IS NOT NULL AND phone_number &lt;> ''
-                GROUP BY phone_number HAVING COUNT(*) = 1
+            , matched AS (
+                SELECT w.id, MIN(wd.machine_id) AS machine_id
+                FROM work w JOIN public.work_dispatch wd
+                  ON wd.farm_work_id = w.farm_work_id AND wd.plot_id = w.plot_id
+                 AND wd.status = 'COMPLETED' AND wd.dispatch_time &lt;= w.start_time
+                 AND (wd.assignee_id = NULLIF(w.created_by, '')
+                      OR (NULLIF(w.created_by, '') IS NULL AND wd.assignee_name = NULLIF(w.operator_key, '')))
+                WHERE NULLIF(BTRIM(wd.machine_id), '') IS NOT NULL
+                GROUP BY w.id HAVING COUNT(DISTINCT wd.machine_id) = 1
             )
             SELECT COALESCE(NULLIF(am.name, ''), am.id) AS name, mt.name AS model,
-                   SUM(w.area) AS area, SUM(w.hours) AS hours
-            FROM work w JOIN unique_machines um ON um.phone_number = w.phone_number
-            JOIN public.agricultural_machinery am ON am.id = um.id
+                   COUNT(*) AS tasks, COUNT(w.hours) AS measured,
+                   SUM(w.area) FILTER (WHERE w.hours IS NOT NULL) AS area, SUM(w.hours) AS hours
+            FROM work w JOIN matched m ON m.id = w.id
+            JOIN public.agricultural_machinery am ON am.id = m.machine_id
             LEFT JOIN public.agricultural_machinery_type mt ON mt.id = am.type_id
-            WHERE w.hours IS NOT NULL
-            GROUP BY am.id, am.name, mt.name ORDER BY area DESC, am.id
+            GROUP BY am.id, am.name, mt.name ORDER BY area DESC NULLS LAST, am.id
             """ + CLOSE)
     List<Map<String, Object>> selectMachineEfficiency(@Param("window") Window window);
 
-    @Select(OPEN + TRAJECTORIES + """
-            SELECT operator_key, district, SUM(area) AS area, COUNT(*) AS tasks,
-                   DENSE_RANK() OVER (ORDER BY operator_key) AS operator_number
-            FROM work GROUP BY operator_key, district ORDER BY area DESC, operator_key, district
+    @Select(OPEN + TRAJECTORIES + "," + ROSTER + """
+            , workload AS (
+                SELECT operator_key, STRING_AGG(DISTINCT district, '、' ORDER BY district) AS district,
+                       SUM(area) AS area, COUNT(*) AS tasks
+                FROM work GROUP BY operator_key
+            ), ranked AS (
+                SELECT * FROM workload
+                UNION ALL
+                SELECT v.operator_key, v.district, 0, 0 FROM visible_operators v
+                WHERE NOT EXISTS (SELECT 1 FROM workload w WHERE w.operator_key = v.operator_key)
+                  AND (#{window.filter.district,jdbcType=VARCHAR} IS NULL OR v.district_key = #{window.filter.district,jdbcType=VARCHAR})
+                  AND """ + DISPATCH_OPERATOR_FILTER + """
+            )
+            SELECT ranked.*, ROW_NUMBER() OVER (ORDER BY operator_key) AS operator_number
+            FROM ranked ORDER BY area DESC, tasks DESC, operator_key
             """ + CLOSE)
     List<Map<String, Object>> selectOperatorWorkload(@Param("window") Window window);
 

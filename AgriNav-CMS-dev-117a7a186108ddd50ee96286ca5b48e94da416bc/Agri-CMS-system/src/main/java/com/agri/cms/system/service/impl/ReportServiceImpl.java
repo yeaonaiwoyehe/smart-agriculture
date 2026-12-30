@@ -283,9 +283,16 @@ public class ReportServiceImpl implements ReportService {
             ReportVO.MachineEff machine = new ReportVO.MachineEff();
             machine.setName(text(row, "name"));
             machine.setModel(text(row, "model"));
-            machine.setArea(decimal(row, "area"));
-            machine.setHours(decimal(row, "hours"));
-            machine.setEff(machine.getArea().divide(machine.getHours(), 2, RoundingMode.HALF_UP));
+            machine.setTasks(integer(row, "tasks"));
+            machine.setMeasured(integer(row, "measured"));
+            if (machine.getMeasured() > 0) {
+                machine.setArea(decimal(row, "area"));
+                machine.setHours(decimal(row, "hours"));
+                machine.setEff(machine.getArea().divide(machine.getHours(), 2, RoundingMode.HALF_UP));
+            } else {
+                machine.setArea(null);
+                machine.setHours(null);
+            }
             result.add(machine);
         }
         return result;
@@ -293,17 +300,16 @@ public class ReportServiceImpl implements ReportService {
 
     private List<ReportVO.Operator> buildOperators(Window window, List<Assessment> assessed,
                                                    Map<String, String> labelsByPhone) {
-        record OperatorDistrict(String operator, String district) { }
-        Map<OperatorDistrict, Counts> byOperator = new HashMap<>();
+        Map<String, Counts> byOperator = new HashMap<>();
         for (Assessment row : assessed) {
-            byOperator.merge(new OperatorDistrict(row.operator(), row.district()), row.counts(), Counts::plus);
+            byOperator.merge(row.operator(), row.counts(), Counts::plus);
         }
 
         List<ReportVO.Operator> result = new ArrayList<>();
         for (Map<String, Object> row : reportMapper.selectOperatorWorkload(window)) {
             String district = text(row, "district");
             String operatorKey = text(row, "operator_key");
-            Counts counts = byOperator.getOrDefault(new OperatorDistrict(operatorKey, district), Counts.ZERO);
+            Counts counts = byOperator.getOrDefault(operatorKey, Counts.ZERO);
             ReportVO.Operator operator = new ReportVO.Operator();
             operator.setName(operatorKey.isEmpty() ? "未关联机手"
                     : labelsByPhone.getOrDefault(operatorKey, "机手 " + integer(row, "operator_number")));

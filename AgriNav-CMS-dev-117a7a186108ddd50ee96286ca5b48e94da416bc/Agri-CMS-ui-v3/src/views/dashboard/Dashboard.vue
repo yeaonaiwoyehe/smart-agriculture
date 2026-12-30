@@ -1,44 +1,41 @@
 <template>
-  <div class="page" v-loading="loading">
-    <PageHeader title="运营总览" desc="地块 · 农机 · 作业数据概览">
-      <template #actions>
-        <el-button :icon="Refresh" @click="load">刷新</el-button>
-        <el-button type="primary" :icon="MagicStick" @click="store.openAssistant('MA-04')">AI 运营分析</el-button>
-      </template>
-    </PageHeader>
-
-    <!-- 今日运营条（老板/管理者视角）：一眼看出团队现在卡在哪，而不是"平台有多少东西" -->
-    <div v-if="adminAll" class="ops-strip">
-      <div
-        v-for="o in opsItems"
-        :key="o.key"
-        class="ops-item"
-        :class="o.tone"
-        :title="o.hint"
-        @click="router.push(o.path)"
-      >
-        <div class="ops-top">
-          <span class="ops-num">{{ o.value }}</span>
-          <span class="ops-unit">{{ o.unit }}</span>
+  <div class="page overview" v-loading="loading">
+    <section class="overview-hero">
+      <svg class="field-lines" aria-hidden="true" viewBox="0 0 840 220" preserveAspectRatio="none">
+        <path v-for="i in 25" :key="i" :d="`M${i * 29 - 160} 245 C${i * 30 + 14} 39 ${i * 12 + 470} 218 ${i * 17 + 426} -28`" />
+      </svg>
+      <header class="overview-head">
+        <div class="overview-title">
+          <h1>运营总览</h1>
+          <span v-if="updatedAt">更新于 {{ updatedAt }}</span>
         </div>
-        <div class="ops-label">{{ o.label }}</div>
-        <div class="ops-hint">{{ o.hint }}</div>
+        <div class="overview-actions">
+          <button type="button" :disabled="loading" @click="load"><el-icon><Refresh /></el-icon>刷新</button>
+          <button type="button" class="analyse" @click="store.openAssistant('MA-04')"><el-icon><MagicStick /></el-icon>AI 运营分析</button>
+        </div>
+      </header>
+      <div v-if="adminAll" class="ops-strip">
+        <button v-for="o in opsItems" :key="o.path" type="button" class="ops-item" :title="o.hint" @click="router.push(o.path)">
+          <span class="ops-label"><i :class="o.tone" />{{ o.label }}</span>
+          <span class="ops-total">{{ o.value }}<small>{{ o.unit }}</small></span>
+          <el-icon class="ops-arrow"><ArrowRight /></el-icon>
+        </button>
       </div>
-    </div>
+    </section>
 
-    <!-- admin：运营总览原有全局指标，保持既有行为不变 -->
-    <div class="grid stat-grid" v-if="adminAll">
-      <StatCard label="地块总数" :value="landCount" unit="块" icon="MapLocation" :foot="landsFoot" />
-      <StatCard label="地块总面积" :value="areaText" unit="亩" icon="DataLine" :foot="areaFoot" />
-      <StatCard label="农机总数" :value="machineTotalText" unit="台" icon="Van" tone="blue" :foot="machineFoot" />
-      <StatCard label="已上架农机" :value="listedText" unit="台" icon="Van" tone="blue"
-        foot="上架状态，非实时在线" />
-      <StatCard label="农活完成率" :value="completionText" unit="%" icon="CircleCheck" tone="amber"
-        :foot="completionFoot" />
-      <StatCard label="用户活跃率" :value="activeText" unit="%" icon="DataLine" tone="amber" :foot="activeFoot" />
-      <StatCard label="派单完成率" :value="ops.dispatchRate" unit="%" icon="Promotion" tone="blue"
-        foot="派单口径：已完成 / 已派单，与农活完成率分母不同" />
-    </div>
+    <section v-if="adminAll" class="metric-groups" aria-label="运营指标">
+      <div v-for="group in metricGroups" :key="group.title" class="metric-group card" :class="group.tone">
+        <div class="metric-title">
+          <el-icon><component :is="group.icon" /></el-icon>{{ group.title }}
+        </div>
+        <div class="metric-pair">
+          <div v-for="item in group.items" :key="item.label" class="metric" :title="item.hint">
+            <span>{{ item.label }}</span>
+            <div class="metric-value">{{ item.value }}<small>{{ item.unit }}</small></div>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- S15.4 队长工作台：全部数据来自后端已按片区过滤的真实接口，逐模块错误隔离 -->
     <template v-if="tlUser">
@@ -112,70 +109,53 @@
       </div>
     </div>
 
-    <!-- 进行中作业 + 地图：一栏看人在干什么，一栏看位置；finance 整体隐藏 -->
-    <div class="mt-3 dash-split" v-if="!financeUser">
-      <PanelCard title="进行中作业" :sub="workingSub" flush>
+    <div v-if="adminAll || tlUser" class="mt-3 dash-split" :class="{ 'map-only': tlUser }">
+      <PanelCard class="map-card" title="作业分布" :sub="mapSub">
         <template #extra>
-          <el-button text size="small" @click="$router.push('/dispatch')">去调度 →</el-button>
+          <button class="panel-link" type="button" @click="router.push(tlUser ? '/lands' : '/monitor')">
+            {{ tlUser ? '查看地块' : '实时监控' }}<el-icon><ArrowRight /></el-icon>
+          </button>
         </template>
-        <div v-if="workingError" class="pad-alert">
-          <el-alert type="warning" :closable="false" show-icon :title="workingError" />
-        </div>
-        <div v-else-if="!workingRows.length" class="pad-empty">
-          <el-empty description="当前没有机手在作业" :image-size="70" />
-        </div>
-        <table v-else class="wk-table">
-          <thead>
-            <tr>
-              <th>机手</th>
-              <th>作业内容</th>
-              <th>农机</th>
-              <th>派单时间</th>
-              <th>截止</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="w in workingRows" :key="w.id">
-              <td class="wk-strong">{{ w.assigneeNick || w.assigneeName || '—' }}</td>
-              <td :title="w.farmWorkName">{{ w.farmWorkName || '—' }}</td>
-              <td>{{ w.machineName || '—' }}</td>
-              <td class="wk-mono">{{ (w.dispatchTime || w.acceptTime || '').slice(5, 16) || '—' }}</td>
-              <td class="wk-mono">{{ (w.deadline || '').slice(5, 10) || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <FarmMap v-if="lands.length || locatedMachines.length" :lands="lands" :machines="locatedMachines" :height="318"
+          @select-land="goLand" @select-machine="goMachine" />
+        <el-empty v-else-if="!loading" description="暂无可展示的地块或农机" :image-size="80" />
       </PanelCard>
 
-      <PanelCard title="地图化作业分布" :sub="mapSub" flush>
+      <PanelCard v-if="adminAll" class="jobs-card" title="作业动态" :sub="workingSub">
         <template #extra>
-          <el-button text size="small" @click="$router.push('/monitor')">实时监控 →</el-button>
+          <button type="button" class="panel-link" @click="router.push('/dispatch')">作业调度<el-icon><ArrowRight /></el-icon></button>
         </template>
-        <div v-if="mapErrors.length" class="pad-alert">
-          <el-alert type="warning" :closable="false" show-icon title="部分地图数据加载失败">
-            <ul class="err-list">
-              <li v-for="item in mapErrors" :key="item.key">{{ item.label }}：{{ item.error.message }}</li>
-            </ul>
-          </el-alert>
+        <div class="jobs-tabs">
+          <button v-for="tab in jobTabs" :key="tab.status" type="button" :aria-pressed="tab.status === jobStatus"
+            @click="jobStatus = tab.status">{{ tab.label }}</button>
         </div>
-        <FarmMap :lands="lands" :machines="machines" :height="300"
-          @select-land="goLand" @select-machine="goMachine" />
-        <div v-if="!mapErrors.length && !lands.length && !machines.length" class="pad-empty">
-          <el-empty description="暂无地块或农机数据" :image-size="70" />
-        </div>
+        <el-alert v-if="currentJobs.error" type="warning" :closable="false" show-icon :title="currentJobs.error" />
+        <ul v-else-if="currentJobs.list.length" class="jobs-list">
+          <li v-for="w in currentJobs.list" :key="w.id">
+            <span class="job-symbol"><el-icon><component :is="jobStatus === 'ACCEPTED' ? Timer : CircleCheck" /></el-icon></span>
+            <div class="job-main">
+              <strong :title="w.farmWorkName">{{ w.farmWorkName || w.workTypeName || w.dispatchNo || '未命名作业' }}</strong>
+              <span :title="w.machineName">{{ w.assigneeNick || w.assigneeName || '未指定机手' }} · {{ w.machineName || '未指定农机' }}</span>
+            </div>
+            <div class="job-time" :title="'派单时间 ' + (w.dispatchTime || '—')">
+              <span>{{ jobStatus === 'ACCEPTED' ? '截止时间' : '完成时间' }}</span>
+              <time>{{ jobTime(w) }}</time>
+            </div>
+          </li>
+        </ul>
+        <el-empty v-else-if="!loading" :description="jobStatus === 'ACCEPTED' ? '当前没有进行中的派单' : '暂无已完成派单'" :image-size="72" />
       </PanelCard>
     </div>
-
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { MagicStick, Refresh, Promotion, Tickets, TrendCharts, ChatDotRound, View, Warning, Document } from '@element-plus/icons-vue'
+import { MagicStick, Refresh, Promotion, Tickets, TrendCharts, ChatDotRound, ArrowRight, Timer, CircleCheck, MapLocation, Van } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 import { isAdminUser, isTeamLeader, isFinance } from '@/stores/permission'
-import { getDashboard, getLeaderDashboard, getDispatchStats, listAgentAlerts, listReviewRequests, listDispatches, getReport } from '@/services/api'
-import PageHeader from '@/components/PageHeader.vue'
+import { getDashboard, getLeaderDashboard, getDispatchStats, listAgentAlerts, listReviewRequests, listDispatches } from '@/services/api'
 import PanelCard from '@/components/PanelCard.vue'
 import StatCard from '@/components/StatCard.vue'
 import FarmMap from '@/components/FarmMap.vue'
@@ -187,9 +167,6 @@ const router = useRouter()
 const adminAll = computed(() => isAdminUser())
 const tlUser = computed(() => !adminAll.value && isTeamLeader())
 const financeUser = computed(() => isFinance())
-// 队长所属片区来自 /getInfo.departmentNames（真实字段），仅用于范围说明文案，不参与过滤。
-const districtScope = computed(() => (store.departmentNames?.length ? store.departmentNames.join('、') : '所属片区'))
-
 const loading = ref(false)
 const data = ref(null)
 const fatalError = ref(null)
@@ -232,6 +209,7 @@ function leaderFoot(key) {
 
 const lands = computed(() => data.value?.lands?.list || [])
 const machines = computed(() => data.value?.machines?.list || [])
+const locatedMachines = computed(() => machines.value.filter((m) => m.pos || m.lnglat))
 
 function fmtNumber(value, digits = 1) {
   if (value === null || value === undefined || value === '') return '—'
@@ -284,27 +262,7 @@ const completionFoot = computed(() => {
   const counts = d?.total
     ? `已完成 ${d.finished} / ${d.total} 单`
     : '已完成 / 全部（不含已删除）'
-  return dayOverDayText.value ? `${counts} · ${dayOverDayText.value}` : counts
-})
-
-const activeText = computed(() => {
-  if (data.value?.activeRate?.error) return '—'
-  return fmtNumber(data.value?.activeRate?.value)
-})
-const activeFoot = computed(() => {
-  if (data.value?.activeRate?.error) return data.value.activeRate.error.message
-  if (data.value?.activeRate?.value === null) return '暂无数据'
-  return '当日活跃用户占比'
-})
-
-const agentAuditText = computed(() => {
-  if (data.value?.agentAudit?.error) return '—'
-  return fmtNumber(data.value?.agentAudit?.total, 0)
-})
-const agentAuditFoot = computed(() => {
-  if (data.value?.agentAudit?.error) return data.value.agentAudit.error.message
-  if (data.value?.agentAudit?.total === null) return '暂无数据'
-  return '审计记录数，不是工具调用次数'
+  return counts
 })
 
 const moduleErrors = computed(() => {
@@ -315,13 +273,9 @@ const moduleErrors = computed(() => {
     { key: 'machines', label: '农机', error: data.value.machines?.error },
     { key: 'area', label: '地块总面积', error: data.value.totalArea?.error },
     { key: 'completion', label: '作业完成率', error: data.value.completionRate?.error },
-    { key: 'active', label: '用户活跃率', error: data.value.activeRate?.error },
-    { key: 'agentAudit', label: 'Agent 审计', error: data.value.agentAudit?.error }
   ]
   return items.filter((i) => i.error)
 })
-
-const mapErrors = computed(() => moduleErrors.value.filter((i) => ['lands', 'machines'].includes(i.key)))
 
 const mapSub = computed(() => {
   if (!data.value) return '地图加载中'
@@ -331,104 +285,73 @@ const mapSub = computed(() => {
   const totalText = (total === null || total === undefined) ? '未知' : String(total)
   // S14.53C-6B：team_leader 农机按角色门禁不加载，副标题只声明地块范围，避免“0 台”误导
   if (tlUser.value) return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块`
-  return `地图展示 ${lands.value.length} 块 / 共 ${totalText} 块 · ${data.value?.machines?.listedCount ?? 0} 台已上架农机`
+  const location = data.value.machines?.error ? '农机数据暂不可用'
+    : locatedMachines.value.length ? `${locatedMachines.value.length} 台农机有定位` : '暂无农机定位'
+  return `已展示 ${lands.value.length} / ${totalText} 块地块 · ${location}`
 })
 
-/* ---- 今日运营条：管理者视角看"团队现在卡在哪"，不是"我有什么待办" ---- */
-const ops = ref({ dispatched: '—', working: '—', timeout: '—', alertPending: '—', reviewPending: '—', dispatchRate: '—' })
-const opsLoading = ref(false)
+const updatedAt = ref('')
+const ops = ref({})
+const opsItems = computed(() => [
+  { label: '进行中作业', value: ops.value.working ?? '—', unit: '单', tone: 'green', path: '/monitor', hint: '查看实时作业监控' },
+  { label: '超时未完成', value: ops.value.timeout ?? '—', unit: '单', tone: 'amber', path: '/dispatch', hint: '查看作业调度' },
+  { label: '待处理异常', value: ops.value.alertPending ?? '—', unit: '条', tone: 'red', path: '/agent/alerts', hint: '查看异常工单' },
+  { label: '待复核', value: ops.value.reviewPending ?? '—', unit: '单', tone: 'blue', path: '/workorders', hint: '待初核和待终审的复核申请' }
+])
+const metricGroups = computed(() => [
+  { title: '地块资源', icon: MapLocation, tone: 'land', items: [
+    { label: '地块总数', value: landCount.value, unit: '块', hint: landsFoot.value },
+    { label: '地块总面积', value: areaText.value, unit: '亩', hint: areaFoot.value }
+  ] },
+  { title: '农机资源', icon: Van, tone: 'fleet', items: [
+    { label: '农机总数', value: machineTotalText.value, unit: '台', hint: machineFoot.value },
+    { label: '已上架农机', value: listedText.value, unit: '台', hint: '按农机档案的上架状态统计' }
+  ] },
+  { title: '任务进度', icon: TrendCharts, tone: 'progress', items: [
+    { label: '农活完成率', value: completionText.value, unit: '%', hint: completionFoot.value },
+    { label: '派单完成率', value: pctOrDash(ops.value.dispatchRate), unit: '%', hint: '已完成派单占全部派单的比例' }
+  ] }
+])
+
+const jobTabs = [
+  { status: 'ACCEPTED', label: '进行中' },
+  { status: 'COMPLETED', label: '已完成' }
+]
+const jobStatus = ref('ACCEPTED')
+const jobs = ref({})
+const currentJobs = computed(() => jobs.value[jobStatus.value] || { list: [] })
+const workingSub = computed(() => {
+  const count = currentJobs.value.total
+  return count == null ? '' : count > 4 ? `共 ${count} 单 · 按派单时间展示最近 4 单` : `共 ${count} 单`
+})
+function jobTime(row) {
+  const value = jobStatus.value === 'ACCEPTED' ? row.deadline : row.completeTime
+  return value ? value.slice(5, 16).replace('T', ' ') : '—'
+}
 
 async function loadOps() {
-  if (!adminAll.value) return
-  opsLoading.value = true
-  // 逐项容错：某个接口失败只让该项显示「—」，不影响其他项
-  const safe = async (fn, fallback = '—') => {
-    try {
-      return await fn()
-    } catch (e) {
-      return fallback
-    }
-  }
-  const [dispatch, alerts, reviews] = await Promise.all([
-    safe(() => getDispatchStats(), null),
-    safe(() => listAgentAlerts({ pageNum: 1, pageSize: 1, status: 'PENDING' }), null),
-    safe(() => listReviewRequests({ pageNum: 1, pageSize: 200 }), null)
+  const [dispatch, alerts, reviews, ...pages] = await Promise.all([
+    getDispatchStats().catch(() => null),
+    listAgentAlerts({ pageNum: 1, pageSize: 1, status: 'PENDING' }).catch(() => null),
+    listReviewRequests({ pageNum: 1, pageSize: 1000 }).catch(() => null),
+    ...jobTabs.map(({ status }) => listDispatches({ status, pageNum: 1, pageSize: 4 })
+      .catch(() => ({ list: [], error: '派单加载失败，请刷新重试' })))
   ])
-  const pendingReviews = Array.isArray(reviews)
-    ? reviews.filter((r) => String(r.status || '').toUpperCase().includes('PEND')).length
-    : '—'
   ops.value = {
-    dispatched: dispatch ? String(dispatch.dispatched ?? 0) : '—',
-    working: dispatch ? String(dispatch.accepted ?? 0) : '—',
-    timeout: dispatch ? String(dispatch.timeout ?? 0) : '—',
-    alertPending: alerts ? String(alerts.total ?? 0) : '—',
-    reviewPending: String(pendingReviews),
-    dispatchRate: dispatch && dispatch.completionRate !== null && dispatch.completionRate !== undefined
-      ? Number(dispatch.completionRate).toFixed(1)
-      : '—'
+    working: dispatch?.accepted,
+    timeout: dispatch?.timeout,
+    alertPending: alerts?.total,
+    reviewPending: reviews?.filter((r) => r.status === 0 || r.status === 1).length,
+    dispatchRate: dispatch?.completionRate
   }
-  opsLoading.value = false
+  jobs.value = Object.fromEntries(jobTabs.map(({ status }, i) => [status, pages[i]]))
+  if (!updatedAt.value && !pages[0].error && !pages[0].list.length && pages[1].list.length) jobStatus.value = 'COMPLETED'
 }
 
-const opsItems = computed(() => [
-  // 取消「接收」环节：派单即生效，不再有「待接单」指标
-  { key: 'working', label: '机手作业中', value: ops.value.working, unit: '单', tone: 'green', path: '/monitor', hint: '已派单、正在田间作业' },
-  { key: 'timeout', label: '超时未完成', value: ops.value.timeout, unit: '单', tone: 'red', path: '/dispatch', hint: '超过截止时间仍未完成' },
-  { key: 'alertPending', label: '待处理异常', value: ops.value.alertPending, unit: '条', tone: 'red', path: '/monitor', hint: '机手上报的异常还没处置' },
-  { key: 'review', label: '待复核', value: ops.value.reviewPending, unit: '单', tone: 'blue', path: '/workorders', hint: '面积/轨迹争议等复核申请' }
-])
-/* ---- 进行中作业（派单 status=ACCEPTED）：老板视角看"谁在干活" ---- */
-const workingRows = ref([])
-const workingError = ref('')
-const workingSub = computed(() => {
-  if (workingError.value) return '接口不可用'
-  if (!workingRows.value.length) return '暂无作业中的派单'
-  return `共 ${workingRows.value.length} 单进行中`
-})
-
-async function loadWorking() {
-  if (!adminAll.value) return
-  try {
-    const res = await listDispatches({ status: 'ACCEPTED', pageNum: 1, pageSize: 5 })
-    workingRows.value = res.list || []
-    workingError.value = ''
-  } catch (e) {
-    workingRows.value = []
-    workingError.value = '进行中作业加载失败：' + (e?.message || '接口不可用')
-  }
-}
-
-/* ---- 环比：用报表 7 日趋势的最后两天算"较昨日" ---- */
-const reportTrend = ref(null)
-async function loadReportTrend() {
-  if (!adminAll.value) return
-  try {
-    const rep = await getReport('week')
-    reportTrend.value = rep?.trend7 || null
-  } catch (e) {
-    reportTrend.value = null
-  }
-}
-const dayOverDay = computed(() => {
-  const t = reportTrend.value
-  if (!t?.area?.length || t.area.length < 2) return null
-  const n = t.area.length
-  const today = Number(t.area[n - 1]) || 0
-  const yesterday = Number(t.area[n - 2]) || 0
-  if (yesterday <= 0) return { today, yesterday, pct: null }
-  return { today, yesterday, pct: ((today - yesterday) / yesterday) * 100 }
-})
-const dayOverDayText = computed(() => {
-  const d = dayOverDay.value
-  if (!d) return ''
-  if (d.pct === null) return d.today > 0 ? `今日 ${d.today.toFixed(1)} 亩，昨日无作业` : ''
-  const sign = d.pct >= 0 ? '+' : ''
-  return `今日 ${d.today.toFixed(1)} 亩，较昨日 ${sign}${d.pct.toFixed(0)}%`
-})
 async function load() {
   // S14.53C-6B / S15.4：finance 及未识别角色不发起任何 Dashboard 数据请求（api.js 层已同步门禁）。
   // team_leader 走 getLeaderDashboard（真实片区接口聚合），admin 走原 getDashboard（全局指标）。
-  if (financeUser.value) return
+  if (loading.value || (!adminAll.value && !tlUser.value)) return
   loading.value = true
   fatalError.value = null
   try {
@@ -440,12 +363,10 @@ async function load() {
         machines: { list: [] }
       }
     } else {
-      data.value = await getDashboard()
-      // 与主体数据并行拉取今日运营指标、进行中作业与环比
-      loadOps()
-      loadWorking()
-      loadReportTrend()
+      const [summary] = await Promise.all([getDashboard(), loadOps()])
+      data.value = summary
     }
+    updatedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
   } catch (err) {
     fatalError.value = '运营数据加载失败，请稍后重试。'
   } finally {
@@ -464,84 +385,105 @@ onMounted(load)
 </script>
 
 <style scoped>
-/* 进行中作业 + 地图 两栏 */
-.dash-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 14px;
-  align-items: start;
-}
-@media (max-width: 1200px) {
-  .dash-split { grid-template-columns: 1fr; }
-}
-.wk-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.wk-table th {
-  text-align: left;
-  font-weight: 600;
-  color: var(--text-3);
-  font-size: 11px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-2);
-  white-space: nowrap;
-}
-.wk-table td {
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-2);
-  max-width: 220px;
+.overview { container-type: inline-size; }
+.overview-hero {
+  position: relative;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  border-radius: 18px;
+  padding: 19px 24px 17px;
+  color: #fff;
+  background: radial-gradient(ellipse at 88% 10%, #237558 0%, transparent 64%), linear-gradient(105deg, #0b372c, #10513f);
+  box-shadow: 0 6px 18px rgba(15, 65, 46, .09);
 }
-.wk-table tr:hover td { background: #f7fbf9; }
-.wk-strong { color: var(--text-1); font-weight: 600; }
-.wk-mono { font-variant-numeric: tabular-nums; }
-/* 今日运营条 */
-.ops-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
-  margin-bottom: 14px;
+.field-lines { position: absolute; inset: 0 0 0 auto; width: 68%; height: 100%; fill: none; stroke: #b0efc0; stroke-width: 1; opacity: .12; pointer-events: none; }
+.overview-head, .overview-title, .overview-actions, .ops-label, .overview-actions button, .metric-title, .panel-link, .jobs-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.ops-item {
-  background: #fff;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--brand-600);
-  border-radius: 10px;
-  padding: 12px 14px;
-  cursor: pointer;
-  transition: box-shadow 0.15s ease, transform 0.15s ease;
-}
-.ops-item:hover {
-  box-shadow: 0 6px 18px rgba(18, 52, 36, 0.1);
-  transform: translateY(-1px);
-}
-.ops-item.amber { border-left-color: #d97706; }
-.ops-item.green { border-left-color: #16a34a; }
-.ops-item.red { border-left-color: #dc2626; }
-.ops-item.blue { border-left-color: #2563eb; }
-.ops-top { display: flex; align-items: baseline; gap: 3px; }
-.ops-num { font-size: 24px; font-weight: 750; line-height: 1.1; color: var(--text-1); font-variant-numeric: tabular-nums; }
-.ops-unit { font-size: 11px; color: var(--text-3); }
-.ops-label { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
-.ops-hint { margin-top: 2px; font-size: 10.5px; color: var(--text-3); }
-.stat-grid { grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
-.quick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.quick-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; transition: border-color .15s; }
+.overview-head { position: relative; justify-content: space-between; flex-wrap: wrap; }
+.overview-title { gap: 16px; flex-wrap: wrap; }
+.overview-title h1 { color: white; font-size: 23px; letter-spacing: .5px; line-height: 1.35; }
+.overview-title span { font-size: 12px; color: #ccdfd7; }
+.overview button { cursor: pointer; font-family: inherit; border: 0; }
+.overview-actions button { padding: 8px 13px; border-radius: 9px; background: #ffffff18; color: white; font-size: 13px; font-weight: 550; }
+.overview-actions .analyse { background: #e0f9db; color: #0a4932; }
+.overview-actions button:hover { background: #fff; color: #0a4932; }
+.ops-strip { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 17px; padding-top: 15px; border-top: 1px solid #ffffff2b; }
+.ops-item { position: relative; display: grid; gap: 6px; color: #fff; text-align: left; padding: 3px 24px; background: transparent; }
+.ops-item:first-child { padding-left: 0; }
+.ops-item + .ops-item { border-left: 1px solid #ffffff29; }
+.ops-item:hover { background: #ffffff09; }
+.ops-label { color: #e2f1e9; font-size: 13px; }
+.ops-label i { width: 7px; height: 7px; border-radius: 50%; background: #88e3a9; }
+.ops-label .red { background: #ff998a; }
+.ops-label .amber { background: #ffcc79; }
+.ops-label .blue { background: #99cefc; }
+.ops-total, .metric-value { font-weight: 650; font-size: 28px; line-height: 1.18; font-variant-numeric: tabular-nums; letter-spacing: -.6px; }
+.ops-total small, .metric-value small { font-size: 12px; font-weight: 400; margin-left: 5px; letter-spacing: 0; color: #c4e0d4; }
+.ops-arrow { position: absolute; top: calc(50% - 7px); right: 20px; color: #b2d8c7; }
+.ops-item:hover .ops-arrow { transform: translateX(3px); color: white; }
+.metric-groups, .dash-split { display: grid; gap: 14px; margin-top: 14px; }
+.metric-groups { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.metric-group { padding: 16px 19px 18px; min-width: 0; }
+.metric-title { color: var(--text-1); font-weight: 650; font-size: 14px; }
+.metric-title .el-icon, .quick-icon { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 9px; font-size: 17px; color: var(--brand-700); background: #e7f6ed; }
+.fleet .el-icon, .quick-icon.blue { color: #315fac; background: #edf3ff; }
+.progress .el-icon { color: #aa6514; background: #fff3dd; }
+.metric-pair { display: grid; grid-template-columns: .94fr 1.06fr; margin-top: 12px; }
+.metric { color: var(--text-2); font-size: 12px; }
+.metric + .metric { border-left: 1px solid var(--border); padding-left: clamp(12px, 1.7cqw, 28px); }
+.metric-value { color: var(--text-1); font-size: clamp(19px, 2cqw, 27px); margin-top: 5px; overflow-wrap: anywhere; }
+.metric-value small { color: var(--text-2); }
+.dash-split { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+.dash-split.map-only { grid-template-columns: minmax(0, 1fr); }
+.dash-split :deep(.panel-head) { padding: 17px 19px 0; }
+.dash-split :deep(.panel-title) { font-size: 16px; gap: 9px; }
+.dash-split :deep(.panel-title .dot) { height: 15px; width: 4px; border-radius: 3px; background: var(--brand-600); }
+.dash-split :deep(.panel-sub) { font-size: 12px; margin-top: 4px; color: var(--text-2); }
+.dash-split :deep(.panel-body) { padding: 14px 19px 18px; }
+.panel-link { color: var(--brand-700); font-size: 13px; white-space: nowrap; font-weight: 550; background: none; padding: 6px 0; gap: 4px; }
+.panel-link:hover { color: var(--brand-500); }
+.jobs-tabs { padding: 3px; background: var(--surface-3); border-radius: 9px; }
+.jobs-tabs button { flex: 1; padding: 7px; font-size: 12px; border-radius: 7px; background: none; color: var(--text-2); }
+.jobs-tabs button[aria-pressed=true] { background: #fff; color: var(--brand-700); box-shadow: 0 1px 4px #153e2b19; font-weight: 650; }
+.jobs-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.jobs-list li { display: flex; align-items: center; gap: 12px; min-height: 68px; }
+.jobs-list li + li { border-top: 1px solid var(--border); }
+.job-symbol { display: grid; place-items: center; flex: 0 0 32px; height: 32px; background: var(--brand-50); color: var(--brand-600); border-radius: 50%; font-size: 17px; }
+.job-main, .job-time { display: grid; gap: 3px; font-size: 12px; color: var(--text-2); }
+.job-main { min-width: 0; flex: 1; }
+.job-main > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-main strong { color: var(--text-1); font-size: 13px; font-weight: 600; }
+.job-time { text-align: right; color: #718078; font-size: 11px; }
+.job-time time { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-2); }
+.stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.quick-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.quick-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; }
 .quick-card:hover { border-color: var(--brand-500); }
-.quick-icon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: var(--brand-600); background: var(--brand-50); font-size: 18px; }
-.quick-icon.blue { color: #2563eb; background: #eff6ff; }
 .quick-title { font-size: 13px; font-weight: 600; }
 .quick-desc { font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
 .err-list { margin: 6px 0; padding-left: 18px; font-size: 12px; line-height: 1.7; }
-.pad-alert { padding: 10px 14px; }
-.pad-empty { padding: 18px 14px; }
-@media (max-width: 900px) {
-  .quick-actions { grid-template-columns: 1fr; }
+@container (max-width: 920px) {
+  .dash-split { grid-template-columns: minmax(0, 1fr); }
+  .metric-group { padding: 13px; }
+  .ops-item { padding-left: 14px; }
+  .ops-arrow { right: 10px; }
+}
+@container (max-width: 775px) {
+  .metric-groups { grid-template-columns: 1fr; gap: 9px; }
+  .metric-group { display: grid; grid-template-columns: 1fr 2fr; align-items: center; }
+  .metric-pair { margin-top: 0; }
+  .ops-strip, .quick-actions, .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
+  .ops-item:nth-child(odd) { border: 0; padding-left: 0; }
+  .overview-hero { padding: 16px; }
+}
+@container (max-width: 480px) {
+  .metric-group, .quick-actions { grid-template-columns: 1fr; }
+  .metric-pair { margin-top: 10px; }
+  .ops-arrow, .job-symbol { display: none; }
+  .overview-title { gap: 8px; }
+  .ops-item { padding-right: 0; }
+  .dash-split :deep(.panel-head) { flex-wrap: wrap; }
 }
 </style>

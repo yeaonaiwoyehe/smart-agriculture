@@ -367,11 +367,18 @@ public class ReportVO {
         }
     }
 
-    /** 农机效率：按农机（电话）聚合平均效率。 */
+    /** 按派单确定农机，仅面积与时长均可用的作业参与效率计算。 */
     public static class MachineEff {
         private String name;
         private String model;
         private BigDecimal eff;
+        private int tasks;
+        private int measured;
+
+        public int getTasks() { return tasks; }
+        public void setTasks(int tasks) { this.tasks = tasks; }
+        public int getMeasured() { return measured; }
+        public void setMeasured(int measured) { this.measured = measured; }
         private BigDecimal area = BigDecimal.ZERO;
         private BigDecimal hours = BigDecimal.ZERO;
 
