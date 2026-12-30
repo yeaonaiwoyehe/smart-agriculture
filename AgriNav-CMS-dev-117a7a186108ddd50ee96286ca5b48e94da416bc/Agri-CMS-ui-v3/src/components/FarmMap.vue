@@ -3,6 +3,7 @@
     v-if="useAmap"
     :fit-track="fitTrack"
     :fit-key="fitKey"
+    :planned="planned"
     v-bind="{ lands, machines, heat, tracks, activeTrack, breakBefore, playIndex, anomalies, selectedLand, height, showLabels, showLegend, live, finished }"
     @select-land="$emit('select-land', $event)"
     @select-machine="$emit('select-machine', $event)"
@@ -172,7 +173,7 @@
 
     <div v-if="showLegend && fitTrack" class="map-legend">
       <span><i style="background: #b7e6cb; border: 1px solid #0f5537" />地块边界</span>
-      <span><i style="background: #79998a" />作业轨迹</span>
+      <span><i style="background: #79998a" />{{ planned ? '计划路线' : '作业轨迹' }}</span>
     </div>
     <div v-else-if="showLegend" class="map-legend">
       <span><i style="background: #b7e6cb" />作业中</span>
@@ -200,6 +201,7 @@ const props = defineProps({
   heat: { type: Array, default: () => [] },
   tracks: { type: Array, default: () => [] },
   activeTrack: { type: Array, default: () => [] },
+  planned: Boolean,
   breakBefore: { type: Array, default: () => [] },
   playIndex: { type: Number, default: -1 },
   anomalies: { type: Array, default: () => [] },

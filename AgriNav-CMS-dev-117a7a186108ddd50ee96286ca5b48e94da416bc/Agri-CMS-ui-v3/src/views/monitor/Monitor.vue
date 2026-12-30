@@ -46,7 +46,8 @@
       <PanelCard title="地块与归档轨迹" :sub="activeWorkorder ? currentLand : `地块概览 · ${nowText}`">
         <template #extra>
           <span v-if="isDemoOrder" class="tag no-dot gray">模拟轨迹</span>
-          <span class="tag green">{{ visibleMapLands.length }} 块 · {{ trackModeLabel }} {{ activeTrack.length }} 点 · {{ segmentCount }} 段</span>
+          <span v-if="showPlan" class="tag green">{{ visibleMapLands.length }} 块 · 计划路线</span>
+          <span v-else class="tag green">{{ visibleMapLands.length }} 块 · {{ trackModeLabel }} {{ activeTrack.length }} 点 · {{ segmentCount }} 段</span>
         </template>
         <div v-if="currentAddress" class="map-address">
           <el-icon><Location /></el-icon>
@@ -65,14 +66,15 @@
             v-if="visibleMapLands.length || activeTrack.length"
             :lands="visibleMapLands"
             :machines="[]"
-            :active-track="activeTrack"
-            :break-before="breakBefore"
+            :active-track="showPlan ? campusPlan : activeTrack"
+            :planned="showPlan"
+            :break-before="showPlan ? [] : breakBefore"
             :selected-land="currentPlot?.id || ''"
             :fit-track="Boolean(activeWorkorder)"
             :fit-key="activeWorkorder?.id || ''"
             :finished="Boolean(activeWorkorder && activeWorkorder.endAt)"
-            :play-index="playIndex"
-            :anomalies="mapAnomalies"
+            :play-index="showPlan ? -1 : playIndex"
+            :anomalies="showPlan ? [] : mapAnomalies"
             :height="560"
             :show-labels="!activeWorkorder"
             :live="nowText"
@@ -153,7 +155,7 @@
               </div>
               <span class="hint" style="margin-left: auto; font-size: 10.5px">{{ pointTime }}</span>
             </div>
-            <el-slider v-model="playIndex" :max="sliderMax" :disabled="!activeTrack.length" size="small" />
+            <el-slider v-model="playIndex" :max="sliderMax" :disabled="!activeTrack.length" size="small" @input="previewPlan = false" />
             <div class="hint" style="font-size: 10.5px">
               轨迹点 {{ activeTrack.length ? playIndex + 1 : 0 }} / {{ activeTrack.length }} · 点位时间 {{ pointTime }}
             </div>
@@ -617,9 +619,23 @@ const activeWorkorder = computed(() => {
   if (!selectedOrderId.value) return null
   return workorders.value.find((w) => w.id === selectedOrderId.value) || null
 })
+// 本地静态预览，仅替换目标单在地图上的线条。回放、异常和核算仍取归档数据。
+const campusPlan = [
+  [114.513004, 37.997064],
+  [114.516576, 37.997064],
+  [114.516576, 37.996166],
+  [114.513004, 37.996166],
+  [114.513004, 37.997064]
+]
+const previewPlan = ref(true)
+const showPlan = computed(() => import.meta.env.DEV && previewPlan.value &&
+  activeWorkorder.value?.id === 'WO-20261230-B92D1D' &&
+  String(activeWorkorder.value.landId) === '2137744603845054465')
+
 function selectOrder(w) {
   if (!w?.id) return
   stopPlay()
+  previewPlan.value = true
   selectedOrderId.value = w.id
 }
 const currentPlot = computed(() => {
@@ -995,6 +1011,7 @@ async function refresh() {
 }
 
 function setTrackMode(mode) {
+  previewPlan.value = false
   if (mode === trackMode.value) return
   trackMode.value = mode
 }
@@ -1014,6 +1031,7 @@ function stopPlay() {
 }
 
 function startPlay() {
+  previewPlan.value = false
   if (!activeTrack.value.length) {
     ElMessage.warning('当前作业单暂无归档轨迹点')
     return
@@ -1049,6 +1067,7 @@ function focusAnomaly(event) {
     return
   }
   stopPlay()
+  previewPlan.value = false
   playIndex.value = index
 }
 
