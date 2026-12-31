@@ -371,10 +371,6 @@ function openHistory() {
   go('/pages/agent/history')
 }
 
-function goSettlement() {
-  go('/pages/settlement/index')
-}
-
 function toolIcon(tool: string) {
   const t = tool.toLowerCase()
   if (t.includes('task') || t.includes('faq')) return 'list'
@@ -482,16 +478,6 @@ function toolStatusColor(status: string) {
                 >
                   <text>{{ q }}</text>
                   <SfIcon name="chevron" :size="24" color="#aab8ac" />
-                </view>
-              </view>
-              <view class="start-links">
-                <view class="start-link" @tap="goSettlement()">
-                  <SfIcon name="wallet" :size="26" color="#14513d" />
-                  <text>结算明细</text>
-                </view>
-                <view class="start-link" @tap="go('/pages/mine/index')">
-                  <SfIcon name="phone" :size="26" color="#14513d" />
-                  <text>人工协助</text>
                 </view>
               </view>
             </view>
@@ -732,17 +718,6 @@ function toolStatusColor(status: string) {
               </view>
               <text>正在思考…</text>
             </view>
-          </view>
-        </view>
-
-        <view v-if="!empty" class="assist-row">
-          <view class="quick-mini" @tap="goSettlement()">
-            <SfIcon name="wallet" :size="24" color="#14513d" />
-            <text>结算明细</text>
-          </view>
-          <view class="quick-mini" @tap="go('/pages/mine/index')">
-            <SfIcon name="phone" :size="24" color="#14513d" />
-            <text>人工协助</text>
           </view>
         </view>
 
@@ -1201,36 +1176,6 @@ function toolStatusColor(status: string) {
   border-color: var(--lime-deep);
 }
 
-.start-links {
-  display: flex;
-  gap: 12rpx;
-  margin-top: 18rpx;
-  padding-top: 18rpx;
-  border-top: 2rpx dashed var(--line);
-}
-
-.start-link {
-  flex: 1;
-  min-width: 0;
-  height: 68rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8rpx;
-  border-radius: 18rpx;
-  font-size: 23rpx;
-  font-weight: 700;
-  color: var(--green-700);
-}
-
-.start-link:active {
-  background: var(--surface-2);
-}
-
-.start-link text {
-  white-space: nowrap;
-}
-
 .msg-avatar-text {
   font-size: 26rpx;
   font-weight: 800;
@@ -1443,24 +1388,6 @@ function toolStatusColor(status: string) {
   40% {
     opacity: 1;
   }
-}
-
-.assist-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14rpx;
-}
-
-.assist-row .quick-mini {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8rpx;
-  padding: 0 12rpx;
-}
-
-.assist-row .quick-mini text {
-  white-space: nowrap;
 }
 
 .composer-bar {
