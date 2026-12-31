@@ -635,8 +635,8 @@ const activeWorkorder = computed(() => {
   if (!selectedOrderId.value) return null
   return workorders.value.find((w) => w.id === selectedOrderId.value) || null
 })
-// 本地计划路线只用于地图演示，归档点、定位时间和异常索引独立维护。
-// 面积取 WO-20261230-B92D1D 关联农活的计划值快照，时长为本地演示设定。
+// 矩形计划路线用于指定作业单的地图演示，归档点、定位时间和异常索引独立维护。
+// 面积取 WO-20261230-B92D1D 关联农活的计划值快照，时长为演示设定。
 const campusPlanDetails = { areaMu: 100, durationMinutes: 10 }
 const campusPlan = [
   [114.513004, 37.997064],
@@ -645,7 +645,7 @@ const campusPlan = [
   [114.513004, 37.996166],
   [114.513004, 37.997064]
 ]
-const hasPlan = computed(() => import.meta.env.DEV &&
+const hasPlan = computed(() =>
   activeWorkorder.value?.id === 'WO-20261230-B92D1D' &&
   String(activeWorkorder.value.landId) === '2137744603845054465')
 const previewPlan = ref(true)
