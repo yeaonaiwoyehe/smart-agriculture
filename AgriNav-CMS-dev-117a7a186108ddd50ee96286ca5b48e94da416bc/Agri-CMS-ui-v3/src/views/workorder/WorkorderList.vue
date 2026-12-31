@@ -24,17 +24,6 @@
     <el-alert v-if="!loadError && trajectoryTruncated" type="warning" :closable="false" show-icon class="mt-3"
       title="有效轨迹未完整加载，以下统计仅基于已加载部分"
       :description="`后端总数 ${trajectoryTotal} 条，已加载 ${allRows.length} 条`" />
-    <el-alert v-if="pendingSubmission.status !== 'READY'" :type="pendingAlertType" :closable="false" show-icon class="mt-3"
-      :title="`轨迹修正提交状态：${pendingStatusLabel}`">
-      <template #default>
-        <div style="font-size: 12px; line-height: 1.7">
-          {{ pendingSubmission.message }}
-          <span v-if="pendingSubmission.requestId" class="mono"> · requestId {{ pendingSubmission.requestId }}</span>
-          <div>下一步：{{ pendingNextAction }}</div>
-          <el-button v-if="canStartNewCorrectionIntent" size="small" style="margin-top: 6px" @click="startNewCorrectionIntent">开始新的修正意图</el-button>
-        </div>
-      </template>
-    </el-alert>
 
     <div class="grid cols-4">
       <StatCard label="有效轨迹总数" :value="loadError ? '—' : stats.total" unit="条" icon="Tickets" foot="来自有效轨迹接口，非作业单" />
@@ -259,201 +248,13 @@
                 <div v-else class="empty">尚未识别，点击「开始识别」按后端规则校验本单有效轨迹</div>
               </el-tab-pane>
 
-              <el-tab-pane label="轨迹修正" name="correction">
-                <div class="acct-actions" style="margin-bottom: 8px">
-                  <el-button size="small" :loading="corrLoading" @click="retryCorrectionStatus">{{ corrData ? '刷新修正状态' : '查询修正状态' }}</el-button>
-                </div>
-                <el-alert v-if="corrError" :type="corrError.kind === 'forbidden' ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 8px"
-                  :title="corrError.kind === 'forbidden' ? '无权限：轨迹点级修正查询需 agri:reviewRequest:review 权限' : corrError.message" />
-                <template v-else-if="corrData">
-                  <div class="calc-list" style="margin-bottom: 10px">
-                    <div class="calc-row"><span>归档轨迹点</span><b class="num">{{ corrData.archivePointCount }} 点</b></div>
-                    <div class="calc-row"><span>已标记 / 已剔除 / 已恢复</span><b class="num">{{ corrData.markedCount }} / {{ corrData.excludedCount }} / {{ corrData.restoredCount }}</b></div>
-                    <div class="calc-row"><span>剔除后分段 / 点位</span><b class="num">{{ corrData.correctedSegmentCount }} 段 / {{ corrData.correctedPointCount }} 点</b></div>
-                  </div>
-                  <div v-if="corrData.warnings.length" class="hint" style="margin-bottom: 6px">
-                    <div v-for="(w, i) in corrData.warnings" :key="i">· {{ w }}</div>
-                  </div>
-                  <div class="acct-actions" style="margin-bottom: 4px">
-                    <span class="formula-title" style="margin: 0">归档轨迹点（原始归档，含未修正）</span>
-                    <el-button link type="primary" size="small" style="margin-left: auto" @click="corrShowAllPoints = !corrShowAllPoints">
-                      {{ corrShowAllPoints ? '仅看已修正' : `查看全部 ${corrData.archivePoints.length} 点` }}
-                    </el-button>
-                  </div>
-                  <el-table v-if="corrTablePoints.length" :data="corrTablePoints" size="small" style="width: 100%" max-height="220">
-                    <el-table-column label="段-点" width="72"><template #default="{ row }"><span class="mono" style="font-size: 11px">#{{ row.segmentIndex + 1 }}-{{ row.pointIndex + 1 }}</span></template></el-table-column>
-                    <el-table-column label="状态" width="72"><template #default="{ row }"><span class="tag no-dot" :class="row.action === 'EXCLUDE' ? 'red' : (row.action ? 'amber' : '')">{{ row.actionLabel }}</span></template></el-table-column>
-                    <el-table-column label="点位时间(原始)" width="150"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.time || '—' }}</span></template></el-table-column>
-                    <el-table-column label="经度(原始)" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.longitude ?? '—' }}</span></template></el-table-column>
-                    <el-table-column label="纬度(原始)" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.latitude ?? '—' }}</span></template></el-table-column>
-                  </el-table>
-                  <div v-else class="empty">{{ corrShowAllPoints ? '暂无归档轨迹点' : '该作业单归档点当前均无修正记录（可切换查看全部原始点）' }}</div>
-                </template>
-                <div v-else class="empty">尚未查询。点击上方按钮读取修正状态。</div>
-
-                <div class="acct-actions" style="margin: 12px 0 8px">
-                  <el-button size="small" :loading="corrHistoryLoading" :disabled="!detail?.id" @click="retryCorrectionHistory(true)">{{ corrHistory.length ? '刷新修正日志' : '查询修正日志' }}</el-button>
-                </div>
-                <el-alert v-if="corrHistoryError" :type="corrHistoryError.kind === 'forbidden' ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 8px"
-                  :title="corrHistoryError.kind === 'forbidden' ? '无权限：修正日志查询需 agri:reviewRequest:review 权限' : corrHistoryError.message" />
-                <el-table v-if="corrHistory.length" :data="corrHistory" size="small" style="width: 100%" max-height="240">
-                <el-table-column label="操作时间" width="150"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.createdAt || '—' }}</span></template></el-table-column>
-                <el-table-column label="请求标识" min-width="150"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.requestId || '—' }}</span></template></el-table-column>
-                <el-table-column label="动作" width="64"><template #default="{ row }"><span class="tag no-dot" :class="row.action === 'EXCLUDE' ? 'red' : 'amber'">{{ row.actionLabel }}</span></template></el-table-column>
-                  <el-table-column label="原因" min-width="140"><template #default="{ row }"><span style="font-size: 11.5px">{{ row.reason || '—' }}</span></template></el-table-column>
-                  <el-table-column label="操作人ID" width="76"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.actorId || '—' }}</span></template></el-table-column>
-                  <el-table-column label="点位时间" width="130"><template #default="{ row }"><span class="mono" style="font-size: 11px">{{ row.pointTime || '—' }}</span></template></el-table-column>
-                </el-table>
-                <div v-if="corrHistoryLoaded && !corrHistory.length && !corrHistoryError" class="empty">暂无修正日志</div>
-                <div v-if="corrHistoryNextBefore" class="acct-actions" style="margin-top: 6px">
-                  <el-button size="small" :loading="corrHistoryLoading" @click="retryCorrectionHistory(false)">加载更早记录</el-button>
-                </div>
-              </el-tab-pane>
-
-              <el-tab-pane label="复核流转记录" name="logs">
-                <el-timeline v-if="reviewTimeline.length" style="padding-left: 2px; margin-top: 4px">
-                  <el-timeline-item v-for="(l, i) in reviewTimeline" :key="i" :timestamp="l.at">
-                    <div class="strong" style="font-size: 12px">{{ l.action }}</div>
-                    <div class="hint" style="font-size: 11px">{{ l.user || '—' }}</div>
-                  </el-timeline-item>
-                </el-timeline>
-                <div v-else class="empty">后端未提供作业单操作日志；该作业单暂无复核申请记录</div>
-              </el-tab-pane>
-
-              <el-tab-pane label="AI 研判" name="ai">
-                <AgentSidePanel agent-id="MA-02" title="MA-02 异常研判 Agent" desc="仅解释异常 · 不修改复核状态" :height="420" />
-              </el-tab-pane>
             </el-tabs>
           </div>
         </div>
 
-        <div class="wo-actions">
-          <span class="hint" style="margin-right: auto">复核结论记录在复核单；终审通过后可点「采纳主张面积」写入作业单面积，操作全程留痕。</span>
-          <el-tag v-if="detail" type="info" effect="plain" round style="margin-right: 4px">
-            当前状态：{{ webStatus(detail) }}
-          </el-tag>
-          <el-button v-if="canArchive" type="primary" :loading="archiveLoading" @click="runArchive">归档并核算</el-button>
-          <el-tag v-else-if="hasArchivedWorkorder(detail)" type="success" effect="dark">已归档</el-tag>
-          <el-button v-if="canApplyClaimedArea" type="danger" :loading="applyingArea" @click="doApplyClaimedArea">采纳主张面积</el-button>
-          <el-button v-if="canSubmitReview" type="warning" :loading="reviewSubmitting" @click="openSubmitReview">提交复核申请</el-button>
-          <el-button v-if="canInitialReview" type="danger" plain :disabled="reviewLocked" @click="doReview('reject')">初核驳回</el-button>
-          <el-button v-if="canFinalReview" type="danger" :loading="finalLoading" @click="doFinalReview('reject')">终审驳回</el-button>
-          <el-button type="info" plain :disabled="reviewLocked" @click="openCorrect">人工修正</el-button>
-          <el-button v-if="canInitialReview" type="success" :disabled="reviewLocked" @click="doReview('pass')">初核通过</el-button>
-          <el-button v-if="canFinalReview" type="primary" :loading="finalLoading" @click="doFinalReview('pass')">终审通过</el-button>
-        </div>
       </div>
     </el-drawer>
 
-    <!-- 提交复核申请：机手异议 → 队长初核 → 管理员终审 的第一步 -->
-    <el-dialog v-model="reviewSubmitVisible" title="提交复核申请" width="480px" :close-on-click-modal="false">
-      <el-form label-width="96px">
-        <el-form-item label="作业单">
-          <span class="mono">{{ detail?.id }}</span>
-        </el-form-item>
-        <el-form-item label="系统面积">
-          <span class="num">{{ fmtArea(detail?.effectiveArea) }} 亩</span>
-        </el-form-item>
-        <el-form-item label="主张面积">
-          <el-input v-model="reviewSubmitForm.claimedArea" placeholder="你主张的有效面积（亩，选填）" />
-        </el-form-item>
-        <el-form-item label="异议原因" required>
-          <el-input v-model="reviewSubmitForm.reason" type="textarea" :rows="3"
-            placeholder="如：GPS 轨迹漏采，实际作业 40 亩" />
-        </el-form-item>
-      </el-form>
-      <div class="hint-line">
-        <el-icon :size="13"><WarningFilled /></el-icon>
-        <span>提交后进入「待初核」，由队长初核、管理员终审；复核结果会写入作业单并进入结算候选。</span>
-      </div>
-      <template #footer>
-        <el-button @click="reviewSubmitVisible = false">取消</el-button>
-        <el-button type="primary" :loading="reviewSubmitting" @click="doSubmitReview">提交申请</el-button>
-      </template>
-    </el-dialog>
-    <!-- S14.27F-2：轨迹点级人工修正「准备态」。只规划数据结构与交互，不接入 POST /corrections，
-         任何按钮都不发送写请求；提交入口保持不可执行，待后续明确授权。 -->
-    <el-dialog v-model="correctVisible" title="轨迹点人工修正（准备态 · 暂不可提交）" width="600px" :before-close="handleCorrectBeforeClose">
-      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px" title="点级修正 ≠ 面积修改">
-        <template #default>
-          <div style="font-size: 12px; line-height: 1.7">
-            后端没有「直接修正有效面积」的接口。POST /trajectory/playback/corrections 只记录单个归档轨迹点的
-            标记(MARK) / 剔除(EXCLUDE) / 恢复(RESTORE)，不会改写已归档面积或面积核算结果。<br />
-            面积异议请通过「驳回复核」退回片区重新核算。本弹窗仅准备点级修正的数据结构与交互，
-            <b>本轮不接入提交，任何按钮都不会发送写请求</b>。
-          </div>
-        </template>
-      </el-alert>
-
-      <el-alert v-if="pendingSubmission.status !== 'READY'" :type="pendingAlertType" :closable="false" show-icon style="margin-bottom: 12px"
-        :title="`提交状态：${pendingStatusLabel}`">
-        <template #default>
-          <div style="font-size: 12px; line-height: 1.7">
-            {{ pendingSubmission.message }}
-            <div v-if="pendingSubmission.requestId" class="mono">requestId：{{ pendingSubmission.requestId }}</div>
-            <div v-if="pendingSubmission.localPointKey">本地点位：{{ pendingSubmission.localPointKey }} · {{ pendingSubmission.action }} · {{ pendingSubmission.reason }}</div>
-            <div>下一步：{{ pendingNextAction }}</div>
-            <el-button v-if="canStartNewCorrectionIntent" size="small" style="margin-top: 6px" @click="startNewCorrectionIntent">开始新的修正意图</el-button>
-          </div>
-        </template>
-      </el-alert>
-
-      <el-form label-width="96px">
-        <el-form-item label="作业单"><span class="mono">{{ detail?.id }}</span></el-form-item>
-        <el-form-item label="选择轨迹点" required>
-          <template v-if="corrData && corrData.archivePoints.length">
-            <el-select v-model="correctionDraft.pointKey" filterable clearable :disabled="hasUnconfirmedSubmission" placeholder="从归档原始点中选择（含未修正点）" style="width: 100%">
-              <el-option v-for="p in corrData.archivePoints" :key="p.key"
-                :label="`#${p.segmentIndex + 1}-${p.pointIndex + 1} · ${p.time || '(无时间)'} · ${p.actionLabel}`" :value="p.key" />
-            </el-select>
-            <div class="hint" style="font-size: 11px">共 {{ corrData.archivePointCount }} 个原始归档点（含未修正），需先在「轨迹修正」页签查询修正状态。</div>
-          </template>
-          <div v-else class="hint">尚未取得归档原始点。请先在详情页「轨迹修正」页签点击「查询修正状态」，点位仅取自后端 archiveSegments。</div>
-        </el-form-item>
-
-        <!-- 当前点原始信息：位级原样展示，不转换、不格式化；提交唯一来源是 archivePoints[].point -->
-        <div v-if="selectedCorrectionPoint" style="border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 4px 0 10px">
-          <div class="formula-title" style="margin-bottom: 4px">当前点原始信息（提交唯一数据来源，原样）</div>
-          <div class="calc-list">
-            <div class="calc-row"><span>原始经度 longitude</span><b class="mono">{{ selectedCorrectionPoint.longitude }}</b></div>
-            <div class="calc-row"><span>原始纬度 latitude</span><b class="mono">{{ selectedCorrectionPoint.latitude }}</b></div>
-            <div class="calc-row"><span>完整时间 time</span><b class="mono" style="font-size: 11px">{{ selectedCorrectionPoint.time }}</b></div>
-            <div class="calc-row"><span>当前修正状态</span><b>{{ selectedCorrectionPoint.actionLabel }}</b></div>
-          </div>
-          <div class="hint" style="font-size: 11px; margin-top: 4px">以上为后端归档原值，仅作展示；提交时直接取该点的 point 原对象，不经任何坐标/时间转换。</div>
-        </div>
-        <div v-else class="empty" style="margin: 4px 0 10px">未选择轨迹点。</div>
-
-        <el-form-item label="修正动作" required>
-          <el-radio-group v-model="correctionDraft.action" :disabled="hasUnconfirmedSubmission">
-            <el-radio value="MARK">标记 MARK</el-radio>
-            <el-radio value="EXCLUDE">剔除 EXCLUDE</el-radio>
-            <el-radio value="RESTORE">恢复 RESTORE</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="修正原因" required>
-          <el-input v-model="correctionDraft.reason" type="textarea" :rows="3" maxlength="500" show-word-limit
-            :disabled="hasUnconfirmedSubmission" placeholder="1–500 字，必填；与后端 strip() 后 1–500 校验一致" />
-          <div class="hint" style="font-size: 11px">当前 {{ correctionDraft.reason.trim().length }}/500 字（去空白后）；后端按 1–500 校验，超长或空白将被拒绝。</div>
-        </el-form-item>
-        <el-form-item label="请求标识">
-          <div>
-            <div class="mono" style="font-size: 12px">{{ correctionDraft.requestId || '（未生成）' }}</div>
-            <el-button size="small" :disabled="!canLockCorrectionIntent || hasUnconfirmedSubmission || pendingSubmission.status !== 'READY'" @click="lockCorrectionIntent">生成本次操作标识（本地预演）</el-button>
-            <div class="hint" style="font-size: 11px; margin-top: 4px">
-              每次新操作意图生成 1 个 UUID；同一意图重试复用、不同意图不复用；仅存内存，页面刷新即丢弃，不自动重放。
-            </div>
-          </div>
-        </el-form-item>
-      </el-form>
-
-      <template #footer>
-        <el-button @click="requestCloseCorrect">关闭</el-button>
-        <!-- 双保险：disabled 恒定不随任何状态变化；submitCorrect 内还有 CORRECTION_SUBMIT_ENABLED=false 硬门控。
-             loading 仅绑定提交中状态（本轮门控关闭不会触发）；任何路径都不会执行真实 POST。 -->
-        <el-button type="primary" disabled :loading="correctionSubmitting" @click="submitCorrect" title="提交功能待后续明确授权后接入">提交修正（待授权，不可执行）</el-button>
-      </template>
-    </el-dialog>
 
     <!-- 归档作业单：把已结束（待核算）单子的暂存点加工成正式有效轨迹并冻结面积 -->
     <el-dialog v-model="archiveVisible" title="归档作业单" width="480px" :close-on-click-modal="false">
@@ -511,7 +312,6 @@ import PanelCard from '@/components/PanelCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import FarmMap from '@/components/FarmMap.vue'
 import AmapMap from '@/components/AmapMap.vue'
-import AgentSidePanel from '@/components/AgentSidePanel.vue'
 
 const loading = ref(false)
 // 异常识别结果缓存（跨路由切换保留；刷新浏览器后重新识别，不伪造历史结论）
@@ -2080,7 +1880,6 @@ async function doFinalReview(action) {
 .abn-top { display: flex; align-items: center; gap: 7px; }
 .abn-meta { font-size: 10.5px; color: var(--text-3); margin-top: 5px; }
 .abn-desc { font-size: 11.5px; color: var(--text-2); line-height: 1.6; margin-top: 3px; }
-.wo-actions { display: flex; align-items: center; gap: 9px; padding-top: 14px; margin-top: 16px; border-top: 1px solid var(--border); }
 .list-state { padding: 26px 0; }
 /* 幅宽核算与异常识别（S13.6） */
 .acct-actions {
