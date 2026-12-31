@@ -1,7 +1,7 @@
 <template>
   <div class="page" v-loading="loading">
     <PageHeader
-      title="农机档案"
+      title="农机管理"
       desc="农机档案与类型管理"
     >
       <template #actions>
@@ -14,10 +14,10 @@
     <!-- S14.53C-6C：角色数据范围提示。后端 /agriculturalMachinery/list 鉴权被注释且 Service 无
          片区数据范围（全员全量），无法确认 team_leader 片区归属，按规则暂不展示；finance/未识别角色拒绝。 -->
     <el-alert v-if="financeUser" class="mt-3" type="info" :closable="false" show-icon
-      title="当前角色为财务人员，农机与农机手管理暂不可用"
+      title="当前角色为财务人员，农机管理暂不可用"
       description="农机档案为非财务业务数据，按角色数据范围规则不加载、不展示。" />
     <el-alert v-else-if="roleLimited" class="mt-3" type="info" :closable="false" show-icon
-      title="当前角色数据范围受限，农机与农机手管理暂不可用"
+      title="当前角色数据范围受限，农机管理暂不可用"
       description="后端农机接口未提供片区数据范围，无法确认农机与片区归属，按规则不展示全量数据；待后端补齐片区数据范围后开放。" />
 
     <el-alert v-if="!roleLimited && baseError" type="error" :closable="false" show-icon class="mt-3" :title="baseError">
