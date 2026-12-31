@@ -117,17 +117,29 @@
               <span class="hint" style="font-size: 11px">{{ currentLand }}</span>
               <span class="tag no-dot gray" style="margin-left: auto">{{ showPlan ? '计划路线演示' : trackModeLabel }}</span>
             </div>
-            <div class="mini-grid">
-              <div class="mini-metric"><div class="v num">{{ activeWorkorder.effectiveArea ?? '—' }}</div><div class="l">有效面积（亩）</div></div>
-              <div class="mini-metric"><div class="v num">{{ activeTrack.length }}</div><div class="l">{{ showPlan ? '归档轨迹点' : '回放轨迹点' }}</div></div>
-              <div class="mini-metric"><div class="v num">{{ workHours }}</div><div class="l">作业时长（h）</div></div>
-              <div class="mini-metric"><div class="v num" style="font-size: 11.5px">{{ orderRange }}</div><div class="l">作业区间</div></div>
+            <div v-if="showPlan" class="mini-grid">
+              <div class="mini-metric">
+                <div class="v num">{{ campusPlanDetails.areaMu }} 亩</div>
+                <div class="l">任务计划面积</div>
+              </div>
+              <div class="mini-metric">
+                <div class="v num">{{ campusPlanDetails.durationMinutes }} 分钟</div>
+                <div class="l">演示作业时长</div>
+              </div>
             </div>
-            <div class="progress-line">
-              <span class="hint">轨迹面积 / 地块面积</span>
-              <b class="num">{{ areaCompletion === null ? '—' : `${areaCompletion}%` }}</b>
-            </div>
-            <el-progress :percentage="areaCompletion || 0" :stroke-width="7" :show-text="false" />
+            <template v-else>
+              <div class="mini-grid">
+                <div class="mini-metric"><div class="v num">{{ activeWorkorder.effectiveArea ?? '待核算' }}</div><div class="l">有效面积（亩）</div></div>
+                <div class="mini-metric"><div class="v num">{{ activeTrack.length }}</div><div class="l">回放轨迹点</div></div>
+                <div class="mini-metric"><div class="v num">{{ workDuration }}</div><div class="l">作业时长</div></div>
+                <div class="mini-metric"><div class="v num" style="font-size: 11.5px">{{ orderRange }}</div><div class="l">作业区间</div></div>
+              </div>
+              <div class="progress-line">
+                <span class="hint">轨迹面积 / 地块面积</span>
+                <b class="num">{{ areaCompletion === null ? '—' : `${areaCompletion}%` }}</b>
+              </div>
+              <el-progress :percentage="areaCompletion || 0" :stroke-width="7" :show-text="false" />
+            </template>
 
             <div v-if="!showPlan && playbackState.data" class="hint metrics-line">
               {{ playbackState.data.coordinateSystem || '坐标系未返回' }}
@@ -147,7 +159,8 @@
               >{{ playing ? '暂停' : '回放' }}</el-button>
               <div class="seg">
                 <button v-if="hasPlan" :class="{ active: showPlan }" @click="setTrackMode('plan')">计划路线</button>
-                <button :class="{ active: !showPlan && trackMode === 'effective' }" :disabled="playbackState.loading" @click="setTrackMode('effective')">有效轨迹</button>
+                <button :class="{ active: !showPlan && trackMode === 'effective' }" :disabled="playbackState.loading"
+                  title="查看平台归档的有效定位点" @click="setTrackMode('effective')">有效轨迹</button>
                 <button :class="{ active: !showPlan && trackMode === 'original' }" :disabled="playbackState.loading" @click="setTrackMode('original')">原始轨迹</button>
               </div>
               <div class="seg">
@@ -623,6 +636,8 @@ const activeWorkorder = computed(() => {
   return workorders.value.find((w) => w.id === selectedOrderId.value) || null
 })
 // 本地计划路线只用于地图演示，归档点、定位时间和异常索引独立维护。
+// 面积取 WO-20261230-B92D1D 关联农活的计划值快照，时长为本地演示设定。
+const campusPlanDetails = { areaMu: 100, durationMinutes: 10 }
 const campusPlan = [
   [114.513004, 37.997064],
   [114.516576, 37.997064],
@@ -725,11 +740,13 @@ const areaCompletion = computed(() => {
 const currentLand = computed(() => currentPlot.value?.name || activeWorkorder.value?.landName || activeWorkorder.value?.location
   || selected.value?.landName || selected.value?.location || '暂无作业地点')
 const currentAddress = computed(() => currentPlot.value?.raw?.address || activeWorkorder.value?.location || '')
-const workHours = computed(() => {
+const workDuration = computed(() => {
   const duration = activeWorkorder.value?.duration
-  return duration === null || duration === undefined || !Number.isFinite(Number(duration))
-    ? '—'
-    : (Number(duration) / 60).toFixed(1)
+  if (duration == null || !Number.isFinite(Number(duration)) || Number(duration) < 0) return '—'
+  const minutes = Math.round(Number(duration))
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分钟` : `${hours} 小时`
 })
 const orderRange = computed(() => {
   const wo = activeWorkorder.value
