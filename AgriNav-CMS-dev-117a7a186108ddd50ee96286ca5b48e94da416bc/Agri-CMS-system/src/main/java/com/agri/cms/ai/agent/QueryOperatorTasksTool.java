@@ -27,7 +27,7 @@ import java.util.Map;
  * 1. 先按姓名解析账号；查不到就明确说「系统里没有这位机手」，绝不拿本人数据顶替；
  * 2. 同名/重名时列出候选，让用户确认，不擅自选一个；
  * 3. 越权访问（非管理员、非本片区）直接拒绝，不返回任何对方数据；
- * 4. 只返回该机手**已认领/进行中**的任务，不混入平台全部可接单任务；
+ * 4. 只返回该机手**已派单/进行中**的任务，不混入平台待派单任务；
  * 5. {@link #usesRawResult()} 为 true，结果原样输出，模型没有改写空间。
  *
  * @author agrinav
@@ -149,7 +149,7 @@ public class QueryOperatorTasksTool implements AgentTool {
                     + "机手的任务明细仅管理员和本片区组长可见；需要时请联系管理员。");
         }
 
-        // 4. 只取该机手已认领/进行中的任务
+        // 4. 只取该机手已派单/进行中的任务
         TaskQueryResult result;
         try {
             result = taskQueryService.queryTasks(String.valueOf(target.get("user_id")), null, null);
@@ -163,7 +163,7 @@ public class QueryOperatorTasksTool implements AgentTool {
 
         if (claimed.isEmpty()) {
             String prefix = fuzzy ? "（按「" + name + "」模糊匹配到 " + targetName + "）" : "";
-            return ToolResult.ok(prefix + targetName + " 目前没有已认领或进行中的任务。");
+            return ToolResult.ok(prefix + targetName + " 目前没有已派单或进行中的任务。");
         }
 
         StringBuilder sb = new StringBuilder();
@@ -197,7 +197,7 @@ public class QueryOperatorTasksTool implements AgentTool {
                 sb.append(" · 截止 ")
                         .append(card.endTime().length() > 16 ? card.endTime().substring(0, 16) : card.endTime());
             }
-            sb.append(" · 已认领");
+            sb.append(" · 已派单");
             String workId = card.farmWorkId();
             if (workId != null && workId.length() > 4) {
                 sb.append("（编号 …").append(workId.substring(workId.length() - 4)).append("）");

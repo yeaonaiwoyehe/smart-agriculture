@@ -118,7 +118,7 @@ public class AnomalyInsightService {
                     + "，机手 " + d.getAssigneeId() + "，应在 " + fmt(d.getDeadline())
                     + " 前完成，当前已超时，超过截止约 " + overdueDays + " 天。";
             List<String> causes = List.of(
-                    "可能原因（推测）：机手未及时接单、路途较远或任务量超出预期，需向机手核实实际情况。",
+                    "可能原因（推测）：派单后机手未及时开始作业、路途较远或任务量超出预期，需向机手核实实际情况。",
                     "建议：联系机手确认能否继续，必要时改派其他空闲运力。");
             result.add(new AnomalyInsightResult.TimeoutAnomaly(
                     d.getDispatchNo(), d.getFarmWorkId(), d.getAssigneeId(),

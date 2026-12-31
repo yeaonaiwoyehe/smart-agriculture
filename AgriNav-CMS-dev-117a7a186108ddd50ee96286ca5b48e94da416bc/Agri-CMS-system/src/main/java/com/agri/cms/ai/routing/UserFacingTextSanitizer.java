@@ -14,7 +14,7 @@ public final class UserFacingTextSanitizer {
 
     private static final Map<String, String> TOOL_LABELS = Map.ofEntries(
             Map.entry("query_today_tasks", "今日任务查询"),
-            Map.entry("claim_task", "接单"),
+            Map.entry("claim_task", "领取任务"),
             Map.entry("start_work", "开工"),
             Map.entry("end_work", "完工"),
             Map.entry("query_my_work_orders", "我的作业单查询"),
@@ -49,6 +49,9 @@ public final class UserFacingTextSanitizer {
         }
         String cleaned = FENCED_CODE.matcher(text).replaceAll("");
         cleaned = cleaned.replace("`", "");
+        // 取消「接收」环节后，旧口径不再出现；兜底替换历史叫法
+        cleaned = cleaned.replace("可接单", "待派单").replace("待接单", "进行中")
+                .replace("已认领", "已派单").replace("待认领", "待派单");
         Matcher matcher = TOOL_NAME_PATTERN.matcher(cleaned);
         StringBuffer out = new StringBuffer();
         while (matcher.find()) {

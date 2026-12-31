@@ -125,7 +125,7 @@ public class UnfinishedWorksService {
         for (WorkDispatch dispatch : openDispatches) {
             if (shown++ >= MAX_ITEMS) break;
             FarmWork work = dispatch.getFarmWorkId() == null ? null : farmWorkMapper.selectById(dispatch.getFarmWorkId());
-            String state = WorkDispatch.STATUS_DISPATCHED.equals(dispatch.getStatus()) ? "待接单" : "进行中";
+            String state = "进行中";
             boolean workExpired = work != null && (Objects.equals(work.getStatus(), Constants.EXPIRED)
                     || (work.getEndTime() != null && work.getEndTime().isBefore(LocalDateTime.now())));
             String operator = dispatch.getAssigneeNick() != null && !dispatch.getAssigneeNick().isBlank()
@@ -145,7 +145,7 @@ public class UnfinishedWorksService {
             sb.append("   （仅列前 ").append(MAX_ITEMS).append(" 条）\n");
         }
 
-        sb.append("3. 待派/待认领作业需求：").append(pendingWorks.size()).append(" 条\n");
+        sb.append("3. 待派单作业需求：").append(pendingWorks.size()).append(" 条\n");
         shown = 0;
         for (FarmWork work : pendingWorks) {
             if (shown++ >= MAX_ITEMS) break;
@@ -161,7 +161,7 @@ public class UnfinishedWorksService {
         if (activeOrders.isEmpty() && openDispatches.isEmpty() && pendingWorks.isEmpty()) {
             sb.append("当前没有未干完的作业。\n");
         }
-        sb.append("说明：作业单指已开工的作业记录；已派单未完成按派单状态（待接单/进行中）统计；完整清单见「作业调度管理」。");
+        sb.append("说明：作业单指已开工的作业记录；已派单未完成均按进行中统计；完整清单见「作业调度管理」。");
         return sb.toString();
     }
 

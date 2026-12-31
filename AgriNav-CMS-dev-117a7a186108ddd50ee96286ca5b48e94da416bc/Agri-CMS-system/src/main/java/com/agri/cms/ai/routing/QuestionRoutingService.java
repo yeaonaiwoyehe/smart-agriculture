@@ -664,7 +664,7 @@ public class QuestionRoutingService {
                             .append("｜累计 ").append(total).append(" 单、已完成 ").append(c.completed())
                             .append(" 单、完成率 ").append(rateText(c.completionRate())).append("%\n");
                 }
-                sb.append("\n口径：在途=待接收+已接单未完成；完成率=已完成/(已完成+在途+超时)，已取消不计入。\n");
+                sb.append("\n口径：在途=已派单未完成；完成率=已完成/(已完成+在途+超时)，已取消不计入。\n");
             }
             if (result != null && result.recommendations() != null && !result.recommendations().isEmpty()) {
                 sb.append("调度建议：\n");
@@ -712,7 +712,7 @@ public class QuestionRoutingService {
                 + "2. 打开「作业调度管理」，选择农活（可批量）、机手、农机、截止时间、单价后提交派单；\n"
                 + "   - 已被进行中派单占用的农机不可选；同一地块同一时间只能有一个未结束农活；\n"
                 + "   - 批量派单会把所选农机绑定到本批全部任务。\n"
-                + "3. 机手接单后开始作业，平台「实时作业监控」会显示位置、在线状态与轨迹。\n"
+                + "3. 派单提交后立即生效，机手即可开始作业；平台「实时作业监控」会显示位置、在线状态与轨迹。\n"
                 + "4. 也可以直接对我说「派单」「继续派单」「把这个活派给某某」：我会调用派单工具，选好机手和农机后先给出确认卡片，点确认才真正写入。";
         return RoutedAnswer.fromTool(ToolConversation.reply(text).withTool("dispatch_guide", "{}"));
     }

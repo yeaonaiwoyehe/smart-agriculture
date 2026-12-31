@@ -1,6 +1,7 @@
 package com.agri.cms.ai.agent;
 
 import com.agri.cms.ai.agent.mapper.AgentAlertMapper;
+import com.agri.cms.ai.agent.mapper.AgentTaskClaimMapper;
 import com.agri.cms.ai.tool.AgentTool;
 import com.agri.cms.ai.tool.AiSideContext;
 import com.agri.cms.ai.tool.ToolResult;
@@ -76,6 +77,7 @@ public class QueryRecordsTool implements AgentTool {
     private final FarmWorkLandPlotMapper farmWorkLandPlotMapper;
     private final FarmWorkTypeMapper farmWorkTypeMapper;
     private final FieldWorkMapper fieldWorkMapper;
+    private final AgentTaskClaimMapper claimMapper;
 
     public QueryRecordsTool(ObjectMapper objectMapper,
                             LandPlotMapper landPlotMapper,
@@ -93,7 +95,8 @@ public class QueryRecordsTool implements AgentTool {
                             AgentAlertMapper alertMapper,
                             FarmWorkLandPlotMapper farmWorkLandPlotMapper,
                             FarmWorkTypeMapper farmWorkTypeMapper,
-                            FieldWorkMapper fieldWorkMapper) {
+                            FieldWorkMapper fieldWorkMapper,
+                            AgentTaskClaimMapper claimMapper) {
         this.objectMapper = objectMapper;
         this.landPlotMapper = landPlotMapper;
         this.farmWorkMapper = farmWorkMapper;
@@ -111,6 +114,7 @@ public class QueryRecordsTool implements AgentTool {
         this.farmWorkLandPlotMapper = farmWorkLandPlotMapper;
         this.farmWorkTypeMapper = farmWorkTypeMapper;
         this.fieldWorkMapper = fieldWorkMapper;
+        this.claimMapper = claimMapper;
     }
 
     @Override
@@ -125,6 +129,7 @@ public class QueryRecordsTool implements AgentTool {
                 + "review_request(复核申请)、notice(通知公告)、operator(机手)、user(系统用户)、"
                 + "work_order(作业单)、alert(异常上报)。"
                 + "可用 id 精确查单条，keyword 模糊查名称/手机号/编号，status 过滤状态，limit 控制条数（默认5，最多20）。"
+                + "农活状态：待派单（尚未派单）、进行中（已派单）、已截止、已下架、已完成；待派单会排除已被有效派单或机手认领的任务。"
                 + "用户想查、列出、看看某类数据时调用。";
     }
 
@@ -151,7 +156,7 @@ public class QueryRecordsTool implements AgentTool {
 
         ObjectNode status = objectMapper.createObjectNode();
         status.put("type", "string");
-        status.put("description", "状态过滤（可选，数字或状态名，如 0/1/2、ACCEPTED、已完成）");
+        status.put("description", "状态过滤（可选，数字或状态名；农活可用 待派单/进行中/已截止/已下架/已完成，派单可用 ACCEPTED/COMPLETED 等）");
         properties.set("status", status);
 
         ObjectNode id = objectMapper.createObjectNode();
@@ -271,18 +276,84 @@ public class QueryRecordsTool implements AgentTool {
             w.and(q -> q.like(FarmWork::getName, keyword).or().like(FarmWork::getPhoneNumber, keyword));
         }
         Integer st = parseInt(status);
+        boolean pendingOnly = st != null && st == 0;
+        boolean assignedOnly = false;
+        if (st == null && status != null && !status.isBlank()) {
+            String t = status.trim();
+            if (t.contains("待派") || t.contains("可接") || t.contains("未派")) {
+                st = 0;
+                pendingOnly = true;
+            } else if (t.contains("已派") || t.contains("进行") || t.contains("作业中")) {
+                st = 0;
+                pendingOnly = false;
+                assignedOnly = true;
+            } else if (t.contains("完成")) {
+                st = 3;
+            } else if (t.contains("截止") || t.contains("过期")) {
+                st = 4;
+            } else if (t.contains("下架") || t.contains("结束")) {
+                st = 1;
+            }
+        }
         if (st != null) {
             w.eq(FarmWork::getStatus, st);
         }
-        w.orderByDesc(FarmWork::getCreateTime).last("limit " + limit);
+        w.orderByDesc(FarmWork::getCreateTime);
+        List<FarmWork> farmWorks = farmWorkMapper.selectList(w);
+
+        List<String> workIds = new ArrayList<>();
+        for (FarmWork f : farmWorks) {
+            workIds.add(f.getId());
+        }
+        // 派单后直接生效，farm_work.status 仍可能是 0；必须结合有效派单/认领记录
+        // 判断真实作业状态，否则已派给机手的农活会被误报为「待派单」。
+        Map<String, WorkDispatch> activeDispatches = new LinkedHashMap<>();
+        Map<String, AgentTaskClaim> claims = new LinkedHashMap<>();
+        if (!workIds.isEmpty()) {
+            List<WorkDispatch> dispatches = dispatchMapper.selectList(new LambdaQueryWrapper<WorkDispatch>()
+                    .in(WorkDispatch::getFarmWorkId, workIds)
+                    .in(WorkDispatch::getStatus, List.of(WorkDispatch.STATUS_DISPATCHED, WorkDispatch.STATUS_ACCEPTED))
+                    .orderByDesc(WorkDispatch::getDispatchTime));
+            for (WorkDispatch d : dispatches) {
+                activeDispatches.putIfAbsent(d.getFarmWorkId(), d);
+            }
+            List<AgentTaskClaim> claimRows = claimMapper.selectList(new LambdaQueryWrapper<AgentTaskClaim>()
+                    .in(AgentTaskClaim::getFarmWorkId, workIds)
+                    .eq(AgentTaskClaim::getStatus, "CLAIMED"));
+            for (AgentTaskClaim c : claimRows) {
+                claims.putIfAbsent(c.getFarmWorkId(), c);
+            }
+        }
+
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (FarmWork f : farmWorkMapper.selectList(w)) {
+        for (FarmWork f : farmWorks) {
+            boolean openStatus = f.getStatus() != null && f.getStatus() == 0;
+            WorkDispatch active = activeDispatches.get(f.getId());
+            boolean claimed = openStatus && claims.containsKey(f.getId());
+            boolean assigned = openStatus && (active != null || claimed);
+            if (pendingOnly && assigned) {
+                continue;
+            }
+            if (assignedOnly && !assigned) {
+                continue;
+            }
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", f.getId());
             m.put("name", f.getName());
             m.put("area", f.getArea());
             m.put("status", f.getStatus());
-            m.put("statusText", farmWorkStatus(f.getStatus()));
+            m.put("statusText", assigned ? "进行中" : farmWorkStatus(f.getStatus()));
+            if (active != null) {
+                m.put("dispatchNo", active.getDispatchNo());
+                m.put("dispatchStatus", dispatchStatus(active.getStatus()));
+                m.put("assigneeName", active.getAssigneeNick() != null && !active.getAssigneeNick().isBlank()
+                        ? active.getAssigneeNick() : active.getAssigneeName());
+                m.put("dispatchDeadline", str(active.getDeadline()));
+            } else if (claimed) {
+                AgentTaskClaim c = claims.get(f.getId());
+                m.put("assigneeName", c.getNickName() != null && !c.getNickName().isBlank()
+                        ? c.getNickName() : c.getUserName());
+            }
             m.put("endTime", str(f.getEndTime()));
             m.put("phoneNumber", f.getPhoneNumber());
             m.put("createBy", f.getCreateBy());
@@ -306,6 +377,9 @@ public class QueryRecordsTool implements AgentTool {
                 }
             }
             rows.add(m);
+            if (rows.size() >= limit) {
+                break;
+            }
         }
         return rows;
     }
@@ -711,7 +785,7 @@ public class QueryRecordsTool implements AgentTool {
             return "";
         }
         return switch (s) {
-            case 0 -> "可接单";
+            case 0 -> "待派单";
             case 1 -> "已下架";
             case 3 -> "已完成";
             case 4 -> "已截止";
@@ -736,7 +810,7 @@ public class QueryRecordsTool implements AgentTool {
             return "";
         }
         return switch (s) {
-            case WorkDispatch.STATUS_DISPATCHED -> "待接单";
+            case WorkDispatch.STATUS_DISPATCHED -> "已派单";
             case WorkDispatch.STATUS_ACCEPTED -> "进行中";
             case WorkDispatch.STATUS_COMPLETED -> "已完成";
             case WorkDispatch.STATUS_TIMEOUT -> "已超时";

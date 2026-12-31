@@ -400,7 +400,7 @@ public class DispatchWorkTool implements AgentTool {
             }
             return w;
         }
-        throw new IllegalArgumentException("当前没有可派单的待派农活，请先创建农活，或确认已有农活未被其他派单占用/认领。");
+            throw new IllegalArgumentException("当前没有可派单的待派农活，请先创建农活，或确认已有农活未被其他派单占用。");
     }
 
     private String resolveWorkTypeName(String farmWorkId) {
