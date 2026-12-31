@@ -14,7 +14,7 @@
     </div>
     <div v-if="fitTrack && showLegend && activeTrack.length" class="amap-legend">
       <span><i class="land-key" />地块边界</span>
-      <span><i class="track-key" />作业轨迹</span>
+      <span><i class="track-key" />{{ planned ? '计划路线' : '作业轨迹' }}</span>
     </div>
     <div v-if="error" class="amap-error">高德地图加载失败：{{ error }}</div>
     <div v-else-if="empty" class="amap-empty">暂无坐标数据 · 已加载高德底图</div>
@@ -33,6 +33,7 @@ const props = defineProps({
   heat: { type: Array, default: () => [] },
   tracks: { type: Array, default: () => [] },
   activeTrack: { type: Array, default: () => [] },
+  planned: Boolean,
   // 断点索引：第 i 个点开始新分段，与 i-1 点不相连（与 FarmMap SVG 的 splitTrack 语义一致）
   breakBefore: { type: Array, default: () => [] },
   playIndex: { type: Number, default: -1 },
@@ -204,10 +205,12 @@ function addTracks(allPoints) {
     if (p) current.push(p)
   })
   flush()
-  addSegments(segments, props.fitTrack
+  const activeStyle = props.fitTrack
     ? { strokeColor: '#ffb020', strokeWeight: 6, isOutline: true, outlineColor: 'rgba(12,22,16,.9)', borderWeight: 2.4, zIndex: 60 }
-    : { strokeColor: '#0f5537', strokeWeight: 5, strokeOpacity: 0.9 }, true)
-  renderEndpoints(path.filter(Boolean))
+    : { strokeColor: '#0f5537', strokeWeight: 5, strokeOpacity: 0.9 }
+  if (props.planned) activeStyle.strokeOpacity = 1
+  addSegments(segments, activeStyle, true)
+  if (!props.planned) renderEndpoints(path.filter(Boolean))
   updateHead()
   renderAnomalies()
 }

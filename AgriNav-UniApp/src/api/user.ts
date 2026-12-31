@@ -149,6 +149,7 @@ export async function fetchPlots(): Promise<Plot[]> {
   if (isMockEnabled()) return mockUser.fetchPlots()
   const res = await request<AjaxResult>({
     url: '/landPlot',
+    raw: true,
     method: 'GET',
     query: { current: 1, size: 50 }
   })
@@ -173,6 +174,7 @@ export async function fetchPlotById(id: number | string): Promise<Plot | null> {
   if (isMockEnabled()) return mockUser.fetchPlots().find((p) => String(p.plotId) === String(id)) || null
   const res = await request<AjaxResult>({
     url: `/landPlot/${id}`,
+    raw: true,
     method: 'GET'
   })
   const p = (res as any)?.data

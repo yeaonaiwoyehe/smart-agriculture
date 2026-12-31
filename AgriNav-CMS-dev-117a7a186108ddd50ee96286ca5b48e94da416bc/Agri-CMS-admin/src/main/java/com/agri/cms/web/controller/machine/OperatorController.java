@@ -9,6 +9,7 @@ import com.agri.cms.common.utils.LoginScope;
 import com.agri.cms.system.domain.AgriculturalMachinery;
 import com.agri.cms.system.domain.WorkDispatch;
 import com.agri.cms.system.service.AgriculturalMachineryInfoService;
+import com.agri.cms.system.service.region.RegionManageService;
 import com.agri.cms.system.mapper.SysDeptMapper;
 import com.agri.cms.system.mapper.SysRoleMapper;
 import com.agri.cms.system.mapper.SysUserMapper;
@@ -49,17 +50,20 @@ public class OperatorController extends BaseController {
     private final SysDeptMapper sysDeptMapper;
     private final AgriculturalMachineryInfoService machineryInfoService;
     private final WorkDispatchMapper workDispatchMapper;
+    private final RegionManageService regionManageService;
 
     public OperatorController(SysUserMapper sysUserMapper,
                               SysRoleMapper sysRoleMapper,
                               SysDeptMapper sysDeptMapper,
                               AgriculturalMachineryInfoService machineryInfoService,
-                              WorkDispatchMapper workDispatchMapper) {
+                              WorkDispatchMapper workDispatchMapper,
+                              RegionManageService regionManageService) {
         this.sysUserMapper = sysUserMapper;
         this.sysRoleMapper = sysRoleMapper;
         this.sysDeptMapper = sysDeptMapper;
         this.machineryInfoService = machineryInfoService;
         this.workDispatchMapper = workDispatchMapper;
+        this.regionManageService = regionManageService;
     }
 
     @Operation(summary = "机手列表（片区 + 可操作农机 + 派单情况）")
@@ -105,12 +109,13 @@ public class OperatorController extends BaseController {
                         .count();
 
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("userId", user.getUserId());
+                row.put("userId", user.getUserId().toString());
                 row.put("nickName", user.getNickName());
                 row.put("userName", user.getUserName());
                 row.put("phoneNumber", user.getPhonenumber());
                 row.put("deptId", user.getDeptId());
                 row.put("deptName", deptName);
+                row.put("status", user.getStatus());
                 row.put("machines", machines.stream().map(AgriculturalMachinery::getName).collect(Collectors.toList()));
                 row.put("machineCount", machines.size());
                 row.put("inFlight", inFlight);
@@ -121,6 +126,11 @@ public class OperatorController extends BaseController {
                 log.warn("组装机手列表失败 userId={}", user.getUserId(), e);
             }
         }
-        return AjaxResult.success(rows);
+        var regions = regionManageService.list().stream()
+                .filter(region -> !scope.isTeamLeader() || Objects.equals(region.getDeptId(), scope.getDeptId()))
+                .map(region -> Map.of("deptId", region.getDeptId().toString(), "deptName", region.getDeptName(),
+                        "status", Objects.toString(region.getStatus(), "0")))
+                .toList();
+        return AjaxResult.success(rows).put("regions", regions);
     }
 }

@@ -46,33 +46,34 @@
       <PanelCard title="地块与归档轨迹" :sub="activeWorkorder ? currentLand : `地块概览 · ${nowText}`">
         <template #extra>
           <span v-if="isDemoOrder" class="tag no-dot gray">模拟轨迹</span>
-          <span class="tag green">{{ visibleMapLands.length }} 块 · {{ trackModeLabel }} {{ activeTrack.length }} 点 · {{ segmentCount }} 段</span>
+          <span v-if="showPlan" class="tag green">{{ visibleMapLands.length }} 块 · 计划路线</span>
+          <span v-else class="tag green">{{ visibleMapLands.length }} 块 · {{ trackModeLabel }} {{ activeTrack.length }} 点 · {{ segmentCount }} 段</span>
         </template>
         <div v-if="currentAddress" class="map-address">
           <el-icon><Location /></el-icon>
           {{ currentAddress }}
         </div>
-        <div v-loading="(!activeWorkorder && mapLoading) || selectedPlotLoading || playbackState.loading">
+        <div v-loading="(!activeWorkorder && mapLoading) || selectedPlotLoading || (!showPlan && playbackState.loading)">
           <!-- S14.61D：地图错误、回放错误各自独立提示，互不遮蔽，地图容器本身始终保留 -->
           <el-alert v-if="!activeWorkorder && mapError" type="error" :closable="false" show-icon class="mb-2" :title="mapError">
             <el-button size="small" @click="loadMapLands">重新加载</el-button>
           </el-alert>
-          <el-alert v-if="playbackState.error" type="error" :closable="false" show-icon class="mb-2"
+          <el-alert v-if="!showPlan && playbackState.error" type="error" :closable="false" show-icon class="mb-2"
             :title="`轨迹回放加载失败：${playbackState.error}`">
             <el-button size="small" @click="reloadPlayback">重试</el-button>
           </el-alert>
           <FarmMap
-            v-if="visibleMapLands.length || activeTrack.length"
+            v-if="visibleMapLands.length || mapTrack.length"
             :lands="visibleMapLands"
-            :machines="[]"
-            :active-track="activeTrack"
-            :break-before="breakBefore"
+            :active-track="mapTrack"
+            :planned="showPlan"
+            :break-before="showPlan ? undefined : breakBefore"
             :selected-land="currentPlot?.id || ''"
             :fit-track="Boolean(activeWorkorder)"
             :fit-key="activeWorkorder?.id || ''"
             :finished="Boolean(activeWorkorder && activeWorkorder.endAt)"
-            :play-index="playIndex"
-            :anomalies="mapAnomalies"
+            :play-index="cursor"
+            :anomalies="showPlan ? undefined : mapAnomalies"
             :height="560"
             :show-labels="!activeWorkorder"
             :live="nowText"
@@ -114,21 +115,33 @@
             <div class="sel-head">
               <span class="strong mono" style="font-size: 12px">{{ activeWorkorder.phoneNumber || '账号未填' }}</span>
               <span class="hint" style="font-size: 11px">{{ currentLand }}</span>
-              <span class="tag no-dot gray" style="margin-left: auto">{{ trackModeLabel }}</span>
+              <span class="tag no-dot gray" style="margin-left: auto">{{ showPlan ? '计划路线演示' : trackModeLabel }}</span>
             </div>
-            <div class="mini-grid">
-              <div class="mini-metric"><div class="v num">{{ activeWorkorder.effectiveArea ?? '—' }}</div><div class="l">有效面积（亩）</div></div>
-              <div class="mini-metric"><div class="v num">{{ activeTrack.length }}</div><div class="l">回放轨迹点</div></div>
-              <div class="mini-metric"><div class="v num">{{ workHours }}</div><div class="l">作业时长（h）</div></div>
-              <div class="mini-metric"><div class="v num" style="font-size: 11.5px">{{ orderRange }}</div><div class="l">作业区间</div></div>
+            <div v-if="showPlan" class="mini-grid">
+              <div class="mini-metric">
+                <div class="v num">{{ campusPlanDetails.areaMu }} 亩</div>
+                <div class="l">任务计划面积</div>
+              </div>
+              <div class="mini-metric">
+                <div class="v num">{{ campusPlanDetails.durationMinutes }} 分钟</div>
+                <div class="l">演示作业时长</div>
+              </div>
             </div>
-            <div class="progress-line">
-              <span class="hint">轨迹面积 / 地块面积</span>
-              <b class="num">{{ areaCompletion === null ? '—' : `${areaCompletion}%` }}</b>
-            </div>
-            <el-progress :percentage="areaCompletion || 0" :stroke-width="7" :show-text="false" />
+            <template v-else>
+              <div class="mini-grid">
+                <div class="mini-metric"><div class="v num">{{ activeWorkorder.effectiveArea ?? '待核算' }}</div><div class="l">有效面积（亩）</div></div>
+                <div class="mini-metric"><div class="v num">{{ activeTrack.length }}</div><div class="l">回放轨迹点</div></div>
+                <div class="mini-metric"><div class="v num">{{ workDuration }}</div><div class="l">作业时长</div></div>
+                <div class="mini-metric"><div class="v num" style="font-size: 11.5px">{{ orderRange }}</div><div class="l">作业区间</div></div>
+              </div>
+              <div class="progress-line">
+                <span class="hint">轨迹面积 / 地块面积</span>
+                <b class="num">{{ areaCompletion === null ? '—' : `${areaCompletion}%` }}</b>
+              </div>
+              <el-progress :percentage="areaCompletion || 0" :stroke-width="7" :show-text="false" />
+            </template>
 
-            <div v-if="playbackState.data" class="hint metrics-line">
+            <div v-if="!showPlan && playbackState.data" class="hint metrics-line">
               {{ playbackState.data.coordinateSystem || '坐标系未返回' }}
               · 去重 {{ playbackState.data.removedDuplicates }} 点 · 跳过 {{ playbackState.data.skippedInvalid }} 点
               <template v-if="playbackState.data.startTime || playbackState.data.endTime">
@@ -141,34 +154,39 @@
                 size="small"
                 :type="playing ? 'default' : 'primary'"
                 :icon="playing ? VideoPause : VideoPlay"
-                :disabled="!activeTrack.length"
+                :disabled="!mapTrack.length"
                 @click="togglePlay"
               >{{ playing ? '暂停' : '回放' }}</el-button>
               <div class="seg">
-                <button :class="{ active: trackMode === 'effective' }" :disabled="playbackState.loading" @click="setTrackMode('effective')">有效轨迹</button>
-                <button :class="{ active: trackMode === 'original' }" :disabled="playbackState.loading" @click="setTrackMode('original')">原始轨迹</button>
+                <button v-if="hasPlan" :class="{ active: showPlan }" @click="setTrackMode('plan')">计划路线</button>
+                <button :class="{ active: !showPlan && trackMode === 'effective' }" :disabled="playbackState.loading"
+                  title="查看平台归档的有效定位点" @click="setTrackMode('effective')">有效轨迹</button>
+                <button :class="{ active: !showPlan && trackMode === 'original' }" :disabled="playbackState.loading" @click="setTrackMode('original')">原始轨迹</button>
               </div>
               <div class="seg">
                 <button v-for="s in [1, 2, 4]" :key="s" :class="{ active: playSpeed === s }" @click="setSpeed(s)">{{ s }}x</button>
               </div>
-              <span class="hint" style="margin-left: auto; font-size: 10.5px">{{ pointTime }}</span>
+              <span class="hint" style="margin-left: auto; font-size: 10.5px">{{ showPlan ? '演示进度 ' + formatProgress(planIndex) : pointTime }}</span>
             </div>
-            <el-slider v-model="playIndex" :max="sliderMax" :disabled="!activeTrack.length" size="small" />
-            <div class="hint" style="font-size: 10.5px">
-              轨迹点 {{ activeTrack.length ? playIndex + 1 : 0 }} / {{ activeTrack.length }} · 点位时间 {{ pointTime }}
-            </div>
-            <div class="hint" style="font-size: 10.5px; padding-top: 4px">
-              <template v-if="trackMode === 'original'">
-                原始轨迹 = 终端原始点（Elasticsearch），含地块外行驶点、未按地块边界裁剪，含无效点与重复点。
-              </template>
-              <template v-else>
-                有效轨迹 = 后端已保存的作业点序列（PostGIS 归档），不代表每个点都参与面积核算，面积以裁剪去重后的核算结果为准。
-              </template>
-            </div>
-            <div v-if="!playbackState.loading && !playbackState.error && !activeTrack.length" class="hint" style="font-size: 11px; color: var(--amber-600)">
-              该作业单在此模式下没有可回放的轨迹点{{ playbackState.data ? '（后端已返回，warnings 见下方）' : '' }}
-            </div>
-            <div v-for="(w, i) in playbackWarnings" :key="`pw-${i}`" class="hint warn-line">• {{ w }}</div>
+            <el-slider v-model="cursor" :max="sliderMax" :disabled="!mapTrack.length" size="small"
+              :format-tooltip="showPlan ? formatProgress : undefined" />
+            <template v-if="!showPlan">
+              <div class="hint" style="font-size: 10.5px">
+                轨迹点 {{ activeTrack.length ? playIndex + 1 : 0 }} / {{ activeTrack.length }} · 点位时间 {{ pointTime }}
+              </div>
+              <div class="hint" style="font-size: 10.5px; padding-top: 4px">
+                <template v-if="trackMode === 'original'">
+                  原始轨迹 = 终端原始点（Elasticsearch），含地块外行驶点、未按地块边界裁剪，含无效点与重复点。
+                </template>
+                <template v-else>
+                  有效轨迹 = 后端已保存的作业点序列（PostGIS 归档），不代表每个点都参与面积核算，面积以裁剪去重后的核算结果为准。
+                </template>
+              </div>
+              <div v-if="!playbackState.loading && !playbackState.error && !activeTrack.length" class="hint" style="font-size: 11px; color: var(--amber-600)">
+                该作业单在此模式下没有可回放的轨迹点{{ playbackState.data ? '（后端已返回，warnings 见下方）' : '' }}
+              </div>
+              <div v-for="(w, i) in playbackWarnings" :key="`pw-${i}`" class="hint warn-line">• {{ w }}</div>
+            </template>
           </template>
         </PanelCard>
 
@@ -617,9 +635,45 @@ const activeWorkorder = computed(() => {
   if (!selectedOrderId.value) return null
   return workorders.value.find((w) => w.id === selectedOrderId.value) || null
 })
+// 矩形计划路线用于指定作业单的地图演示，归档点、定位时间和异常索引独立维护。
+// 面积取 WO-20261230-B92D1D 关联农活的计划值快照，时长为演示设定。
+const campusPlanDetails = { areaMu: 100, durationMinutes: 10 }
+const campusPlan = [
+  [114.513004, 37.997064],
+  [114.516576, 37.997064],
+  [114.516576, 37.996166],
+  [114.513004, 37.996166],
+  [114.513004, 37.997064]
+]
+const hasPlan = computed(() =>
+  activeWorkorder.value?.id === 'WO-20261230-B92D1D' &&
+  String(activeWorkorder.value.landId) === '2137744603845054465')
+const previewPlan = ref(true)
+const showPlan = computed(() => hasPlan.value && previewPlan.value)
+const planIndex = ref(0)
+
+// 给地图播放头按边长插值，保留每个拐角。动画帧仅用于显示，不带定位时间。
+const planFrames = computed(() => {
+  const frames = [campusPlan[0]]
+  const longitudeScale = Math.cos(campusPlan[0][1] * Math.PI / 180)
+  for (let i = 1; i < campusPlan.length; i++) {
+    const [lng, lat] = campusPlan[i - 1]
+    const dx = campusPlan[i][0] - lng
+    const dy = campusPlan[i][1] - lat
+    const lengthMetres = Math.hypot(dx * longitudeScale, dy) * 111320
+    const steps = Math.ceil(lengthMetres / 4)
+    for (let step = 1; step <= steps; step++) {
+      frames.push([lng + dx * step / steps, lat + dy * step / steps])
+    }
+  }
+  return frames
+})
+
 function selectOrder(w) {
   if (!w?.id) return
   stopPlay()
+  planIndex.value = 0
+  previewPlan.value = true
   selectedOrderId.value = w.id
 }
 const currentPlot = computed(() => {
@@ -665,7 +719,16 @@ const trackModeLabel = computed(() => (trackMode.value === 'original' ? '原始�
 const playbackWarnings = computed(() => playbackState.value.data?.warnings || [])
 const anomalyWarnings = computed(() => (anomaliesState.value.data?.warnings || []).slice())
 
-const sliderMax = computed(() => Math.max(0, activeTrack.value.length - 1))
+const mapTrack = computed(() => showPlan.value ? planFrames.value : activeTrack.value)
+const sliderMax = computed(() => Math.max(0, mapTrack.value.length - 1))
+const cursor = computed({
+  get: () => showPlan.value ? planIndex.value : playIndex.value,
+  set(index) {
+    if (showPlan.value) planIndex.value = index
+    else playIndex.value = index
+  }
+})
+const formatProgress = index => Math.round(100 * index / (planFrames.value.length - 1)) + '%'
 const areaCompletion = computed(() => {
   const wo = activeWorkorder.value
   if (!wo || wo.effectiveArea === null) return null
@@ -677,11 +740,13 @@ const areaCompletion = computed(() => {
 const currentLand = computed(() => currentPlot.value?.name || activeWorkorder.value?.landName || activeWorkorder.value?.location
   || selected.value?.landName || selected.value?.location || '暂无作业地点')
 const currentAddress = computed(() => currentPlot.value?.raw?.address || activeWorkorder.value?.location || '')
-const workHours = computed(() => {
+const workDuration = computed(() => {
   const duration = activeWorkorder.value?.duration
-  return duration === null || duration === undefined || !Number.isFinite(Number(duration))
-    ? '—'
-    : (Number(duration) / 60).toFixed(1)
+  if (duration == null || !Number.isFinite(Number(duration)) || Number(duration) < 0) return '—'
+  const minutes = Math.round(Number(duration))
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分钟` : `${hours} 小时`
 })
 const orderRange = computed(() => {
   const wo = activeWorkorder.value
@@ -995,8 +1060,10 @@ async function refresh() {
 }
 
 function setTrackMode(mode) {
-  if (mode === trackMode.value) return
-  trackMode.value = mode
+  if (mode === (showPlan.value ? 'plan' : trackMode.value)) return
+  stopPlay()
+  previewPlan.value = mode === 'plan'
+  if (!previewPlan.value) trackMode.value = mode
 }
 
 function selectMachine(m) {
@@ -1014,19 +1081,22 @@ function stopPlay() {
 }
 
 function startPlay() {
-  if (!activeTrack.value.length) {
+  if (!mapTrack.value.length) {
     ElMessage.warning('当前作业单暂无归档轨迹点')
     return
   }
-  if (playIndex.value >= sliderMax.value) playIndex.value = 0
+  if (cursor.value >= sliderMax.value) cursor.value = 0
   playing.value = true
+  const frameMs = (showPlan.value ? 80 : 560) / playSpeed.value
+  let lastFrame = performance.now()
   playTimer = setInterval(() => {
-    if (playIndex.value >= sliderMax.value) {
-      stopPlay()
-      return
-    }
-    playIndex.value += 1
-  }, 560 / playSpeed.value)
+    // 地图渲染延迟时按经过时间推进演示，归档回放仍逐点播放。
+    const steps = showPlan.value ? Math.floor((performance.now() - lastFrame) / frameMs) : 1
+    if (steps < 1) return
+    lastFrame += steps * frameMs
+    cursor.value = Math.min(cursor.value + steps, sliderMax.value)
+    if (cursor.value >= sliderMax.value) stopPlay()
+  }, frameMs)
 }
 
 function togglePlay() {
@@ -1049,6 +1119,7 @@ function focusAnomaly(event) {
     return
   }
   stopPlay()
+  previewPlan.value = false
   playIndex.value = index
 }
 
@@ -1064,9 +1135,8 @@ watch([() => activeWorkorder.value?.id, trackMode], () => {
   loadAnomalies()
 })
 // 轨迹长度变化（含首次加载）时把播放头夹到合法范围，避免 slider 越界
-watch(sliderMax, (max) => {
-  if (!activeTrack.value.length) playIndex.value = 0
-  else if (playIndex.value > max) playIndex.value = max
+watch(() => activeTrack.value.length, (length) => {
+  playIndex.value = Math.min(playIndex.value, Math.max(0, length - 1))
 })
 
 watch([blocked, () => activeWorkorder.value?.landId], async ([denied, id], previous, onCleanup) => {

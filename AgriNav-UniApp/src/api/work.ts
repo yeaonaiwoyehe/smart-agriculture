@@ -1,4 +1,4 @@
-import type { AjaxResult, WorkOrder, WorkStatus } from '@/types'
+import type { AjaxResult, Task, WorkOrder, WorkStatus } from '@/types'
 import { isMockEnabled } from '@/config'
 import request from './request'
 import * as mockWork from '@/mock/work'
@@ -45,6 +45,25 @@ function asRows<T = any>(res: any): T[] {
   if (Array.isArray(res.rows)) return res.rows
   if (Array.isArray(res.data?.records)) return res.data.records
   return []
+}
+
+// 只核对当前机手的已结束作业，不触发历史列表中的逐单核算请求。
+export async function taskHasCompletedOrder(task: Task, orderId: string): Promise<boolean> {
+  if (task.status !== 'done' || !task.farmWorkId || !orderId || isMockEnabled()) return false
+  const pageSize = 20
+  for (let pageNum = 1; ; pageNum++) {
+    const result = await request<AjaxResult>({
+      url: '/effectiveTrajectory', method: 'POST', raw: true,
+      query: { pageNum, pageSize }, data: {}
+    })
+    const rows = asRows(result)
+    const order = rows.find(row => row.trajectoryInfoId === orderId)
+    if (order) {
+      return !!order.endTime && String(order.farmWorkId) === String(task.farmWorkId)
+        && String(order.plotId) === String(task.plot.plotId)
+    }
+    if (!rows.length || pageNum * pageSize >= Number(result.total || 0)) return false
+  }
 }
 
 function parseTime(value: unknown): number {
@@ -464,6 +483,7 @@ export async function fetchWorkDetail(
     request<AjaxResult>({
       url: '/effectiveTrajectory',
       method: 'POST',
+      raw: true,
       query: { pageNum: 1, pageSize: 50 },
       data: {}
     }).catch(() => null)

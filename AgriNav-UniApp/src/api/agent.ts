@@ -75,6 +75,7 @@ const TOOL_LABELS: Record<string, string> = {
   dispatch_work: '智能派单',
   manage_records: '数据维护',
   query_records: '查询业务数据',
+  query_plot_location: '查询地块位置',
   query_operator_tasks: '查询机手任务',
   query_unfinished_works: '查询未完成作业',
   get_current_time: '获取当前时间'
