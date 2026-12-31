@@ -56,6 +56,9 @@ public interface SysUserMapper {
      */
     public SysUser selectUserById(Long userId);
 
+    /** 派单事务内锁定账号，避免与启停或调整片区交叉执行。 */
+    SysUser selectAssigneeForUpdate(@Param("userId") Long userId);
+
     /**
      * 新增用户信息
      *

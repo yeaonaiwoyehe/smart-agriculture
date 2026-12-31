@@ -1,5 +1,6 @@
 package com.agri.cms.system.service;
 
+import com.agri.cms.common.enums.UserStatus;
 import com.agri.cms.ai.agent.AgentTaskClaim;
 import com.agri.cms.ai.agent.TaskQueryService;
 import com.agri.cms.ai.agent.mapper.AgentTaskClaimMapper;
@@ -213,10 +214,13 @@ public class DispatchService {
             throw new ServiceException("农活「" + work.getName() + "」已被机手「" + who + "」认领或正在作业，不能重复派单");
         }
 
-        // 校验机手存在
-        SysUser assignee = sysUserMapper.selectUserById(assigneeId);
+        // 与账号启停使用同一行锁，确保写入新派单时账号仍可接单。
+        SysUser assignee = sysUserMapper.selectAssigneeForUpdate(assigneeId);
         if (assignee == null) {
             throw new ServiceException("机手 " + assigneeId + " 不存在");
+        }
+        if (UserStatus.DISABLE.getCode().equals(assignee.getStatus())) {
+            throw new ServiceException("该机手已停用，请选择其他机手");
         }
 
         // 队长只能向本片区机手派单；admin/company_admin 不受限

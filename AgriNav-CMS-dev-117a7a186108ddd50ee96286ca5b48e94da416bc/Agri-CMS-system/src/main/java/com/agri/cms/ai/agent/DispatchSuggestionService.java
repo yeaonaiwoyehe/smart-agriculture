@@ -1,5 +1,6 @@
 package com.agri.cms.ai.agent;
 
+import com.agri.cms.common.enums.UserStatus;
 import com.agri.cms.common.core.domain.entity.SysUser;
 import com.agri.cms.system.domain.AgriculturalMachinery;
 import com.agri.cms.system.domain.AgriculturalMachineryLocation;
@@ -186,7 +187,9 @@ public class DispatchSuggestionService {
      * 评估每个机手的空闲状态与历史派单表现。
      */
     private List<DispatchSuggestionResult.OperatorCandidate> buildOperatorCandidates() {
-        List<SysUser> users = sysUserMapper.selectUserList(new SysUser());
+        SysUser enabled = new SysUser();
+        enabled.setStatus(UserStatus.OK.getCode());
+        List<SysUser> users = sysUserMapper.selectUserList(enabled);
         List<DispatchSuggestionResult.OperatorCandidate> result = new ArrayList<>();
 
         for (SysUser user : users) {
